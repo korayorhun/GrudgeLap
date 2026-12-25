@@ -29,10 +29,19 @@ $uat = Join-Path $Engine 'Engine\Build\BatchFiles\RunUAT.bat'
 if (-not (Test-Path $uat)) { throw "Unreal Engine not found at $Engine (pass -Engine or set UE_ROOT)" }
 
 if (-not $SkipTests) {
-    foreach ($suite in 'physics.tests\GrudgeLap.Physics.Tests.csproj', 'audio.tests\GrudgeLap.Audio.Tests.csproj', 'update.tests\GrudgeLap.Update.Tests.csproj') {
-        dotnet test (Join-Path $root $suite) -c Release --nologo -v q
-        if ($LASTEXITCODE -ne 0) { throw "tests failed: $suite" }
+    # Built one after the other, for they share the simulation core's project; run side by side.
+    $suites = 'physics.tests\GrudgeLap.Physics.Tests.csproj', 'audio.tests\GrudgeLap.Audio.Tests.csproj', 'update.tests\GrudgeLap.Update.Tests.csproj'
+    foreach ($suite in $suites) {
+        dotnet build (Join-Path $root $suite) -c Release --nologo -v q
+        if ($LASTEXITCODE -ne 0) { throw "not built: $suite" }
     }
+    $runs = $suites | ForEach-Object -ThrottleLimit 3 -Parallel {
+        $said = dotnet test (Join-Path $using:root $_) -c Release --no-build --nologo -v q
+        [pscustomobject]@{ Suite = $_; Exit = $LASTEXITCODE; Said = $said }
+    }
+    foreach ($run in $runs) { $run.Said }
+    $failed = @($runs | Where-Object Exit -ne 0 | ForEach-Object Suite)
+    if ($failed.Count) { throw "tests failed: $($failed -join ', ')" }
 }
 
 # ---- the native libraries: the simulation core and the updater (NativeAOT) ---------------------------------
