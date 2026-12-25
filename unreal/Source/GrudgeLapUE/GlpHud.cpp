@@ -4,6 +4,7 @@
 #include "EngineUtils.h"
 #include "GlpDraw.h"
 #include "GlpGame.h"
+#include "GlpInstruments.h"
 #include "GlpSpace.h"
 
 namespace
@@ -344,7 +345,6 @@ void AGlpHud::DrawHUD()
 	const glp_state& S = G->State();
 	const float Flash = GetWorld()->GetRealTimeSeconds();
 	const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f);
-	const FLinearColor Band = FGlpPainter::Srgb(0.05f, 0.05f, 0.06f, 0.55f);
 
 	// ---- the film view's frame (0.78) -------------------------------------------------------------------
 	// A film's black bars (2.25 to 1 on a 16:9 screen) with the readouts set in them as plain type: the speed, the gear
@@ -374,46 +374,48 @@ void AGlpHud::DrawHUD()
 	}
 
 	// ---- instrument panel at the foot of the screen, except from the driver's seat ---------------------
-	float BandTop = Size.Y;
 	if (!bFilm && !G->InCockpit() && G->InstrumentPanel())
 	{
-		const float Width = FMath::Min(Size.X * 0.36f, 580.f);
-		const float Height = Width * 400.f / 1024.f;
-		BandTop = Size.Y - Height - 16.f;
-		P.Rect(0.f, BandTop, Size.X, Size.Y - BandTop, Band);
-		P.Texture(G->InstrumentPanel(), Size.X * 0.5f - Width * 0.5f + G->DashOffset(), Size.Y - Height - 8.f, Width, Height);
+		const float Width = FMath::Min(Size.X * 0.30f, 480.f);
+		const float Height = Width * UGlpInstruments::PanelHeight / UGlpInstruments::PanelWidth;
+		const float Top = Size.Y - Height - 56.f;
+		// The road's picture runs to the foot of the screen (0.90; until then a dark band as wide as the screen): a shade round the instruments alone.
+		P.Shade(Size.X * 0.5f - Width, Top, Width * 2.f, Size.Y - Top, 24, 6, [](float Across, float Down)
+		{
+			const float Off = (Across - 0.5f) / 0.27f;
+			return FLinearColor(0.f, 0.f, 0.f, 0.35f * FMath::SmoothStep(0.f, 0.7f, Down) * FMath::Exp(-Off * Off * Off * Off));
+		});
+		G->InstrumentPanel()->Over(P.Inset(Size.X * 0.5f - Width * 0.5f + G->DashOffset(), Size.Y - Height - 8.f, Width / UGlpInstruments::PanelWidth));
+	}
+
+	// From the seat of an old car, whose own dials have no display, the gear stands at the picture's edge (0.90).
+	if (G->WantsGearOnScreen() && (S.phase == GLP_PHASE_DRIVING || S.phase == GLP_PHASE_START_ENGINE))
+	{
+		const FString Gear = S.gear < 0 ? FString(TEXT("R")) : S.gear == 0 ? FString(TEXT("N")) : FString::FromInt(S.gear);
+		P.Text(Gear, Size.X - 90.f, Size.Y - 26.f, EAlign::Right, 70.f, 54.f, FGlpPainter::Srgb(1.f, 0.88f, 0.42f), true);
 	}
 
 	// ---- top readouts -------------------------------------------------------------------------
 	if (!bFilm)
 	{
-		P.Rect(0.f, 0.f, Size.X, 64.f, FGlpPainter::Srgb(0.05f, 0.05f, 0.06f, 0.5f));
+		// The sky a little darker behind the readouts, fading out, in place of the band that lay over it until 0.90.
+		P.Shade(0.f, 0.f, Size.X, 110.f, 1, 8, [](float, float Down) { return FLinearColor(0.f, 0.f, 0.f, 0.30f * FMath::Square(1.f - Down)); });
 	}
 	const bool bHurry = S.time_remaining < 10.f && static_cast<int32>(Flash * 4.f) % 2 == 0;
-	P.Text(FString::Printf(TEXT("TIME %04.1f"), FMath::Max(S.time_remaining, 0.f)), 20.f, 44.f, EAlign::Left, -1.f, 34.f, bHurry ? FGlpPainter::Srgb(1.f, 0.3f, 0.25f) : White);
-	P.Text(TEXT("SCORE ") + Thousands(S.score), Size.X * 0.5f - 200.f, 44.f, EAlign::Centre, 400.f, 30.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f));
-	P.Text(FString::Printf(TEXT("LAP %d  %.1fs"), S.lap, S.lap_time), Size.X - 320.f, 44.f, EAlign::Right, 300.f, 26.f, FGlpPainter::Srgb(0.9f, 0.9f, 0.9f));
+	P.Text(FString::Printf(TEXT("TIME %04.1f"), FMath::Max(S.time_remaining, 0.f)), 20.f, 44.f, EAlign::Left, -1.f, 34.f, bHurry ? FGlpPainter::Srgb(1.f, 0.3f, 0.25f) : White, true);
+	P.Text(TEXT("SCORE ") + Thousands(S.score), Size.X * 0.5f - 200.f, 44.f, EAlign::Centre, 400.f, 30.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f), true);
+	P.Text(FString::Printf(TEXT("LAP %d  %.1fs"), S.lap, S.lap_time), Size.X - 320.f, 44.f, EAlign::Right, 300.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
 	const TCHAR* Route = S.route == GLP_ROUTE_SPEED ? TEXT("SPEED TRACK") : S.route == GLP_ROUTE_STUNT ? TEXT("STUNT TRACK") : TEXT("");
-	P.Text(Route, Size.X - 320.f, 62.f, EAlign::Right, 300.f, 14.f, FGlpPainter::Srgb(0.7f, 0.85f, 1.f));
-	// Under the band the picture is the sky as often as not, and pale type on a pale sky does not read: every line there
-	// stands on a plate of the band's tone (0.81; the Godot version printed them bare). The film view's bar is black
-	// already. A plate is as tall as the lines' pitch, so two lines' plates meet without a seam.
-	auto Plated = [&P, &Band, bFilm](const FString& Text, float X, float Y, float Width, float FontSize, const FLinearColor& Colour)
+	P.Text(Route, Size.X - 320.f, 62.f, EAlign::Right, 300.f, 14.f, FGlpPainter::Srgb(0.7f, 0.85f, 1.f), true);
+	// Under the clock the picture is the sky as often as not, and pale type on a pale sky does not read: every line there has a dark edge
+	// (0.90; plates of the old band's tone from 0.81).
+	auto Edged = [&P](const FString& Text, float X, float Y, float Width, float FontSize, const FLinearColor& Colour)
 	{
-		if (Text.IsEmpty())
-		{
-			return;
-		}
-		if (!bFilm)
-		{
-			const float Wide = P.TextWidth(Text, FontSize);
-			P.Rect(X + Width - Wide - 8.f, Y - 15.f, Wide + 16.f, GlpHudLines::Pitch, Band);
-		}
-		P.Text(Text, X, Y, EAlign::Right, Width, FontSize, Colour);
+		P.Text(Text, X, Y, EAlign::Right, Width, FontSize, Colour, true);
 	};
 	if (S.grudge_match)
 	{
-		Plated(FString::Printf(TEXT("%sBEST %s"), S.ghost_visible ? TEXT("GHOST  ") : TEXT(""), *LapTime(S.best_lap_time)), Size.X - 320.f, 84.f, 300.f, 16.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+		Edged(FString::Printf(TEXT("%sBEST %s"), S.ghost_visible ? TEXT("GHOST  ") : TEXT(""), *LapTime(S.best_lap_time)), Size.X - 320.f, 84.f, 300.f, 16.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
 	}
 	// The updater's word in the corner while a download the player asked for runs or waits to be installed (0.78); the
 	// title screen has its own line.
@@ -422,7 +424,7 @@ void AGlpHud::DrawHUD()
 		// In the film view the bar has no line left under the best lap's: the notice stands on that line, to its left
 		// (until 0.80 it was printed over it in a grudge match).
 		const float Right = bFilm && S.grudge_match ? 230.f : 20.f;
-		Plated(G->UpdateNotice(), Size.X - Right - 600.f, bFilm ? 84.f : 104.f, 600.f, 14.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+		Edged(G->UpdateNotice(), Size.X - Right - 600.f, bFilm ? 84.f : 104.f, 600.f, 14.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
 	}
 	// Under the clock (Hud.cs): the frame rate when F6 or the menu asked for it, and the credit's weather when it is
 	// not a clear day (the grip is down on a wet road). The damage gauge (T6) belongs above them.
@@ -432,27 +434,19 @@ void AGlpHud::DrawHUD()
 		FLinearColor Colour;
 	};
 	TArray<FLeftLine, TInlineAllocator<2>> LeftLines;
-	// The plate is as wide as its widest line; the counter's by three figures, so that it does not breathe with them.
-	float LeftWide = 0.f;
 	if (G->ShowsFrameRate())
 	{
 		// Dashes for the game's first half second: there is no count yet, and a nought would be a figure.
 		LeftLines.Add({ FrameRate.Shown() > 0 ? FString::Printf(TEXT("%d FPS"), FrameRate.Shown()) : FString(TEXT("-- FPS")), FGlpPainter::Srgb(0.7f, 0.9f, 0.7f) });
-		LeftWide = P.TextWidth(TEXT("000 FPS"), 16.f);
 	}
 	if (const TCHAR* Weather = GlpHudLines::WeatherLabel(S.weather); *Weather)
 	{
 		LeftLines.Add({ Weather, FGlpPainter::Srgb(0.75f, 0.85f, 1.f) });
-		LeftWide = FMath::Max(LeftWide, P.TextWidth(Weather, 16.f));
 	}
 	const float LeftFirst = GlpHudLines::First(bFilm);
-	if (!bFilm && !LeftLines.IsEmpty())
-	{
-		P.Rect(12.f, LeftFirst - 15.f, LeftWide + 16.f, LeftLines.Num() * GlpHudLines::Pitch, Band);
-	}
 	for (int32 i = 0; i < LeftLines.Num(); i++)
 	{
-		P.Text(LeftLines[i].Text, 20.f, LeftFirst + i * GlpHudLines::Pitch, EAlign::Left, -1.f, 16.f, LeftLines[i].Colour);
+		P.Text(LeftLines[i].Text, 20.f, LeftFirst + i * GlpHudLines::Pitch, EAlign::Left, -1.f, 16.f, LeftLines[i].Colour, true);
 	}
 
 	// ---- centre messages ------------------------------------------------------------------------
@@ -463,7 +457,7 @@ void AGlpHud::DrawHUD()
 		const bool bBlink = Message.StartsWith(TEXT("WRONG WAY"), ESearchCase::CaseSensitive) || Message.StartsWith(TEXT("OFF ROAD"), ESearchCase::CaseSensitive);
 		if (!bBlink || static_cast<int32>(Flash * 3.f) % 2 == 0)
 		{
-			P.Text(Message, 0.f, Size.Y * 0.28f, EAlign::Centre, Size.X, 44.f, FGlpPainter::Srgb(1.f, 0.95f, 0.6f));
+			P.Text(Message, 0.f, Size.Y * 0.28f, EAlign::Centre, Size.X, 44.f, FGlpPainter::Srgb(1.f, 0.95f, 0.6f), true);
 		}
 	}
 
@@ -572,17 +566,12 @@ void AGlpHud::DrawHUD()
 		Centred(TEXT("F5: new game     ESC or BACK: menu"), PanelY + 580.f - 34.f, 20.f, Grey);
 	}
 
-	// The keys: on the instrument band outside the cockpit; from the driver's seat only for the first seconds of
-	// a run, on a thin strip over the dashboard.
-	if (S.phase == GLP_PHASE_DRIVING && (bFilm ? G->DrivingSeconds() < 20.f : !G->InCockpit() || G->DrivingSeconds() < 20.f))
+	// The keys, along the foot of the screen for the first seconds of a run (0.90 in every view; until then all the time outside the cockpit).
+	if (S.phase == GLP_PHASE_DRIVING && G->DrivingSeconds() < 20.f)
 	{
-		const float Y = BandTop < Size.Y ? BandTop + 18.f : Size.Y - 8.f;
-		if (BandTop >= Size.Y && !bFilm)
-		{
-			P.Rect(0.f, Size.Y - 26.f, Size.X, 26.f, Band);
-		}
+		const float Y = Size.Y - 8.f;
 		P.Text(FString::Printf(TEXT("arrows/WASD drive   E/Q or 1-%d gears   N neutral   shift = clutch   ENTER key   SPACE abort/skip   C camera   U units   ESC menu"), S.forward_gears),
-			20.f, Y, EAlign::Left, Size.X - 40.f, 13.f, FGlpPainter::Srgb(0.8f, 0.8f, 0.8f, 0.8f));
+			20.f, Y, EAlign::Left, Size.X - 40.f, 13.f, FGlpPainter::Srgb(0.9f, 0.9f, 0.9f, 0.9f), true);
 	}
 
 	// ---- the Esc menu, over everything (0.78; Hud.DrawMenu's measures) -------------------------------------

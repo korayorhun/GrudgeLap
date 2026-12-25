@@ -28,5 +28,24 @@ for %%c in (v8 hothatch five turbohatch saloon estate fleet 458 bravohgt bravo16
 python "%~dp0make_decals.py" "%~dp0..\Import\Decals" || exit /b 1
 python "%~dp0prepare_scatter.py" "%~dp0..\Import\track.glb" "%~dp0..\Import\track.json" "%~dp0..\Import\scatter.json" || exit /b 1
 python "%~dp0prepare_foliage.py" "%~dp0..\Import\PolyHaven" || exit /b 1
+rem The clear coat's waves and the road's film, which the plain level's car paint reads too.
+python "%~dp0world\car_maps.py" "%~dp0..\Import\World\Cars" || exit /b 1
 if not defined BUILD_LOG set BUILD_LOG=%TEMP%\grudgelap-ue-build-scene.log
-"%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0..\GrudgeLapUE.uproject" -run=pythonscript -script="%~dp0build_scene.py" -unattended -nosplash -nop4 -NoSound -abslog="%BUILD_LOG%"
+rem An earlier run's last word must not be taken for this one's.
+for %%l in ("%BUILD_LOG%" "%BUILD_LOG%.world.log") do if exist %%l del /q %%l
+"%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0..\GrudgeLapUE.uproject" -run=pythonscript -script="%~dp0build_scene.py" -unattended -Multiprocess -nosplash -nop4 -NoSound -abslog="%BUILD_LOG%"
+rem (-Multiprocess: the start does not wait for another run of the engine's build tool.)
+rem The editor's exit code also counts harmless engine messages: the script's own last word decides.
+findstr /r /c:"\[GrudgeLap.*\] done" "%BUILD_LOG%" >nul || exit /b 1
+rem The photographed country over it (world\README.md): ground, plants, road, steel, buildings, the range, the sky, the cars. Content\World
+rem is kept between builds; only what has changed is imported again.
+if not exist "%~dp0..\Import\World\Scatter\scatter.json" (
+    echo Import\World is empty: this is the plain level. world\README.md says how the country is made.
+    exit /b 0
+)
+python "%~dp0world\stale.py" --fresh || exit /b 1
+rem A script with arguments is read as Python text by the engine: a folder whose name begins with t or n (C:\temp) became a tab or a new line.
+set HERE=%~dp0
+set HERE=%HERE:\=/%
+"%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0..\GrudgeLapUE.uproject" -run=pythonscript -script="%HERE%world/dress.py all /Game/Maps/Feasibility /Game/Maps/Feasibility" -unattended -Multiprocess -nosplash -nop4 -NoSound -abslog="%BUILD_LOG%.world.log"
+findstr /r /c:"\[GrudgeLap.*\] done" "%BUILD_LOG%.world.log" >nul || exit /b 1

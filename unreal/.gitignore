@@ -14,6 +14,11 @@ Content/
 Import/*.glb
 Import/*.json
 Import/PolyHaven/
+# What the world scripts (Scripts/world) make: meshes, textures and the circuit as numbers (Tools/WorldData)
+Import/World/
+# The cars' cabins made for 0.90: scans, tiles, parts and the joined models (Scripts/world/cabin_*.py, cars_*.py)
+Import/Cabin/
+Import/Cars/
 Import/Decals/
 # The low beam's light profile, written by build_scene.py from its LOW_BEAM table at every level build (0.77).
 Import/Night/

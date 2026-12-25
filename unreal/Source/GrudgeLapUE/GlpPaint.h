@@ -30,8 +30,8 @@ struct FGlpPaint
 {
 	/** sRGB components, 0 to 1. */
 	FLinearColor Srgb = FLinearColor(0.76f, 0.03f, 0.05f);
-	float Metallic = 0.05f;
-	float Roughness = 0.38f;
+	float Metallic = 0.f;
+	float Roughness = 0.5f;
 	float Pearl = 0.f;
 
 	/** The colour as a material's parameter takes it. */

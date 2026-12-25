@@ -1,0 +1,415 @@
+"""Everything built or cast in the country (dress.py's steps rural, steel, buildings): one surface shader (shaders/hard.hlsl) for all of it, its instances made
+from the materials the glTF files name, and the pieces set where the original's stood (place.py writes the tables)."""
+import json
+import os
+
+import unreal
+
+import ue
+from ue import SOURCES, eal, log, mel, scene
+
+BUILT = "Built"
+NIGHT = "/Game/GrudgeLap/Materials/MPC_Night"
+_masters, _looks, _plants = {}, {}, {}
+
+
+# ---- the surface -----------------------------------------------------------------------------------------
+
+def plain(name, kind):
+    """The 8 x 8 stand-ins (place.py writes them) for a map a material does without."""
+    return ue.texture(BUILT, f"T_{name}", os.path.join(SOURCES, BUILT, f"{name}.png"), kind)
+
+
+def surface(m):
+    """hard.hlsl on a material: returns the outputs for ue.finish."""
+    node = scene.node
+    white, masks, flat = plain("plain_white", "opaque"), plain("plain_masks", "mask"), plain("plain_normal", "normal")
+    uv = node(m, unreal.MaterialExpressionTextureCoordinate, -1500, 0)
+    finer = node(m, unreal.MaterialExpressionMultiply, -1300, 500)
+    mel.connect_material_expressions(uv, "", finer, "A")
+    mel.connect_material_expressions(ue.scalar(m, "RustScale", 1.0, -1500, 560), "", finer, "B")
+    reads = {}
+    for i, (name, kind, default, where) in enumerate((("Base", "opaque", white, uv), ("Orm", "mask", masks, uv), ("Normal", "normal", flat, uv),
+                                                      ("Rust", "opaque", white, finer), ("RustOrm", "mask", masks, finer), ("RustNormal", "normal", flat, finer))):
+        reads[name] = node(m, unreal.MaterialExpressionTextureSampleParameter2D, -1100, 230 * i - 300, parameter_name=name, texture=default, sampler_type=ue.KIND[kind][2])
+        mel.connect_material_expressions(where, "", reads[name], "UVs")
+    base = node(m, unreal.MaterialExpressionMultiply, -800, -400)
+    mel.connect_material_expressions(ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -1100, -500), "", base, "A")
+    mel.connect_material_expressions(reads["Base"], "RGB", base, "B")
+    vertex = node(m, unreal.MaterialExpressionVertexColor, -1100, -700)
+    rgba = node(m, unreal.MaterialExpressionAppendVector, -800, -700)
+    mel.connect_material_expressions(vertex, "", rgba, "A")
+    mel.connect_material_expressions(vertex, "A", rgba, "B")
+    made = ue.custom(m, ue.shader("hard.hlsl"), {
+        "Base": base, "Orm": (reads["Orm"], "RGB"), "Rust": (reads["Rust"], "RGB"), "RustOrm": (reads["RustOrm"], "RGB"), "Vertex": rgba,
+        "Rusty": ue.scalar(m, "Rusty", 0.0, -1100, 1100), "Position": node(m, unreal.MaterialExpressionWorldPosition, -1100, 1200),
+        "Chance": node(m, unreal.MaterialExpressionPerInstanceRandom, -1100, 1300), "Noise": ue.texture_object(m, eal.load_asset(f"{ue.GAME}/Ground/Textures/T_noise"), "linear", -1100, 1400),
+        "Metal": ue.scalar(m, "Metal", 1.0, -1100, 1550), "Rough": ue.scalar(m, "Rough", 1.0, -1100, 1630), "Wetness": ue.weather(m, "Wetness", -1100, 1700),
+        "Up": node(m, unreal.MaterialExpressionVertexNormalWS, -1100, 1800)}, {"Roughness": 1, "Metallic": 1, "Occlusion": 1, "Bare": 1}, description="Built")
+    bump = node(m, unreal.MaterialExpressionLinearInterpolate, -200, 300)
+    for source, pin, target in ((reads["Normal"], "RGB", "A"), (reads["RustNormal"], "RGB", "B"), (made, "Bare", "Alpha")):
+        mel.connect_material_expressions(source, pin, bump, target)
+    return dict(base=(made, "return"), normal=bump, roughness=(made, "Roughness"), metallic=(made, "Metallic"), occlusion=(made, "Occlusion"))
+
+
+def returned_light(m, coefficient, lobe, entrance):
+    """What a retroreflector sends back of the player's two low beams (build_scene.py RETRO_HLSL), cd/m2."""
+    node = scene.node
+
+    def night(name, y):
+        return node(m, unreal.MaterialExpressionCollectionParameter, -1400, y, collection=eal.load_asset(NIGHT), parameter_name=name)
+    code = scene.LOW_BEAM_HLSL + scene.RETRO_HLSL.replace("ALPHA0", f"({lobe:.6g})").replace("COEFFICIENT", f"({coefficient:.6g})").replace("ENTRANCE", entrance).replace("EXTRA", "1.0")
+    return ue.custom(m, code, {
+        "P": node(m, unreal.MaterialExpressionWorldPosition, -1400, 2100), "N": node(m, unreal.MaterialExpressionVertexNormalWS, -1400, 2200), "Cam": node(m, unreal.MaterialExpressionCameraPositionWS, -1400, 2300),
+        "LampLeft": night("LampLeft", 2400), "LampRight": night("LampRight", 2500), "Forward": night("LampForward", 2600), "Upward": night("LampUp", 2700), "Candela": night("LampCandela", 2800),
+        "On": night("LampOn", 2900), "Gain": night("RetroGain", 3000), "Exposure": node(m, unreal.MaterialExpressionEyeAdaptation, -1400, 3100)}, {}, x=-800, y=2400, size=1, description="Retroreflection")
+
+
+# How a kind of surface differs from the plain one: "retro" (cd per lux per m2, the lobe in degrees), "glow" (a lens lit from behind, its light a parameter).
+KINDS = {"plain": {}, "sheeting": dict(retro=(70.0, 1.5)), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
+
+
+def master(kind):
+    if kind not in _masters:
+        how = KINDS[kind]
+        m = ue.new_material(BUILT, "M_Built" + ("" if kind == "plain" else kind.capitalize()), two_sided=how.get("two_sided", False))
+        outputs = surface(m)
+        if "retro" in how:
+            back = scene.node(m, unreal.MaterialExpressionMultiply, -300, 1200)
+            mel.connect_material_expressions(outputs["base"][0], outputs["base"][1], back, "A")
+            mel.connect_material_expressions(returned_light(m, *how["retro"], "saturate(2.0 * dot(normalize(N), l))"), "", back, "B")
+            outputs["emissive"] = back
+        if how.get("glow"):
+            outputs["emissive"] = ue.vector(m, "Glow", (0.0, 0.0, 0.0, 0.0), -400, 900)
+        _masters[kind] = ue.finish(m, **outputs)
+    return _masters[kind]
+
+
+def pane():
+    """A window's glass: dark and smooth; the room behind it is the mesh's own."""
+    if "pane" not in _masters:
+        m = ue.new_material(BUILT, "M_Pane", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        _masters["pane"] = ue.finish(m, usages=("instances",), base=ue.vector(m, "Tint", (0.02, 0.028, 0.026, 1.0), -400, 0), roughness=ue.scalar(m, "Rough", 0.05, -400, 200), specular=0.5,
+                                     opacity=ue.scalar(m, "Opacity", 0.32, -400, 300))
+    return _masters["pane"]
+
+
+# Slots whose surface is not the plain one; everything else follows from the file's own material.
+SURFACES = {"W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_Lens": "prism", "W_Steel_LampGreen": "lit"}
+
+
+def looks(package, path, plant=None):
+    """The materials of a .glb by slot name, as instances of the surface above. plant: makes the package's leaf material for slots drawn from its palette."""
+    _, doc = ue.glb_names(path)
+    images, textures = doc.get("images", []), doc.get("textures", [])
+    made = {}
+    for entry in doc.get("materials", []):
+        name = entry["name"]
+        if name in _looks:
+            made[name] = _looks[name]
+            continue
+        pbr = entry.get("pbrMetallicRoughness", {})
+        extras = entry.get("extras", {})
+
+        def file(texture):
+            return os.path.normpath(os.path.join(os.path.dirname(path), images[textures[texture["index"]]["source"]]["uri"])) if texture else None
+        base = pbr.get("baseColorTexture")
+        if base and base.get("texCoord") == 1:
+            made[name] = _looks[name] = plant(package, file(base))
+            continue
+        maps = {}
+        for parameter, source, kind in (("Base", file(base), "opaque"), ("Orm", file(pbr.get("metallicRoughnessTexture")), "mask"), ("Normal", file(entry.get("normalTexture")), "normal")):
+            if source:
+                maps[parameter] = ue.texture(package, "T_" + os.path.splitext(os.path.basename(source))[0].removeprefix("T_"), source, kind, flip_green=kind == "normal")
+        scalars = {"Metal": pbr.get("metallicFactor", 1.0), "Rough": pbr.get("roughnessFactor", 1.0)}
+        if "rust" in extras:
+            stem = os.path.normpath(os.path.join(os.path.dirname(path), extras["rust"]))
+            for parameter, ending, kind in (("Rust", "_BC.jpg", "opaque"), ("RustOrm", "_ORM.jpg", "mask"), ("RustNormal", "_N.jpg", "normal")):
+                maps[parameter] = ue.texture(package, "T_" + os.path.basename(stem).removeprefix("T_") + ending[:-4], stem + ending, kind, flip_green=kind == "normal")
+            scalars.update(Rusty=1.0, RustScale=extras.get("rustScale", 1.0))
+        vectors = {"Tint": tuple(pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))}
+        kind = SURFACES.get(name, "leaf" if entry.get("doubleSided") else "plain")
+        if kind == "lit":
+            gain = extras.get("emissive", 1.0) * 1000.0
+            vectors["Glow"] = tuple(c * gain for c in entry.get("emissiveFactor", (0.0, 0.0, 0.0))) + (0.0,)
+        made[name] = _looks[name] = ue.instance(package, "MI_" + name.removeprefix("W_"), master(kind), scalars=scalars, vectors=vectors, textures=maps)
+    return made
+
+
+# ---- the pieces ------------------------------------------------------------------------------------------
+
+def rows(name):
+    path = os.path.join(SOURCES, "Scatter", f"{name}.f32")
+    return ue.floats(path, 9) if os.path.exists(path) else []
+
+
+def world_props(*kinds):
+    """The simulation's props of some kinds (world.json): label, position in Unreal's centimetres, yaw."""
+    for p in json.load(open(os.path.join(SOURCES, "Data", "world.json")))["props"]:
+        if p["kind"] in kinds:
+            x, y, z = p["position"]
+            yield p["kind"], p["label"], (x * 100.0, -z * 100.0, y * 100.0), p["yaw"]
+
+
+def export_actors():
+    """The export's own things: what hangs directly from its root."""
+    for actor in ue.actor_sub.get_all_level_actors():
+        parent = actor.get_attach_parent_actor()
+        if parent is not None and parent.get_actor_label() == "GrudgeLapWorld":
+            yield actor
+
+
+def clear(*kinds):
+    """Removes the export's actors of some prop kinds, by their places: only the first of equal labels kept its name in the export."""
+    places = [(at[0], at[1]) for _, _, at, _ in world_props(*kinds)]
+    count = 0
+    for actor in list(export_actors()):
+        if actor.get_actor_label().startswith(tuple(k + "-" for k in kinds) + ("_Node3D_",)):
+            at = actor.get_actor_location()
+            if any(abs(at.x - x) < 30.0 and abs(at.y - y) < 30.0 for x, y in places):
+                scene.destroy_with_children(actor)
+                count += 1
+    if count not in (0, len(places)):   # 0: the level was dressed before
+        log(f"{'/'.join(kinds)}: {count} of the export's {len(places)} removed")
+    return count
+
+
+def tagged(tag):
+    return next((a for a in ue.actor_sub.get_all_level_actors() if a.actor_has_tag(tag)), None)
+
+
+def piece(package, file, preserve=None, fallback=0.05):
+    """One file's mesh and its materials."""
+    path = os.path.join(SOURCES, package, file)
+    return next(iter(ue.meshes(package, path, preserve=preserve, fallback=fallback).values())), path
+
+
+def place(label, package, files, table, plant=None, folder="World/Built", preserve=None, **how):
+    """A placement table spread over a kind's variants, one instanced component each (how: ue.instances)."""
+    files = [f for f in files if os.path.exists(os.path.join(SOURCES, package, f))]
+    placed = rows(table)
+    if not files or not placed:
+        log(f"{label}: nothing ({len(files)} file(s), {len(placed)} place(s))")
+        return 0
+    groups = {f: [] for f in files}
+    for row in placed:
+        groups[files[min(int(row[8] * len(files)), len(files) - 1)]].append(row)
+    for file, group in groups.items():
+        if group:
+            mesh, path = piece(package, file, preserve)
+            ue.instances(f"{label}-{os.path.splitext(os.path.basename(file))[0]}", mesh, ue.transforms(group), materials=looks(package, path, plant), folder=folder, **how)
+    log(f"{label}: {len(placed)} on {len(files)} mesh(es)")
+    return len(placed)
+
+
+# ---- the ranch country: fences, poles, posts, the branch line and its train, hay -------------------------
+
+TRAIN = ("locomotive", "boxcar_1", "hopper", "tankcar", "flatcar", "boxcar_2")   # GLP.Train0 (the locomotive) to GLP.Train5
+
+
+def rural(plant):
+    def variants(stem, count, *more):
+        return [f"{stem}_{i + 1}.glb" for i in range(count)] + [f"{stem}_{m}.glb" for m in more]
+    ue.remove(["Fences*", "PowerLines*", "PowerLineWires", "MarkerPosts*", "Railway", "Field-*", "Rural-*", "Rocks-*", "Train"])
+    # The fields' copies lost their names in the export: they stand at the world's origin.
+    for actor in list(export_actors()):
+        if actor.get_actor_label().startswith("_Node3D_") and actor.get_actor_location().length() < 1.0 and actor.get_attached_actors():
+            scene.destroy_with_children(actor)
+    place("Rural-FenceBuck", "Rural", variants("fences/fence_buck", 6, "broken"), "fence_buck", cull=900)
+    place("Rural-FenceWire", "Rural", variants("fences/fence_wire", 6, "broken"), "fence_wire", plant=plant, cull=500)   # keeping its area blew the wire up into brown shards
+    place("Rural-FenceBuckEnd", "Rural", ["fences/fence_buck_end.glb"], "fence_buck_end", cull=900)
+    place("Rural-FenceWireEnd", "Rural", ["fences/fence_wire_end.glb"], "fence_wire_end", plant=plant, cull=500)
+    place("Rural-Pole", "Rural", variants("poles/pole", 4), "poles", ray_traced=True)
+    place("Rural-Track", "Rural", variants("railway/track", 4), "railway", plant=plant, cull=900)
+    place("Rural-Crossing", "Rural", variants("railway/crossing", 2), "crossing")
+    place("Rural-Bale", "Rural", variants("hay/round", 3), "hay_round", plant=plant, preserve="area", ray_traced=True)
+    place("Rural-Windrow", "Rural", variants("hay/windrow", 3), "hay_windrow", plant=plant, preserve="area", cull=500)
+    place("Rural-Plough", "Rural", variants("fields/plough", 3), "field_plough", plant=plant, preserve="area", cull=330)
+    place("Rural-PloughEnd", "Rural", ["fields/plough_end.glb"], "field_plough_end", plant=plant, preserve="area", cull=330)
+    place("Rural-Barley", "Rural", variants("fields/barley", 3), "field_barley", plant=plant, preserve="area", cull=330)
+    place("Rural-Rock", "Rural", variants("rocks/rock", 6), "rock", cull=260)
+    cows()
+    for table in sorted(f[:-4] for f in os.listdir(os.path.join(SOURCES, "Scatter")) if f.startswith("small_")):
+        place(f"Rural-{table}", "Rural", [f"small/{table[6:]}.glb"], table, plant=plant, cull=500)
+
+    # The conductors: one-metre pieces stretched from point to point.
+    mesh, path = piece("Rural", "poles/wire_1m.glb", preserve="area")
+    pieces = []
+    for x0, y0, z0, x1, y1, z1 in ue.floats(os.path.join(SOURCES, "Scatter", "wires.f32"), 6):
+        way = unreal.Vector((x1 - x0) * 100.0, (z1 - z0) * 100.0, (y1 - y0) * 100.0)
+        middle = unreal.Vector((x0 + x1) * 50.0, (z0 + z1) * 50.0, (y0 + y1) * 50.0)
+        pieces.append(unreal.Transform(middle, unreal.MathLibrary.make_rot_from_z(way), unreal.Vector(1.0, 1.0, way.length() / 100.0)))
+    if pieces:
+        ue.instances("Rural-Wires", mesh, pieces, materials=looks("Rural", path), shadows=False, folder="World/Built")
+
+    # The game moves the train's vehicles by their tags, hangs the headlamp on the first and shows them only while the train runs: any place will do.
+    for i, name in enumerate(TRAIN):
+        mesh, path = piece("Rural", f"train/{name}.glb")
+        actor = ue.spawn(f"Rural-Train{i}", mesh, (-34450.0 - 1550.0 * i, 17400.0, 0.0), folder="World/Built/Train", materials=looks("Rural", path), tag=f"GLP.Train{i}")
+        actor.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
+        if i == 0:
+            scene.tag(actor, "GLP.Diesel")                                     # the game leaves the steam engine's sound out
+    signs("Crossbuck", lambda label: "railway/crossbuck.glb", "Rural")
+
+
+def cow_material():
+    """The cows' own surface: the two poses of rural_cow.py blended by the primitive's data (0 Lift, 1 Stride, 2 Gait, 3 Phase; the game sets them, GlpGame.cpp
+    SyncCows)."""
+    node = scene.node
+    m = ue.new_material(BUILT, "M_Cow", shading_model=unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    white, masks, flat = plain("plain_white", "opaque"), plain("plain_masks", "mask"), plain("plain_normal", "normal")
+    reads = {}
+    for i, (name, kind, default) in enumerate((("Base", "opaque", white), ("Orm", "mask", masks), ("Normal", "normal", flat))):
+        reads[name] = node(m, unreal.MaterialExpressionTextureSampleParameter2D, -1100, 230 * i - 300, parameter_name=name, texture=default, sampler_type=ue.KIND[kind][2])
+    data = {}
+    for i, (name, default) in enumerate((("Lift", 0.0), ("Stride", 0.0), ("Gait", 0.0), ("Phase", 0.0))):
+        data[name] = node(m, unreal.MaterialExpressionScalarParameter, -1500, 100 * i, parameter_name=name, default_value=default, use_custom_primitive_data=True, primitive_data_index=i, group="Cow")
+    pose = {k: node(m, unreal.MaterialExpressionTextureCoordinate, -1500, 500 + 100 * i, coordinate_index=i + 1) for i, k in enumerate("ABC")}
+    local = node(m, unreal.MaterialExpressionLocalPosition, -1500, 900)
+    offset = ue.custom(m, ue.shader("cow.hlsl"), {"A": pose["A"], "B": pose["B"], "Local": local, "Seconds": node(m, unreal.MaterialExpressionTime, -1500, 1000), **data}, {}, x=-900, y=700, description="Cow")
+    world = node(m, unreal.MaterialExpressionTransform, -500, 700, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    mel.connect_material_expressions(offset, "", world, "")
+    normal = ue.custom(m, ue.shader("cow_normal.hlsl"), {"Bump": (reads["Normal"], "RGB"), "B": pose["B"], "C": pose["C"], "Lift": data["Lift"]}, {}, x=-700, y=300, description="Cow normal")
+    base = node(m, unreal.MaterialExpressionMultiply, -500, -300)
+    mel.connect_material_expressions(reads["Base"], "RGB", base, "A")
+    mel.connect_material_expressions(node(m, unreal.MaterialExpressionVertexColor, -900, -500), "", base, "B")
+    return ue.finish(m, base=base, roughness=(reads["Orm"], "G"), specular=0.35, normal=normal, offset=world)
+
+
+def cows():
+    """One actor a cow of the simulation's herd (tag GLP.Cow): the game sets each where the herd has her."""
+    clear("Cow")
+    ue.remove(["Cow-*"])
+    parent = cow_material()
+    looks_of, meshes_of = {}, {}
+    for coat in ("red", "dark", "fawn"):
+        meshes_of[coat], path = piece("Rural", f"cow/cow_{coat}.glb", fallback=0.15)
+        maps = {p: ue.texture("Rural", f"T_{f}", os.path.join(SOURCES, "Rural", "textures", f"{f}.jpg"), k, flip_green=k == "normal")
+                for p, f, k in (("Base", f"cow_{coat}_BC", "opaque"), ("Orm", "cow_ORM", "mask"), ("Normal", "cow_N", "normal"))}
+        looks_of[coat] = ue.instance("Rural", f"MI_Rural_Cow{coat.capitalize()}", parent, textures=maps)
+    for i, (_, _, (x, y, z), yaw) in enumerate(world_props("Cow")):
+        coat = ("red", "dark", "red", "fawn", "red", "red", "dark")[i * 5 % 7]
+        actor = ue.spawn(f"Cow-{i}", meshes_of[coat], (x, y, z - 2.0), yaw, folder="World/Built/Cows", default=looks_of[coat], tag="GLP.Cow")
+        component = actor.static_mesh_component
+        component.set_mobility(unreal.ComponentMobility.MOVABLE)
+        size = 0.94 + 0.10 * (i * 0.618 % 1.0)
+        actor.set_actor_scale3d(unreal.Vector(size, size, size))
+        for slot, value in enumerate((1.0 if i % 4 == 1 else 0.0, 0.0, 0.0, i * 0.618 % 1.0)):
+            component.set_default_custom_primitive_data_float(slot, value)
+    log(f"cows: {i + 1}")
+
+
+def signs(kind, choose, package):
+    """The props a car can knock over, one actor each with the tag the game finds them by (AGlpGame::MapProps)."""
+    clear(kind)
+    ue.remove([f"{kind}-*"])                                             # an earlier run's: those are not the export's
+    count = 0
+    for _, label, at, yaw in world_props(kind):
+        file = choose(label)
+        if file is None:
+            continue
+        mesh, path = piece(package, file)
+        actor = ue.spawn(f"{kind}-{count}", mesh, at, yaw, folder="World/Built/Signs", materials=looks(package, path), tag="GLP.Prop")
+        actor.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
+        count += 1
+    log(f"{kind}: {count}")
+
+
+# ---- the stunt road's steel and the road signs -----------------------------------------------------------
+
+SIGNS = {"90>": "SM_Sign_Curve90R", "90<": "SM_Sign_Curve90L", "DIP": "SM_Sign_Dip", "60": "SM_Sign_Limit60", "->": "SM_Sign_Chevron"}
+GANTRIES = {"START": "SM_Gantry_Start", "SPEED/STUNT": "SM_Gantry_SpeedStunt", "CHECKPOINT": "SM_Gantry_Checkpoint"}
+# The structures' parts lie about one origin on the ground, their axes the world's (steel_loop.py, steel_bridge.py: metres, x east, z south).
+STRUCTURES = {"SM_Loop_": (35.73, 442.87), "SM_Drawbridge_": (238.56, 337.47), "SM_Overpass_Final_": (-39.26, -0.30), "SM_Overpass_Stunt_": (-296.43, 397.06)}
+
+
+def steel():
+    folder = os.path.join(SOURCES, "Steel")
+    files = sorted(f for f in os.listdir(folder) if f.endswith(".glb"))
+    turn = {}
+
+    def next_of(stem):
+        """The kind's variants in turn, so that no two alike stand next to each other."""
+        own = [f for f in files if f == stem + ".glb" or (f.startswith(stem + "_") and len(f) == len(stem) + 6)]
+        if not own:
+            return None
+        turn[stem] = turn.get(stem, -1) + 1
+        return own[turn[stem] % len(own)]
+    signs("Sign", lambda label: next_of(SIGNS[label]), "Steel")
+    for kind, choose in (("Gate", lambda label: next_of(GANTRIES[label])), ("Signpost", lambda label: next_of(GANTRIES[label])), ("Barrier", lambda label: next_of("SM_Barricade"))):
+        clear(kind)
+        ue.remove([f"Steel-{kind}*"])
+        for i, (_, label, at, yaw) in enumerate(world_props(kind)):
+            mesh, path = piece("Steel", choose(label))
+            ue.spawn(f"Steel-{kind}-{i}", mesh, at, yaw, folder="World/Built/Steel", materials=looks("Steel", path))
+    # The bridges, the overpasses and the loop's frame: all of the export's decks, rails and pillars; the loop's grating stays.
+    clear("Pier")
+    ue.remove(["LoopFrame-Stunt", "Towers", "Slab-*", "Railings-*", "Pillars-*"])
+    for stem, (x, z) in STRUCTURES.items():
+        parts = [f for f in files if f.startswith(stem)]
+        ue.remove([stem + "*"])
+        for file in parts:
+            mesh, path = piece("Steel", file, fallback=0.03)
+            ue.spawn(os.path.splitext(file)[0], mesh, (x * 100.0, z * 100.0, 0.0), folder="World/Built/Steel", materials=looks("Steel", path))
+        log(f"{stem}*: {len(parts)} parts")
+    # The column on the skid pad is a town's water tower.
+    clear("Tower")
+    ue.remove(["Steel-WaterTower"])
+    for _, _, at, _ in world_props("Tower"):
+        mesh, path = piece("Steel", "SM_WaterTower.glb")
+        ue.spawn("Steel-WaterTower", mesh, at, 40.0, folder="World/Built/Steel", materials=looks("Steel", path))
+    ue.remove(["Steel-Marker*"])
+    for colour in ("Amber", "White"):
+        place(f"Steel-Marker{colour}", "Steel", [f"SM_Delineator_{colour}_{v}.glb" for v in "ABCD"], f"markers_{colour.lower()}", folder="World/Built/Steel", cull=700)
+
+
+# ---- the farms, the gas station and the hut --------------------------------------------------------------
+
+# The meshes that take the props' places, in the order of world.json; a house by its colour.
+BUILDINGS = {"Barn": ["barn_a", "barn_b", "barn_c"], "House": {"white": ["house_white_a", "house_white_b"], "orange": ["house_orange_a", "house_orange_b"]},
+             "Shop": ["station"], "Pump": ["pump_a", "pump_b"], "Hut": ["hut"]}
+
+
+def building(label, name, at, yaw, tag=None):
+    """One building with the glass of its windows, which is a mesh of its own (Nanite draws no translucent surface)."""
+    path = os.path.join(SOURCES, "Buildings", f"{name}.glb")
+    mesh, path = piece("Buildings", f"{name}.glb", fallback=0.10)
+    made = ue.spawn(label, mesh, at, yaw, folder="World/Built/Buildings", materials=looks("Buildings", path), tag=tag)
+    glass = os.path.join(SOURCES, "Buildings", f"{name}_glass.glb")
+    if os.path.exists(glass):
+        for mesh in ue.meshes("Buildings", glass, nanite=False).values():
+            window = ue.spawn(f"{label}-Glass", mesh, at, yaw, folder="World/Built/Buildings", default=pane())
+            window.static_mesh_component.set_editor_property("cast_shadow", False)
+            window.attach_to_actor(made, "", unreal.AttachmentRule.KEEP_WORLD, unreal.AttachmentRule.KEEP_WORLD, unreal.AttachmentRule.KEEP_WORLD)
+    return made
+
+
+def buildings():
+    ue.remove(["Building-*"])
+    # The farms' lamps hang from the old buildings and stay: the game lights them by their tag.
+    for actor in ue.actor_sub.get_all_level_actors():
+        if actor.actor_has_tag("GLP.YardLamp"):
+            actor.detach_from_actor(unreal.DetachmentRule.KEEP_WORLD, unreal.DetachmentRule.KEEP_WORLD, unreal.DetachmentRule.KEEP_WORLD)
+    folder = os.path.join(SOURCES, "Buildings")
+    for kind, names in BUILDINGS.items():
+        turn = {}
+        clear(kind)
+        for i, (_, label, at, yaw) in enumerate(world_props(kind)):
+            own = names[label] if isinstance(names, dict) else names
+            name = own[turn.get(label, 0) % len(own)]
+            turn[label] = turn.get(label, 0) + 1
+            building(f"Building-{kind}-{i}", name, at, yaw)
+        log(f"{kind}: {sum(turn.values())}")
+    # What stands about the farms: the maker's own table (buildings_places.json: file, x, z_south, yaw_degrees), on the drawn ground.
+    table = os.path.join(folder, "buildings_places.json")
+    replaced = {n for names in BUILDINGS.values() for own in (names.values() if isinstance(names, dict) else [names]) for n in own}
+    count = 0
+    if os.path.exists(table):
+        places = json.load(open(table))
+        for entry in places.get("places", places) if isinstance(places, dict) else places:
+            name = os.path.splitext(os.path.basename(entry["file"]))[0]
+            if name in replaced or name.endswith("_glass"):
+                continue
+            building(f"Building-Yard-{count}", name, (entry["x"] * 100.0, entry["z_south"] * 100.0, entry.get("height", 0.0) * 100.0), entry["yaw_degrees"])
+            count += 1
+    log(f"yard pieces: {count}")

@@ -1,0 +1,689 @@
+"""The road's own maps: sections of 11 x 88 m of an old, sun-bleached two-lane highway, which join lengthwise in any
+order, turned round or mirrored.
+Usage: python road_maps.py [section ...]        (0 to 5; without any, all of them)
+Writes Import/World/Road/T_Road_Section<k>_Color.png (sRGB absolute albedo; alpha: loose cover, sand and gravel lying on
+the asphalt or in its broken edge) and T_Road_Section<k>_Data.png (R roughness; G height, -24 to +8 mm; B tar, 0.5 at the
+band's edge and 0 or 1 three centimetres outside or inside it; A what is left of the paint where a line crosses), 1024 x
+8192: u runs across the road from its left edge to its right, v along it.
+
+How it is made. The tone, the grain and the stains come from a photoscan of thirty metres of real road from the air
+(Poly Haven aerial_asphalt_01), laid down in two turned copies that are blended where neither shows a mark of its own.
+What crews, wheels and frost do is drawn over it at 5.4 mm a pixel: cracks run the way of least resistance round the
+scan's stones (a least-cost path, so they fork and wander as real ones do), the tar follows them as a hand would pour it,
+fatigue cracks split cells of asphalt one after the other, patches are cut square and sealed round, the edge breaks off.
+Every section starts and ends in the same plain profile (the centre joint at the middle, no other crack), which is why
+any two fit together, turned round or mirrored too."""
+import math
+import os
+import sys
+import time
+
+from scipy import ndimage as ndi
+
+from road_lib import *
+
+W, H = 2048, 16384                       # working size of a section
+PX = 11.0 / W                            # metres a pixel, both ways
+HALF = 5.5
+JOIN = 3.0                               # metres at each end that turn to the common profile
+HEIGHT_LOW, HEIGHT_HIGH = -24.0, 8.0     # mm, the range of the data map's G
+TAR_REACH = 0.03                         # metres from the band's edge to 0 or 1 in B
+GRAIN = 0.40                             # how much of the scan's grain is kept: at a centimetre a pixel its stones come out three times too big
+CRACK_OPEN = 5.0                         # mm of height at which the shader opens a crack
+SECTIONS = 6
+WHEELS = (1.95, 3.50)                    # metres from the centre line to the wheel paths; the lane's middle between them
+LANE = 2.72
+
+# Linear albedos.
+ASPHALT = np.array([0.206, 0.189, 0.166], np.float32)          # sun-bleached, a little warm
+BITUMEN = np.array([0.030, 0.028, 0.026], np.float32)          # what a fresh break or a deep crack shows
+TAR = np.array([0.046, 0.044, 0.042], np.float32)              # old crack sealant under road dust
+DUST = srgb(158, 134, 110)                                       # what blows off the shoulder and the land
+SOIL = srgb(104, 82, 62)
+VERGE = np.array([0.150, 0.070, 0.036], np.float32)             # the shoulder's packed cinder next to the asphalt, dust and all
+CINDER = np.array([srgb(*c) for c in ((132, 66, 36), (118, 58, 34), (98, 56, 40), (84, 52, 42), (62, 46, 40), (150, 84, 46), (140, 112, 88))])
+
+x_m = (np.arange(W, dtype=np.float32) + 0.5) * PX - HALF        # metres right of the centre line, by column
+v_m = (np.arange(H, dtype=np.float32) + 0.5) * PX               # metres along, by row
+
+
+def metres(v):
+    return v / PX
+
+
+def ends(width=JOIN):
+    """0 at both ends of the section, 1 from width metres in."""
+    return (smoothstep(0.0, width, v_m) * smoothstep(0.0, width, 88.0 - v_m)).astype(np.float32)[:, None]
+
+
+def smooth_line(a, sigma):
+    return ndi.gaussian_filter1d(a.astype(np.float32), sigma, mode="nearest")
+
+
+# ---- the scan underneath ---------------------------------------------------------------------------------
+
+class Scan:
+    """aerial_asphalt_01 at the section's scale: its grain (each pixel over the mean of the hand's breadth round it), its
+    own broad tones, its warmth, and where it carries marks (skids, cracks, blots) that must not come back too often."""
+    def __init__(self):
+        cache = os.path.join(SRC, "aerial_asphalt_01", f"clean_{int(PX * 1e6)}.npz")
+        if os.path.exists(cache):
+            with np.load(cache) as z:
+                self.grain, self.tone, self.warm, self.marks = (z[k] for k in ("grain", "tone", "warm", "marks"))
+            self.side = self.grain.shape[0]
+            return
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = None
+        side = int(round(30.0 / PX / 8)) * 8
+        with Image.open(os.path.join(SRC, "aerial_asphalt_01", "aerial_asphalt_01_diff_8k.jpg")) as im:
+            rgb = np.asarray(im.convert("RGB").resize((side, side), Image.LANCZOS))
+        lin = to_linear(rgb)
+        lum = luminance(lin)
+        wrap = ("wrap", "wrap")
+        near, wide = blur(lum, 0.12 / PX, wrap), blur(lum, 1.6 / PX, wrap)
+        self.side = side
+        self.grain = np.clip(lum / near, 0.25, 3.0).astype(np.float16)
+        self.tone = np.clip(near / wide, 0.5, 1.6).astype(np.float16)
+        warm = blur(lin[..., 0], 0.05 / PX, wrap) / np.maximum(blur(lin[..., 2], 0.05 / PX, wrap), 1e-3)
+        self.warm = np.clip(warm / float(np.mean(warm)), 0.7, 1.6).astype(np.float16)
+        # marks: cracks and blots (dark over a finger's breadth), skids (dark over a hand's), stains of another colour
+        crack = smoothstep(0.78, 0.66, blur(lum, 0.012 / PX, wrap) / blur(lum, 0.25 / PX, wrap))
+        crack = smoothstep(0.10, 0.35, blur(crack, 0.020 / PX, wrap))
+        skid = smoothstep(0.90, 0.82, blur(lum, 0.06 / PX, wrap) / wide)
+        colour = smoothstep(1.16, 1.40, self.warm.astype(np.float32))
+        marks = np.clip(blur(np.maximum(np.maximum(crack, skid), colour), 0.06 / PX, wrap) * 2.5, 0, 1)
+        # other asphalt laid over them, twice, from places without any
+        for oy, ox in ((0.37, 0.21), (0.61, 0.47), (0.18, 0.73)):
+            shift = (int(oy * side), int(ox * side))
+            put = marks * (1.0 - np.roll(marks, shift, (0, 1)))
+            for name in ("grain", "tone", "warm"):
+                layer = getattr(self, name).astype(np.float32)
+                setattr(self, name, lerp(layer, np.roll(layer, shift, (0, 1)), put).astype(np.float16))
+            marks = marks - put
+        self.marks = marks.astype(np.float16)
+        np.savez(cache, grain=self.grain, tone=self.tone, warm=self.warm, marks=self.marks)
+
+    def lay(self, rng, h=H, w=W):
+        """A copy over the whole section: a random offset, one of the eight turns and mirrorings."""
+        oy, ox = rng.integers(0, self.side, 2)
+        turn, flip = int(rng.integers(0, 4)), bool(rng.integers(0, 2))
+        rows, cols = (np.arange(h) + oy) % self.side, (np.arange(w) + ox) % self.side
+        out = []
+        for layer in (self.grain, self.tone, self.warm, self.marks):
+            a = np.rot90(layer, turn)
+            a = a[:, ::-1] if flip else a
+            out.append(a[np.ix_(rows, cols)].astype(np.float32))
+        return out
+
+
+def ground(rng, scan):
+    """Two copies of the scan, each covering the other's marks. Returns the grain, the tone and the warmth."""
+    a, b = scan.lay(rng), scan.lay(rng)
+    mask = smoothstep(-0.35, 0.35, fbm(rng, (H, W), metres(1.6), 3) + 2.4 * (a[3] - b[3]))
+    grain, tone, warm = (lerp(p, q, mask) for p, q in zip(a[:3], b[:3]))
+    return grain / np.float32(np.mean(grain)), tone, warm
+
+
+# ---- cracks, tar, patches, the edge ----------------------------------------------------------------------
+
+class Section:
+    def __init__(self, k, scan):
+        self.k = k
+        self.rng = rng = np.random.default_rng(1989_00 + k)
+        self.scan = scan
+        self.grain, self.tone, self.warm = ground(rng, scan)
+        self.resist = np.clip(self.grain, 0.4, 1.8) + 0.25 * noise(rng, (H, W), 2.2)       # bright stones hold, the dark mortar gives
+        self.crack = np.zeros((H, W), np.float32)            # mm deep, a V about each crack
+        self.open = np.zeros((H, W), np.float32)             # the share of a pixel that a crack takes
+        self.lips = np.zeros((H, W), np.float32)             # the broken edges of open cracks, 0..1
+        self.tar = np.full((H, W), -TAR_REACH, np.float32)   # metres inside (+) or outside (-) the poured bands
+        self.old_tar = np.full((H, W), -TAR_REACH, np.float32)   # the same, only of tar poured before the lines were painted
+        self.new = np.zeros((H, W), np.float32)              # patches of other asphalt, 0..1
+        self.shade = np.ones((H, W), np.float32)             # what multiplies the asphalt's albedo
+        self.level = np.zeros((H, W), np.float32)            # mm, broad height: patches, sunk cells
+        self.bare = np.zeros((H, W), np.float32)             # popped-out asphalt, 0..1
+        self.said = []
+        self.taken = []                                      # (x0, x1, v0, v1) of patches and fatigued places
+
+    # A crack: rows ys, columns xs (floats), one point a pixel or so along it.
+    def draw(self, ys, xs, width_mm, taper=(True, True), sway=0.45, limit=None):
+        """An open crack whose width (mm) breathes along it. The V it leaves in the height is 18 mm of flank to 12 mm of
+        depth, so that it stands CRACK_OPEN deep exactly as far out as the crack is wide."""
+        rng, n = self.rng, len(ys)
+        if n < 6:
+            return
+        w = width_mm * np.exp(sway * noise1(rng, n, metres(0.35), 5))
+        s = np.arange(n, dtype=np.float32) * PX
+        length = s[-1]
+        if taper[0]:
+            w = w * smoothstep(0.0, min(0.5, length * 0.4), s)
+        if taper[1]:
+            w = w * smoothstep(0.0, min(0.5, length * 0.4), length - s)
+        if limit is not None:
+            w = w * limit
+        depth = np.where(w > 0.3, CRACK_OPEN + 0.5 * w / 18.0 * 12.0, CRACK_OPEN * w / 0.3)
+        stamp_max(self.crack, ys, xs, np.minimum(depth, 16.0), 12.0 / (0.018 / PX))
+        share = np.minimum(w / (PX * 1000.0), 1.0)
+        stamp_max(self.open, ys, xs, share + np.maximum(w / (PX * 1000.0) - 1.0, 0.0) * 0.5, np.maximum(share, 0.2))
+        stamp_max(self.lips, ys, xs, np.clip(w / 9.0, 0.0, 1.0), 1.0 / (0.028 / PX))
+
+    def pour(self, ys, xs, width_m, wobble=0.004, skip=0.0, blobs=True, old=False, hold=None):
+        """Sealant over a crack: a hand follows it, smoother than it runs, 3 to 8 cm wide, with a blob where the wand
+        stopped and now and then a stretch missed. old: poured before the lines were painted. hold: rows' share of the
+        crack that is sealed whatever chance says (the section's ends)."""
+        rng, n = self.rng, len(ys)
+        if n < 8:
+            return
+        hand = metres(0.07)
+        sy, sx = smooth_line(ys, hand) + metres(wobble) * noise1(rng, n, metres(0.6), 2), smooth_line(xs, hand) + metres(wobble) * noise1(rng, n, metres(0.6), 2)
+        half = 0.5 * width_m * np.exp(0.17 * noise1(rng, n, metres(0.5), 3)) + 0.0022 * noise1(rng, n, metres(0.03), 3, 0.8)
+        gate = np.ones(n, np.float32)
+        if skip > 0.0:
+            hole = noise1(rng, n, metres(1.6), 2)
+            gate = smoothstep(0.0, 0.10, np.quantile(hole, 1.0 - skip) - hole)
+            if hold is not None:
+                gate = np.maximum(gate, hold)
+        half = half * gate
+        keep = half > 0.006
+        fields = (self.tar, self.old_tar) if old else (self.tar,)
+        for field in fields:
+            stamp_max(field, sy[keep], sx[keep], half[keep], PX, floor=-TAR_REACH)
+        if blobs:
+            for i in np.flatnonzero(np.diff(np.concatenate(([0], keep.astype(np.int8), [0]))) != 0):
+                i = min(max(int(i), 0), n - 1)
+                if rng.random() < 0.6:
+                    for field in fields:
+                        stamp_max(field, sy[i:i + 1], sx[i:i + 1], np.array([0.5 * width_m * rng.uniform(1.05, 1.5)]), PX, floor=-TAR_REACH)
+
+    def across(self, v, x0=-HALF, x1=HALF, lean=0.0, wander=0.07):
+        """The course of a thermal crack across the road at v metres, from x0 to x1."""
+        rng = self.rng
+        c0, c1 = max(int((x0 + HALF) / PX), 0), min(int((x1 + HALF) / PX), W)
+        n = c1 - c0
+        span = metres(1.1)
+        r0 = int(np.clip(metres(v) - span, 0, H - 2 * span - 1))
+        cost = self.resist[r0:r0 + int(2 * span), c0:c1]
+        t = np.linspace(-0.5, 0.5, n, dtype=np.float32)
+        target = metres(v) - r0 + metres(lean) * t * (x1 - x0) / 11.0 + metres(wander) * noise1(rng, n, metres(2.6), 3)
+        path = least_path(cost, target, pull=0.0009, bend=0.30)
+        return path.astype(np.float32) + r0, np.arange(c0, c1, dtype=np.float32)
+
+    def along(self, x, v0, v1, wander=0.08, cell=4.5, to=None):
+        """The course of a crack along the road near x metres, from v0 to v1 metres."""
+        rng = self.rng
+        r0, r1 = int(max(metres(v0), 0)), int(min(metres(v1), H))
+        n = r1 - r0
+        span = metres(0.6)
+        c0 = int(np.clip(metres(x + HALF) - span, 0, W - 2 * span - 1))
+        cost = self.resist[r0:r1, c0:c0 + int(2 * span)].T
+        target = metres(x + HALF) - c0 + metres(wander) * noise1(rng, n, metres(cell), 4)
+        if to is not None:                    # runs to a fixed line at the section's ends
+            fade = smoothstep(0.0, JOIN * 2, v_m[r0:r1]) * smoothstep(0.0, JOIN * 2, 88.0 - v_m[r0:r1])
+            target = lerp(np.full(n, metres(to + HALF) - c0, np.float32), target, fade)
+        path = least_path(cost, target, pull=0.0012, bend=0.30)
+        return np.arange(r0, r1, dtype=np.float32), path.astype(np.float32) + c0
+
+    def branch(self, ys, xs, width_mm, reach=(0.25, 1.6)):
+        """A side crack leaving a crack at a random point, running off at an angle and dying out."""
+        rng = self.rng
+        i = int(rng.integers(len(ys) // 12 + 1, len(ys) - len(ys) // 12 - 1))
+        a = max(i - 20, 0), min(i + 20, len(ys) - 1)
+        heading = math.atan2(ys[a[1]] - ys[a[0]], xs[a[1]] - xs[a[0]]) + rng.choice((-1, 1)) * rng.uniform(0.35, 1.1) + (math.pi if rng.random() < 0.5 else 0.0)
+        n = int(metres(rng.uniform(*reach)))
+        turn = np.cumsum(noise1(rng, n, metres(0.10), 4) * 0.020) + 0.5 * noise1(rng, n, metres(0.03), 2)
+        by, bx = ys[i] + np.cumsum(np.sin(heading + turn)), xs[i] + np.cumsum(np.cos(heading + turn))
+        ok = (by > 1) & (by < H - 2) & (bx > 1) & (bx < W - 2)
+        stop = int(np.argmin(ok)) if not ok.all() else n
+        by, bx = by[:stop].astype(np.float32), bx[:stop].astype(np.float32)
+        self.draw(by, bx, width_mm, (False, True))
+        return by, bx
+
+    def free(self, x0, x1, v0, v1, margin=0.8):
+        return all(x1 + margin < a or x0 - margin > b or v1 + margin < c or v0 - margin > d for a, b, c, d in self.taken)
+
+    def fatigue(self, x, v, across, along, cell, width_mm, pop=0.03, strong=1.0):
+        """Alligator cracking: cells of asphalt split one after the other, each split running from side to side of the
+        cell it breaks, so that cracks meet at T-junctions as they do in the road. cell: metres across a piece in the
+        middle of the place; the pieces grow and the cracks close towards its rim."""
+        rng = self.rng
+        h, w = int(metres(along)), int(metres(across))
+        r0, c0 = int(np.clip(metres(v) - h / 2, 2, H - h - 2)), int(np.clip(metres(x + HALF) - w / 2, 0, W - w))
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        d = np.sqrt(((yy / h - 0.5) * 2) ** 2 + ((xx / w - 0.5) * 2) ** 2) + 0.16 * fbm(rng, (h, w), metres(0.7), 3)
+        if c0 == 0 or c0 + w >= W:             # runs out under the edge
+            side = (xx if c0 == 0 else w - xx) / w
+            d = np.sqrt(((yy / h - 0.5) * 2) ** 2 + side ** 2) + 0.16 * fbm(rng, (h, w), metres(0.7), 3)
+        core = smoothstep(1.0, 0.45, d)
+        # what bends a split: broad for the long ones, a stone's breadth for all; gentle enough that no split closes on itself
+        broad, close = fbm(rng, (h, w), metres(0.28), 2, 0.5).ravel(), fbm(rng, (h, w), metres(0.045), 3, 0.7).ravel()
+        breath = fbm(rng, (h, w), metres(0.10), 3, 0.6)
+        label = np.zeros(h * w, np.int32)
+        cells = [(np.arange(h * w, dtype=np.int64), 0)]
+        flat_core = core.ravel()
+        ry, rx = yy.ravel(), xx.ravel()
+        count = 1
+        while cells:
+            idx, gen = cells.pop()
+            m = float(flat_core[idx].mean())
+            if m < 0.03:
+                continue
+            size = cell / PX * lerp(2.6, 1.0, m) * math.exp(0.35 * rng.standard_normal())
+            if len(idx) < size * size * 1.35:
+                continue
+            y, q = ry[idx], rx[idx]
+            dy, dx = y - y.mean(), q - q.mean()
+            # across the piece's long axis, a little off it
+            angle = 0.5 * math.atan2(2 * float((dy * dx).mean()), float((dx * dx).mean() - (dy * dy).mean())) + rng.normal(0, 0.30)
+            extent = math.sqrt(len(idx))
+            f = dx * math.cos(angle) + dy * math.sin(angle) - rng.normal(0, 0.09) * extent
+            f = f + broad[idx] * min(0.05 * extent, 7.0) + close[idx] * min(0.035 * extent, 1.3)
+            y0, x0, y1, x1 = int(y.min()), int(q.min()), int(y.max()) + 1, int(q.max()) + 1
+            local = np.zeros((y1 - y0, x1 - x0), np.int8)
+            local[(y - y0).astype(np.int64), (q - x0).astype(np.int64)] = np.where(f > 0, 1, 2)
+            for a, b in ((1, 2), (2, 1)):                            # what the split cut off goes to the other side
+                part, found = ndi.label(local == a)
+                if found > 1:
+                    sizes = np.bincount(part.ravel())
+                    sizes[0] = 0
+                    local[(part > 0) & (part != int(np.argmax(sizes)))] = b
+            side = local[(y - y0).astype(np.int64), (q - x0).astype(np.int64)] == 1
+            a, b = idx[side], idx[~side]
+            if len(a) < 40 or len(b) < 40:
+                continue
+            edge = np.zeros(local.shape, bool)
+            edge[:, 1:] |= (local[:, 1:] * local[:, :-1]) == 2
+            edge[1:, :] |= (local[1:, :] * local[:-1, :]) == 2
+            ey, ex = np.nonzero(edge)
+            ey, ex = ey + y0, ex + x0
+            wmm = width_mm * strong * max(0.93 ** gen, 0.6) * (0.25 + 0.75 * core[ey, ex]) * np.exp(0.40 * breath[ey, ex])
+            depth = np.where(wmm > 0.3, CRACK_OPEN + 0.5 * wmm / 18.0 * 12.0, CRACK_OPEN * wmm / 0.3)
+            gy, gx = (ey + r0).astype(np.float32), (ex + c0).astype(np.float32)
+            share = wmm / (PX * 1000.0)
+            stamp_max(self.crack, gy, gx, np.minimum(depth, 15.0), 12.0 / (0.018 / PX))
+            stamp_max(self.open, gy, gx, np.minimum(share, 1.6), np.maximum(np.minimum(share, 1.0), 0.2))
+            stamp_max(self.lips, gy, gx, np.clip(wmm / 8.0, 0, 1), 1.0 / (0.030 / PX))
+            label[a] = count
+            count += 1
+            cells += [(a, gen + 1), (b, gen + 1)]
+        label = label.reshape(h, w)
+        # each piece sits a little higher or lower, a little paler or darker, and a few have come out
+        step = rng.normal(0, 1.0, count).astype(np.float32)
+        tint = np.exp(rng.normal(0, 0.05, count)).astype(np.float32)
+        out = (rng.random(count) < pop).astype(np.float32)
+        area = np.bincount(label.ravel(), minlength=count)
+        out[area > (cell / PX) ** 2 * 3] = 0
+        view = (slice(r0, r0 + h), slice(c0, c0 + w))
+        self.level[view] += core * (step[label] * 1.0 - 1.2 * strong)
+        self.shade[view] *= lerp(1.0, tint[label] * lerp(1.0, 0.90, strong), core)
+        gone = blur(out[label] * (core > 0.55), 1.2)
+        gone = smoothstep(0.35, 0.65, gone + 0.12 * noise(rng, (h, w), 2.5))
+        self.bare[view] = np.maximum(self.bare[view], gone)
+        self.taken.append((x - across / 2, x + across / 2, v - along / 2, v + along / 2))
+        self.said.append(f"fatigue {across:.1f}x{along:.1f} m at {x:.1f},{v:.0f} ({count} pieces)")
+
+    def patch(self, x, v, across, along, tone, sealed, fine=True):
+        """A cut-and-fill patch: saw-cut, another asphalt, rolled a little proud, its joint sealed round or left open."""
+        rng = self.rng
+        turn = math.radians(rng.normal(0, 0.8))
+        r0, r1 = int(max(metres(v - along / 2 - 0.4), 0)), int(min(metres(v + along / 2 + 0.4), H))
+        c0, c1 = int(max(metres(x + HALF - across / 2 - 0.4), 0)), int(min(metres(x + HALF + across / 2 + 0.4), W))
+        yy, xx = v_m[r0:r1][:, None] - v, x_m[c0:c1][None, :] - x
+        a, b = xx * math.cos(turn) + yy * math.sin(turn), -xx * math.sin(turn) + yy * math.cos(turn)
+        shape = (r1 - r0, c1 - c0)
+        ragged = 0.006 * fbm(rng, shape, metres(0.12), 3) + 0.010 * noise(rng, shape, metres(0.9))
+        d = np.minimum(across / 2 - np.abs(a), along / 2 - np.abs(b)) + ragged          # metres inside
+        inside = smoothstep(-0.004, 0.004, d)
+        view = (slice(r0, r1), slice(c0, c1))
+        for field, rest in ((self.crack, 0.0), (self.open, 0.0), (self.lips, 0.0), (self.tar, -TAR_REACH), (self.old_tar, -TAR_REACH), (self.bare, 0.0)):
+            field[view] = lerp(field[view], np.float32(rest), inside)
+        if fine:                                                                        # another grain: a third copy, evener
+            grain, _, _, _ = self.scan.lay(rng, *shape)
+            self.grain[view] = lerp(self.grain[view], lerp(1.0, grain, 0.72), inside)
+        self.shade[view] = lerp(self.shade[view], tone * (1.0 + 0.05 * fbm(rng, shape, metres(0.9), 3)), inside)
+        self.new[view] = np.maximum(self.new[view], inside * (1.0 if tone < 0.95 else 0.4))
+        self.level[view] = lerp(self.level[view], 3.0 * smoothstep(0.0, 0.10, d) - 1.0 + 1.0 * noise(rng, shape, metres(0.8)), inside)
+        # the joint: once round
+        corner = [(-across / 2, -along / 2), (across / 2, -along / 2), (across / 2, along / 2), (-across / 2, along / 2)]
+        for i in range(4):
+            (ax, ay), (bx, by) = corner[i], corner[(i + 1) % 4]
+            n = int(metres(math.hypot(bx - ax, by - ay)))
+            t = np.linspace(0, 1, n, dtype=np.float32)
+            lx, ly = lerp(ax, bx, t) + 0.004 * noise1(rng, n, metres(0.10), 3), lerp(ay, by, t) + 0.004 * noise1(rng, n, metres(0.10), 3)
+            px = metres(x + lx * math.cos(turn) - ly * math.sin(turn) + HALF)
+            py = metres(v + lx * math.sin(turn) + ly * math.cos(turn))
+            ok = (px > 1) & (px < W - 2) & (py > 1) & (py < H - 2)
+            px, py = px[ok], py[ok]
+            if len(px) < 10:
+                continue
+            self.draw(py, px, 3.0 if sealed else 5.0, (False, False))
+            if sealed:
+                self.pour(py, px, rng.uniform(0.055, 0.085), skip=0.04)
+        self.taken.append((x - across / 2, x + across / 2, v - along / 2, v + along / 2))
+        self.said.append(f"patch {across:.1f}x{along:.1f} m at {x:.1f},{v:.0f} tone {tone} {'sealed' if sealed else 'open'}")
+
+    def edge(self):
+        """Where the asphalt ends: 3 to 20 cm short of the mesh's edge, in scallops, with cracks behind the worst bites.
+        Returns the metres inside the broken edge (negative: gone) and the cover of gravel and sand."""
+        rng = self.rng
+        inside = np.empty((H, W), np.float32)
+        fade = ends()[:, 0]
+        self.bites = {}
+        for side in (-1, 1):
+            bite = 0.055 + 0.022 * noise1(rng, H, metres(5.0), 4, 0.6)
+            for _ in range(int(rng.integers(9, 15))):                                    # a wheel drops off, a piece breaks away
+                centre, length, deep = rng.uniform(2, 86), rng.uniform(0.35, 2.6), rng.uniform(0.05, 0.17) if rng.random() < 0.85 else rng.uniform(0.2, 0.30)
+                t = np.abs(v_m - centre) / (length / 2)
+                bite = np.maximum(bite, np.where(t < 1, deep * np.sqrt(np.maximum(1 - t ** 2.4, 0)) + 0.03, 0))
+                if deep > 0.10 and rng.random() < 0.7:                                    # the next piece to go: a crack round it
+                    n = int(metres(length * 1.7))
+                    s = np.linspace(-1, 1, n, dtype=np.float32)
+                    away = deep + 0.04 + rng.uniform(0.08, 0.22) * np.sqrt(np.maximum(1 - s * s, 0)) + 0.008 * noise1(rng, n, metres(0.12), 4)
+                    ys, xs = metres(centre + s * length * 0.85), metres(side * (HALF - away) + HALF)
+                    ok = (ys > 2) & (ys < H - 3)
+                    self.draw(ys[ok].astype(np.float32), xs[ok].astype(np.float32), rng.uniform(3, 7), (False, False))
+            bite = lerp(0.06, np.clip(bite, 0.02, 0.33), fade)
+            self.bites[side] = bite
+            half = slice(0, W // 2) if side < 0 else slice(W // 2, W)
+            inside[:, half] = HALF - np.abs(x_m[half])[None, :] - bite[:, None]
+        near = np.abs(x_m) > HALF - 0.7
+        cols = np.flatnonzero(near)
+        for part in (cols[cols < W // 2], cols[cols >= W // 2]):
+            view = (slice(None), slice(part[0], part[-1] + 1))
+            shape = (H, len(part))
+            inside[view] += 0.010 * fbm(rng, shape, metres(0.045), 3, 0.7) + 0.012 * noise(rng, shape, metres(0.16))
+        return inside
+
+    # ---- the whole road ----------------------------------------------------------------------------------
+
+    def build(self):
+        rng = self.rng
+        # the joint between the two lanes' paving, wandering beside the line, sealed for most of its way
+        ys, xs = self.along(rng.choice((-1, 1)) * 0.10, 0, 88, wander=0.09, cell=9.0, to=0.0)
+        self.joint = (xs * PX - HALF).astype(np.float32)
+        hold = 1.0 - ends(1.5)[:, 0][ys.astype(int)]
+        self.draw(ys, xs, 4.0, (False, False))
+        self.pour(ys, xs, 0.050, skip=rng.uniform(0.10, 0.35), old=True, hold=hold)
+        for _ in range(int(rng.integers(2, 5))):
+            self.branch(ys[1000:-1000], xs[1000:-1000], 2.0, (0.2, 0.8))
+        # thermal cracks across the road
+        v = rng.uniform(4.0, 9.0)
+        while v < 84.0:
+            kind = rng.random()
+            lean = rng.normal(0, 0.45)
+            wide = rng.uniform(3.0, 8.0)
+            band = rng.uniform(0.036, 0.075)
+            if kind < 0.62:
+                spans = [(-HALF, HALF)]
+            elif kind < 0.80:                                          # two that miss each other at the middle
+                spans = [(-HALF, rng.uniform(0.1, 0.9)), (rng.uniform(-0.9, -0.1), HALF)]
+            else:                                                      # one lane only
+                spans = [(-HALF, rng.uniform(-0.3, 0.6))] if rng.random() < 0.5 else [(rng.uniform(-0.6, 0.3), HALF)]
+            shift = 0.0
+            for x0, x1 in spans:
+                ys, xs = self.across(v + shift, x0, x1, lean)
+                self.draw(ys, xs, wide, (x0 > -HALF, x1 < HALF))
+                sealed = rng.random() < 0.78
+                if sealed:
+                    self.pour(ys, xs, band, skip=rng.choice((0.0, 0.0, 0.05, 0.14)))
+                if rng.random() < 0.30:                                 # doubled: a second crack a hand or two away
+                    off = rng.choice((-1, 1)) * rng.uniform(0.10, 0.32)
+                    a, b = (rng.uniform(x0, x0 + (x1 - x0) * 0.5), rng.uniform(x0 + (x1 - x0) * 0.6, x1))
+                    y2, x2 = self.across(v + shift + off, a, b, lean, 0.05)
+                    self.draw(y2, x2, wide * 0.6)
+                    if sealed and rng.random() < 0.7:
+                        self.pour(y2, x2, band * 0.85)
+                for _ in range(int(rng.integers(1, 5))):
+                    self.branch(ys, xs, wide * rng.uniform(0.3, 0.6))
+                shift = rng.choice((-1, 1)) * rng.uniform(0.15, 0.6)
+            v += rng.uniform(7.0, 15.0) if rng.random() < 0.8 else rng.uniform(3.0, 6.0)
+        # cracks along the wheel paths, some of them sealed
+        for _ in range(int(rng.integers(3, 6))):
+            side, wheel = rng.choice((-1, 1)), rng.choice(WHEELS)
+            v0 = rng.uniform(4, 70)
+            v1 = min(v0 + rng.uniform(3, 16), 84)
+            ys, xs = self.along(side * (wheel + rng.normal(0, 0.25)), v0, v1, 0.07)
+            self.draw(ys, xs, rng.uniform(2, 5))
+            if rng.random() < 0.45:
+                self.pour(ys, xs, rng.uniform(0.035, 0.06), skip=0.15)
+            for _ in range(int(rng.integers(1, 4))):
+                self.branch(ys, xs, 2.0, (0.2, 0.9))
+        # hairlines
+        for _ in range(int(rng.integers(12, 20))):
+            x, v0 = rng.uniform(-4.9, 4.9), rng.uniform(4, 82)
+            if rng.random() < 0.5:
+                ys, xs = self.along(x, v0, v0 + rng.uniform(0.6, 3.0), 0.05, 1.5)
+            else:
+                ys, xs = self.across(v0, max(x - rng.uniform(0.3, 1.4), -HALF), min(x + rng.uniform(0.3, 1.4), HALF), rng.normal(0, 3.0), 0.05)
+            self.draw(ys, xs, rng.uniform(1.0, 2.6))
+        # an old block-cracked place, hairlines only
+        for _ in range(int(rng.integers(1, 3))):
+            across, along = rng.uniform(2.0, 3.6), rng.uniform(4.0, 9.0)
+            x, v0 = rng.uniform(-3.4, 3.4), rng.uniform(8, 80)
+            if self.free(x - across / 2, x + across / 2, v0 - along / 2, v0 + along / 2):
+                self.fatigue(x, v0, across, along, 0.36, 1.8, pop=0.0, strong=0.35)
+                self.taken.pop()
+        # patches, two or three, of different ages
+        for i in range(int(rng.integers(2, 4))):
+            for _ in range(30):
+                across, along = rng.uniform(0.9, 2.6), rng.uniform(1.4, 6.5)
+                x, v0 = rng.choice((-1, 1)) * rng.uniform(1.2, 4.2), rng.uniform(6, 82)
+                if abs(x) + across / 2 < 4.9 and abs(x) - across / 2 > 0.25 and v0 - along / 2 > 4 and v0 + along / 2 < 84 and self.free(x - across / 2, x + across / 2, v0 - along / 2, v0 + along / 2, 2.0):
+                    self.patch(x, v0, across, along, rng.choice((0.50, 0.62, 0.74, 1.12)), rng.random() < 0.6)
+                    break
+        # fatigue near the edge, where the wheels run and the base is wet
+        for _ in range(int(rng.integers(2, 4))):
+            for _ in range(30):
+                side = rng.choice((-1, 1))
+                across, along = rng.uniform(0.8, 1.5), rng.uniform(1.8, 6.0)
+                x, v0 = side * (HALF - 0.05 - across / 2 if rng.random() < 0.6 else rng.uniform(3.2, 4.3)), rng.uniform(6, 82)
+                if v0 - along / 2 > 4 and v0 + along / 2 < 84 and self.free(x - across / 2, x + across / 2, v0 - along / 2, v0 + along / 2, 1.0):
+                    self.fatigue(x, v0, across, along, rng.uniform(0.09, 0.15), rng.uniform(6.0, 9.0))
+                    break
+        # cracks along the edge
+        for side in (-1, 1):
+            for _ in range(int(rng.integers(1, 3))):
+                v0 = rng.uniform(4, 74)
+                ys, xs = self.along(side * rng.uniform(4.95, 5.25), v0, min(v0 + rng.uniform(3, 12), 84), 0.05, 2.0)
+                self.draw(ys, xs, rng.uniform(3, 6))
+                for _ in range(int(rng.integers(2, 6))):
+                    self.branch(ys, xs, 3.0, (0.15, 0.5))
+        inside = self.edge()
+        self.compose(inside)
+
+    def compose(self, inside):
+        """Everything put together, a stretch of rows at a time (the whole section at once took eight gigabytes)."""
+        rng = self.rng
+        whole = (H, W)
+        fade_all = ends()
+        ax = np.abs(x_m)[None, :]
+        lane = np.exp(-((ax - LANE) / 0.30) ** 2)
+        for _ in range(int(rng.integers(150, 260))):                                      # drips under the engines, blots
+            r, v0 = rng.uniform(0.004, 0.022) * (2.2 if rng.random() < 0.05 else 1.0), rng.uniform(1, 87)
+            x = rng.choice((-1, 1)) * (LANE + rng.normal(0, 0.16)) if rng.random() < 0.75 else rng.uniform(-5, 5)
+            self.blot(self.shade, x, v0, r, rng.uniform(0.35, 0.75))
+        for _ in range(int(rng.integers(1, 3))):                                          # tyres locked years ago
+            self.skid(self.shade)
+        beside_all = np.clip(blur(self.open, metres(0.05)) * 5.0, 0, 1)
+        # along the road only
+        line = dict(joint=noise1(rng, H, metres(7), 3), worn_l=noise1(rng, H, metres(7), 3), worn_m=noise1(rng, H, metres(7), 3), worn_r=noise1(rng, H, metres(7), 3), rim_l=noise1(rng, H, metres(1.6), 4), rim_r=noise1(rng, H, metres(1.6), 4), wander=noise1(rng, H, metres(14), 2), left=noise1(rng, H, metres(11), 2), right=noise1(rng, H, metres(11), 2), oil=noise1(rng, H, metres(6), 3),
+                    bank_l=noise1(rng, H, metres(3.0), 3), bank_r=noise1(rng, H, metres(3.0), 3), cross_l=noise1(rng, H, metres(9), 2), cross_m=noise1(rng, H, metres(9), 2), cross_r=noise1(rng, H, metres(9), 2))
+        lean = 1.0 + 0.030 * float(rng.choice((-1, 1))) * (x_m > 0)[None, :]
+        # over the whole of it
+        n = dict(joint=Noise(rng, whole, (metres(0.30), metres(0.035)), 3, 0.7), flakes=Noise(rng, whole, (metres(0.030), metres(0.15)), 2, 0.6), crumbs=Noise(rng, whole, metres(0.055), 3, 0.6), streak=Noise(rng, whole, (metres(3.2), metres(0.05)), 3, 0.6), bleed_a=Noise(rng, whole, (metres(4.5), metres(0.30))), bleed_b=Noise(rng, whole, (metres(0.8), metres(0.10)), 3), bleed_c=Noise(rng, whole, 3.0),
+                 tone_a=Noise(rng, whole, (metres(16), metres(5))), tone_b=Noise(rng, whole, metres(2.2), 3), lips=Noise(rng, whole, 5.0), filled=Noise(rng, whole, metres(2.0)), lip=Noise(rng, whole, metres(0.6), 3),
+                 drift=Noise(rng, whole, (metres(2.4), metres(0.35)), 4, 0.55), dusty_a=Noise(rng, whole, metres(0.7), 4), dusty_b=Noise(rng, whole, 3.0), tar=Noise(rng, whole, 2.6), soil=Noise(rng, whole, metres(1.5), 3),
+                 paint_a=Noise(rng, whole, (metres(1.8), metres(0.5)), 4, 0.6), paint_b=Noise(rng, whole, 5.0, 2), paint_c=Noise(rng, whole, 3.0))
+        stones = self.stones()
+        half = (H // 2, W // 2)
+        self.colour, self.cover, self.data = np.empty((*half, 3), np.float32), np.empty(half, np.float32), np.empty((*half, 4), np.float32)
+        step = 2048
+        for r0 in range(0, H, step):
+            rows = slice(r0, r0 + step)
+            to = slice(r0 // 2, (r0 + step) // 2)
+            grain, tone, warm, opened, tar_m, old_m, new, bare, lips_f, crack_mm, level, in_m, beside, fade = (
+                f[rows] for f in (self.grain, self.tone, self.warm, self.open, self.tar, self.old_tar, self.new, self.bare, self.lips, self.crack, self.level, inside, beside_all, fade_all))
+            along = {k: v[rows][:, None] for k, v in line.items()}
+            # wheel paths: a little darker and smoother, not everywhere alike; now and then the bitumen has bled up in them
+            wheel = sum(np.exp(-((ax - w - 0.06 * along["wander"] * fade) / 0.27) ** 2) for w in WHEELS)
+            wheel = np.clip(wheel * (1.0 + 0.30 * fade * np.where(x_m[None, :] < 0, along["left"], along["right"])), 0, 1.5)
+            streak = n["streak"][rows]
+            bleed = n["bleed_a"][rows] + 0.55 * n["bleed_b"][rows] + 0.25 * n["bleed_c"][rows]
+            bleed = smoothstep(1.25, 1.85, bleed + 0.55 * wheel - 0.15) * fade * np.clip(wheel, 0, 1)
+            oil = lane * (0.75 + 0.35 * fade * along["oil"])
+            shade = self.shade[rows] * tone ** 0.75
+            shade *= 1.0 - 0.115 * wheel + 0.028 * streak * np.clip(wheel + 0.25, 0, 1) - 0.065 * oil
+            shade *= 1.0 + fade * (0.045 * n["tone_a"][rows] + 0.03 * n["tone_b"][rows])
+            shade *= lerp(1.0, lean, fade)
+            shade *= lerp(1.0, 0.80, bleed)
+            # bitumen worked up out of the centre joint: a dark, ragged streak beside the line, here and there
+            off = (x_m[None, :] - self.joint[rows][:, None]) / 0.10
+            worked = np.exp(-off * off) * smoothstep(-0.2, 1.3, along["joint"] * fade + 0.2) * (0.55 + 0.45 * smoothstep(-0.8, 0.9, n["joint"][rows]))
+            shade *= 1.0 - 0.42 * worked
+            # the cracks: dirt beside them, the paler broken lips, the dark inside
+            shade *= 1.0 - 0.10 * beside
+            shade *= 1.0 + 0.22 * lips_f * smoothstep(-0.4, 1.2, n["lips"][rows]) * (1.0 - new * 0.5)
+            filled = smoothstep(0.5, 1.2, n["filled"][rows])                                # blown sand has closed some
+            cover_tar = np.clip(tar_m / PX + 0.5, 0, 1)
+            crack = np.clip(opened, 0, 1) * (1.0 - 0.85 * cover_tar)
+            depth = crack_mm * (1.0 - 0.80 * smoothstep(-0.004, 0.006, tar_m))
+            # the edge: freshly broken bitumen under the lip, then gravel
+            rim = 0.045 + 0.075 * np.clip(np.where(x_m[None, :] < 0, along["rim_l"], along["rim_r"]) * fade + 0.2, 0, 2.0)      # a hand's breadth of dark, ravelled stones
+            lip = smoothstep(rim, 0.25 * rim, in_m + 0.35 * rim * n["lip"][rows]) * (0.55 + 0.45 * smoothstep(-0.6, 0.8, n["crumbs"][rows]))
+            shade *= 1.0 - 0.52 * lip
+            gone = smoothstep(0.006, -0.006, in_m)
+            # sand and grit: thick at the edge, a haze to sixty centimetres, in the hollows first, never in the wheel paths
+            drift = n["drift"][rows]
+            reach = np.maximum(in_m, 0.0)
+            banks = smoothstep(-0.6, 1.5, np.where(x_m[None, :] < 0, along["bank_l"], along["bank_r"]) * fade)
+            dense = (0.85 * np.exp(-reach / 0.07) + 0.50 * banks * np.exp(-reach / 0.22) + 0.05) * (1.0 + 0.50 * drift * fade)
+            dense += 0.10 * beside * filled + 0.05 * np.exp(-(x_m[None, :] / 0.35) ** 2) * (1 + drift)
+            dense *= 1.0 - 0.75 * np.clip(wheel, 0, 1)
+            hollow = np.clip(1.25 - grain, -0.6, 0.8)
+            sand = smoothstep(0.40, 0.95, dense + 0.35 * hollow * (dense > 0.08))
+            sand = np.maximum(sand, 0.16 * smoothstep(0.02, 0.30, dense))
+            # lumps of the broken asphalt lying in the gravel beside it
+            lumps = gone * smoothstep(1.15, 1.45, n["crumbs"][rows] - np.maximum(-in_m, 0.0) / 0.10) * fade
+            cover = np.maximum(sand * 0.60, gone * (1.0 - 0.75 * lumps))
+            # colour
+            warm = 1.0 + 0.30 * (warm - 1.0)
+            base = ASPHALT[None, None, :] * (np.clip(grain, 0.3, 2.6) ** GRAIN * shade)[..., None]
+            base[..., 0] *= warm
+            base[..., 2] /= warm
+            crack_colour = lerp(BITUMEN * 0.8, DUST * 0.26, (filled * 0.7)[..., None])
+            base = lerp(base, crack_colour, (crack * 0.94)[..., None])
+            base = lerp(base, (BITUMEN * 2.2 + 0.25 * SOIL) * np.clip(grain, 0.5, 2.0)[..., None], (bare * 0.85)[..., None])
+            dusty = np.clip(0.28 + 0.16 * n["dusty_a"][rows] + 0.30 * np.clip(wheel, 0, 1) + 0.10 * n["dusty_b"][rows], 0.0, 0.8)
+            tar = TAR[None, None, :] * (0.92 + 0.10 * n["tar"][rows])[..., None]
+            tar = lerp(tar, base * 0.62, (dusty * 0.45)[..., None]) + DUST[None, None, :] * (0.05 * dusty)[..., None]
+            base = lerp(base, tar, cover_tar[..., None])
+            loose = DUST[None, None, :] * (np.clip(grain, 0.45, 1.9) ** 0.8)[..., None]
+            broken = lerp(VERGE, SOIL, 0.35 * smoothstep(-0.2, 1.0, n["soil"][rows])[..., None]) * np.clip(grain, 0.4, 2.0)[..., None]
+            base = lerp(base, loose, (sand * 0.80)[..., None])
+            broken = lerp(broken, BITUMEN * 2.4 * np.clip(grain, 0.5, 1.8)[..., None], lumps[..., None])
+            base = lerp(base, broken, gone[..., None])
+            self.grit(base, r0, stones)
+            # height; what is broad stays above -CRACK_OPEN
+            mm = np.clip(level, -2.2, 3.0) - 0.8 * np.clip(wheel, 0, 1) + 0.9 * np.clip(grain - 1.0, -0.6, 0.8)
+            mm += np.clip(tar_m / 0.012, 0, 1) * 1.6
+            mm -= depth + 7.0 * bare + 3.0 * lip * np.clip(1.2 - grain, 0, 1)
+            mm = lerp(mm, np.float32(-15.0) + 3.0 * (grain - 1.0) + 13.0 * lumps, gone)
+            mm += 1.2 * sand * (1 - gone)
+            # roughness
+            rough = 0.91 - 0.07 * np.clip(wheel, 0, 1) - 0.26 * bleed - 0.05 * oil - 0.04 * new
+            rough = lerp(rough, 0.40 + 0.34 * dusty + 0.05 * streak, cover_tar)
+            rough = lerp(rough, 0.96, np.maximum(cover, crack))
+            # what is left of the paint
+            worn = np.where(x_m[None, :] < -2.0, along["worn_l"], np.where(x_m[None, :] > 2.0, along["worn_r"], along["worn_m"]))
+            paint = 0.72 + fade * (0.12 * np.clip(worn, -1.8, 1.6) + 0.06 * n["paint_a"][rows]) + 0.17 * n["flakes"][rows] + 0.07 * n["paint_b"][rows] - 0.10 * (grain - 1.0)
+            for at, crossing in ((-5.175, "cross_l"), (0.0, "cross_m"), (5.175, "cross_r")):  # where drivers cut across a line
+                paint -= 0.30 * smoothstep(0.7, 1.6, along[crossing]) * fade * np.exp(-((x_m - at) / 0.35) ** 2)[None, :]
+            paint -= 0.9 * smoothstep(0.15, 0.6, opened) + 0.30 * lips_f * smoothstep(-0.5, 0.8, n["paint_c"][rows])
+            before = np.clip(old_m / PX + 0.5, 0, 1)
+            paint = paint * (1.0 - cover_tar * (1.0 - before)) * (1.0 - 0.9 * new * (self.shade[rows] < 0.9)) - 0.22 * before
+            paint = np.minimum(paint, smoothstep(0.0, 0.05, in_m))
+            self.colour[to], self.cover[to] = halve(base), halve(cover)
+            for i, a in enumerate((rough, (mm - HEIGHT_LOW) / (HEIGHT_HIGH - HEIGHT_LOW), 0.5 + 0.5 * np.clip(tar_m / TAR_REACH, -1, 1), np.clip(paint, 0, 1))):
+                self.data[to, :, i] = halve(a)
+
+    def blot(self, shade, x, v, r, keep):
+        r0, r1 = int(max(metres(v - 3 * r), 0)), int(min(metres(v + 3 * r) + 2, H))
+        c0, c1 = int(max(metres(x + HALF - 3 * r), 0)), int(min(metres(x + HALF + 3 * r) + 2, W))
+        if r0 >= r1 or c0 >= c1:
+            return
+        d = np.hypot((v_m[r0:r1][:, None] - v) * self.rng.uniform(0.7, 1.0), x_m[c0:c1][None, :] - x) / r
+        d = d + 0.25 * self.rng.standard_normal(d.shape).astype(np.float32) * 0.4
+        shade[r0:r1, c0:c1] *= lerp(1.0, keep, smoothstep(1.25, 0.6, d))
+
+    def skid(self, shade):
+        """Two tyres' marks: rubber on the stones' tops, in the tread's ribs, fading in and out."""
+        rng = self.rng
+        length = rng.uniform(5, 20)
+        v0 = rng.uniform(5, 83 - length)
+        side = rng.choice((-1, 1))
+        n0, n1 = int(metres(v0)), int(metres(v0 + length))
+        t = np.linspace(0, 1, n1 - n0, dtype=np.float32)
+        course = side * LANE + rng.normal(0, 0.35) + rng.normal(0, 0.55) * t ** 2 + 0.03 * noise1(rng, n1 - n0, metres(5), 1)
+        dark = rng.uniform(0.07, 0.20)
+        for tyre in (-0.76, 0.76):
+            centre = (course + tyre)[:, None]
+            rows = slice(n0, n1)
+            c0 = int(max(metres(float(centre.min()) + HALF - 0.2), 0))
+            c1 = int(min(metres(float(centre.max()) + HALF + 0.2), W))
+            if c1 <= c0:
+                continue
+            d = x_m[c0:c1][None, :] - centre
+            ribs = 0.75 + 0.25 * np.cos(d / 0.030 * 2 * math.pi)
+            along = smoothstep(0.0, rng.uniform(0.15, 0.5), t) * smoothstep(1.0, rng.uniform(0.75, 0.97), t)
+            along = along * np.clip(0.75 + 0.35 * noise1(rng, n1 - n0, metres(1.2), 4), 0, 1.2)
+            mark = smoothstep(0.100, 0.082, np.abs(d)) * ribs * along[:, None] * np.clip(0.35 + 0.65 * self.grain[rows, c0:c1], 0, 1.3)
+            mark *= rng.uniform(0.6, 1.0)
+            shade[rows, c0:c1] *= 1.0 - np.clip(dark * mark, 0, 0.7)
+
+    def stones(self):
+        """Single stones off the shoulder, thick at the edge and one here and there in the lane: row, column, radius (pixels), colour."""
+        rng = self.rng
+        n = 26000
+        side = rng.choice((-1, 1), n)
+        away = np.where(rng.random(n) < 0.86, rng.exponential(0.16, n), rng.uniform(0, 5.3, n))
+        x = side * (HALF - 0.03 - away)
+        v = rng.uniform(0, 88, n)
+        in_wheel = np.min(np.abs(np.abs(x)[:, None] - np.array(WHEELS)[None, :]), 1) < 0.35
+        keep = (np.abs(x) < HALF) & (away < 5.4) & (rng.random(n) < np.where(in_wheel, 0.25, 1.0))
+        size = np.minimum(0.0035 * rng.pareto(2.6, n) + 0.0035, 0.016) / PX
+        tint = CINDER[rng.integers(0, len(CINDER), n)] * rng.uniform(0.75, 1.5, (n, 1)).astype(np.float32)
+        return metres(v[keep]), metres(x[keep] + HALF), size[keep], tint[keep].astype(np.float32)
+
+    def grit(self, colour, r0, stones):
+        ys, xs, size, tint = stones
+        h, w = colour.shape[:2]
+        for i in np.flatnonzero((ys > r0 - 6) & (ys < r0 + h + 6)):
+            y, x, r = ys[i] - r0, xs[i], size[i]
+            a0, a1, c0, c1 = max(int(y - r - 1), 0), min(int(y + r + 2), h), max(int(x - r - 1), 0), min(int(x + r + 2), w)
+            if a0 >= a1 or c0 >= c1:
+                continue
+            d = np.hypot(np.arange(a0, a1)[:, None] + 0.5 - y, np.arange(c0, c1)[None, :] + 0.5 - x)
+            a = (np.clip(r - d + 0.5, 0, 1)[..., None] * min(1.0, r * 1.6)).astype(np.float32)
+            colour[a0:a1, c0:c1] = colour[a0:a1, c0:c1] * (1 - a) + tint[i] * a
+
+    def write(self):
+        rng = np.random.default_rng(self.k)
+        cover = np.rint(np.clip(self.cover, 0, 1) * 255).astype(np.uint8)
+        save(os.path.join(OUT, f"T_Road_Section{self.k}_Color.png"), np.dstack([to_srgb8(self.colour, rng), cover]))
+        save(os.path.join(OUT, f"T_Road_Section{self.k}_Data.png"), np.rint(np.clip(self.data, 0, 1) * 255).astype(np.uint8))
+        print(f"  section {self.k}: mean albedo {self.colour.mean((0, 1)).round(3)}, middle of the lanes {self.colour[:, 200:300].mean((0, 1)).round(3)}; " + "; ".join(self.said))
+
+
+def main():
+    started = time.time()
+    scan = Scan()
+    print(f"scan ready, {time.time() - started:.0f} s")
+    for k in [int(a) for a in sys.argv[1:]] or range(SECTIONS):
+        section = Section(k, scan)
+        section.build()
+        section.write()
+        print(f"  {time.time() - started:.0f} s", flush=True)
+        del section
+
+
+if __name__ == "__main__":
+    main()

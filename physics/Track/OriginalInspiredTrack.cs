@@ -147,7 +147,10 @@ public static class OriginalInspiredTrack
         var pad = new SkidPad(PadCentre, PadRadius);
         // The plain rolls like real farmland (0.13; half a metre until then): the roads keep their own profile and the
         // ground field grades embankments and cuttings to meet them.
-        var track = new TrackGeometry(common.Path, speed.Path, stunt.Path, final.Path, [pad], rollingGround: 2.0f) { Name = "Farm Circuit" };
+        // The fork stands on a natural hill (0.90), a broad rounded rise the roads climb and cut a little into, long towards
+        // the start and shorter on the side where both routes drop off it.
+        var hill = new TerrainField.Rise(234f, 3f, 9.7f, 74f, 38f, 46f);
+        var track = new TrackGeometry(common.Path, speed.Path, stunt.Path, final.Path, [pad], rollingGround: 2.0f, rises: [hill]) { Name = "Farm Circuit" };
         PlaceProps(track);
         // The buildings stand on levelled pads in the rolling ground (TerrainField.AddFlat); every prop then takes its
         // height again, so the pumps beside the shop and the cows in the fields stand on the ground as it now lies.
@@ -348,5 +351,20 @@ public static class OriginalInspiredTrack
                 At(p.X, p.Z, 0f, PropKind.Tree, new Vector3(4f + (i % 3), 7f + (i % 2) * 2f, 4f + (i % 3)), $"hedge-{field.Label}-{i}");
             }
         }
+
+        // The rest of each herd, off the fences and at least 13 m from the asphalt. After the other props of the fields, so
+        // that those keep their numbers; the bridges' piers and the pad's column follow (the caller adds them).
+        foreach (var (x, z, yaw) in HerdMates) At(x, z, yaw, PropKind.Cow, cow);
     }
+
+    /// <summary>Where the herds' other cows graze: x east, z north (m), yaw (degrees, the nose along +x at 0).</summary>
+    private static readonly (float X, float Z, float Yaw)[] HerdMates =
+    [
+        (319.2f, -108.8f, 68f), (317.0f, -97.7f, -15f), (323.5f, -81.2f, 44f), (326.6f, -75.1f, 109f), (312.7f, -87.2f, 24f),
+        (320.8f, -56.2f, -47f), (327.4f, -67.7f, -72f), (318.8f, -49.4f, -3f), (-125.7f, -342.4f, 91f), (-135.5f, -342.0f, 126f),
+        (-118.3f, -343.8f, -127f), (-126.9f, -334.8f, 132f), (-130.8f, -346.4f, 59f), (-101.6f, -327.1f, 103f), (563.6f, -34.1f, 45f),
+        (581.4f, -38.1f, 35f), (596.2f, -40.0f, 68f), (576.4f, -44.8f, -5f), (595.3f, -3.8f, 12f), (578.2f, -21.4f, 38f),
+        (573.5f, -15.6f, 27f), (-316.5f, 370.0f, 120f), (-292.8f, 380.3f, 154f), (-312.6f, 376.0f, 159f), (-311.8f, 399.0f, 142f),
+        (-297.6f, 389.1f, 132f), (-252.8f, 389.2f, -166f), (-261.5f, 379.9f, -123f), (-257.7f, 400.7f, -94f), (-250.9f, 377.0f, -170f),
+    ];
 }

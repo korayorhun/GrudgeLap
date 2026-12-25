@@ -400,6 +400,7 @@ void UGlpAudio::Update(const glp_state& State, float TrainDistance, bool bInteri
 	// The train is heard when it runs within a couple of hundred metres.
 	TrainLevel += (Clamp01(1.f - TrainDistance / 260.f) - TrainLevel) * Clamp01(DeltaSeconds * 3.f);
 	Frame.TrainLevel = TrainLevel;
+	Frame.bSteamTrain = bSteamTrainRuns;
 
 	// Wind grows with speed and only matters above town speeds (the tyres' roar is a recording, below).
 	const float Speed = FMath::Abs(State.speed);
@@ -535,6 +536,7 @@ void UGlpAudio::Apply(const FFrame& Frame)
 	Current.Wind = Frame.Wind;
 	Current.Rain = Frame.Rain;
 	Current.TrainLevel = Frame.TrainLevel;
+	Current.bSteamTrain = Frame.bSteamTrain;
 	if (Frame.Jingle != EJingle::None)
 	{
 		SongNotes = Frame.Jingle == EJingle::Fanfare ? &FanfareSong() : &GameOverSong();
@@ -641,7 +643,7 @@ int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 	{
 		TyreFrom[v] = TyreVoices[v].Gain;
 	}
-	bSteam = Set->Steam.Samples.Num() > 1;
+	bSteam = Current.bSteamTrain && Set->Steam.Samples.Num() > 1;
 	const float SteamFrom = SteamVoice.Gain;
 	const float SteamTarget = FMath::Pow(Current.TrainLevel, 1.5f) * SteamLevel;
 	// The limiter's release: a peak above the ceiling is held down and let go over about 0.15 s.

@@ -26,9 +26,10 @@ namespace
 	constexpr float PointsPerPixel = 72.f / 96.f;
 }
 
-FGlpPainter::FGlpPainter(UCanvas* InCanvas, float InScale)
+FGlpPainter::FGlpPainter(UCanvas* InCanvas, float InScale, const FVector2D& InOrigin)
 	: Canvas(InCanvas)
 	, Scale(InScale)
+	, Origin(InOrigin)
 	, Font(HudFont())
 {
 }
@@ -47,14 +48,14 @@ FVector2D FGlpPainter::Size() const
 
 void FGlpPainter::Rect(float X, float Y, float W, float H, const FLinearColor& Colour) const
 {
-	FCanvasTileItem Item(Map(FVector2D(X, Y)), Map(FVector2D(W, H)), Colour);
+	FCanvasTileItem Item(Map(FVector2D(X, Y)), FVector2D(W, H) * Scale, Colour);
 	Item.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Item);
 }
 
 void FGlpPainter::Frame(float X, float Y, float W, float H, const FLinearColor& Colour, float Thickness) const
 {
-	FCanvasBoxItem Item(Map(FVector2D(X, Y)), Map(FVector2D(W, H)));
+	FCanvasBoxItem Item(Map(FVector2D(X, Y)), FVector2D(W, H) * Scale);
 	Item.LineThickness = Thickness * Scale;
 	Item.SetColor(Colour);
 	Canvas->DrawItem(Item);
@@ -166,7 +167,7 @@ void FGlpPainter::Texture(UTexture* Texture, float X, float Y, float W, float H)
 	{
 		return;
 	}
-	FCanvasTileItem Item(Map(FVector2D(X, Y)), Texture->GetResource(), Map(FVector2D(W, H)), FLinearColor::White);
+	FCanvasTileItem Item(Map(FVector2D(X, Y)), Texture->GetResource(), FVector2D(W, H) * Scale, FLinearColor::White);
 	Item.BlendMode = SE_BLEND_Opaque;
 	Canvas->DrawItem(Item);
 }
@@ -181,7 +182,7 @@ float FGlpPainter::TextWidth(const FString& Text, float Size) const
 	return static_cast<float>(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text, Info).X) / Scale;
 }
 
-void FGlpPainter::Text(const FString& Text, float X, float Y, EAlign Align, float Width, float Size, const FLinearColor& Colour) const
+void FGlpPainter::Text(const FString& Text, float X, float Y, EAlign Align, float Width, float Size, const FLinearColor& Colour, bool bShadow) const
 {
 	if (Text.IsEmpty() || !Font || !FSlateApplication::IsInitialized())
 	{
@@ -192,13 +193,27 @@ void FGlpPainter::Text(const FString& Text, float X, float Y, EAlign Align, floa
 	const FVector2D Extent = Measure->Measure(Text, Info);
 	// Slate places text by the top of its line; the baseline sits the ascent below it (Baseline is the negative descent).
 	const float Ascent = Measure->GetMaxCharacterHeight(Info) + Measure->GetBaseline(Info);
-	float Left = X * Scale;
+	float Left = Origin.X + X * Scale;
+	const float Top = Origin.Y + Y * Scale - Ascent;
 	if (Width > 0.f && Align != EAlign::Left)
 	{
 		const float Room = Width * Scale - static_cast<float>(Extent.X);
 		Left += Align == EAlign::Centre ? Room * 0.5f : Room;
 	}
-	FCanvasTextItem Item(FVector2D(Left, Y * Scale - Ascent), FText::FromString(Text), Info, Colour);
+	if (bShadow)
+	{
+		// Eight faint copies round the letters: an edge that reads on a bright sky and is not seen as one.
+		const float Reach = FMath::Max(1.f, Size * Scale * 0.05f);
+		for (int32 i = 0; i < 8; i++)
+		{
+			float Sine, Cosine;
+			FMath::SinCos(&Sine, &Cosine, i * UE_PI / 4.f);
+			FCanvasTextItem Edge(FVector2D(Left + Cosine * Reach, Top + (Sine + 0.4f) * Reach), FText::FromString(Text), Info, FLinearColor(0.f, 0.f, 0.f, 0.16f * Colour.A));
+			Edge.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Edge);
+		}
+	}
+	FCanvasTextItem Item(FVector2D(Left, Top), FText::FromString(Text), Info, Colour);
 	Item.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Item);
 }

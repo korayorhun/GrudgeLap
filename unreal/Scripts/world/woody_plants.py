@@ -1,0 +1,386 @@
+"""The species of the package "woody": how each grows (woody_core.grow) and what its shoots, leaves and bark are like."""
+import math, os
+import numpy as np
+import woody_core as wc
+from woody_core import params, Skeleton, Plant, Occlusion, Bark, stations, around, unit, spline, thin_out, twigs, tube, leaves, noise3
+from woody_palette import row_v, table
+
+HOME = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Import", "World", "Woody"))
+MATERIAL = {"bark_sage": "W_Woody_BarkSage", "bark_cottonwood": "W_Woody_BarkCottonwood", "bark_aspen": "W_Woody_BarkAspen", "bark_willow": "W_Woody_BarkWillow", "deadwood": "W_Woody_Deadwood"}
+PICTURE = {"bark_willow": "bark_cottonwood"}; TINT = {"bark_willow": (0.50, 0.42, 0.33)}      # a bark that borrows another one's pictures, and its tint
+
+
+def relief(name, zones=((0.0, 1.0),), soft=9.0):
+    """Height picture of a bark for the shape itself: blurred to what the mesh grid can carry, every repeating zone within itself.
+    zones: shares from the foot (lower edge) up; the first and the last repeat, one between them happens once."""
+    from PIL import Image
+    a = np.asarray(Image.open(os.path.join(HOME, "_src", f"relief_{name}.png")).convert("L"), float) / 255; h = len(a); part = [a[int(round(h * (1 - z1))):int(round(h * (1 - z0)))] for z0, z1 in zones]; out = a.copy()
+    def blur(b, sigma):
+        k = np.exp(-2 * np.pi ** 2 * sigma ** 2 * (np.fft.fftfreq(b.shape[0])[:, None] ** 2 + np.fft.rfftfreq(b.shape[1])[None] ** 2)); return np.fft.irfft2(np.fft.rfft2(b) * k, s=b.shape)
+    for i, (z0, z1) in enumerate(zones):
+        if len(part[i]) == 0: continue
+        if 0 < i < len(zones) - 1: b = blur(np.concatenate([part[i + 1], part[i], part[i - 1] if len(part[i - 1]) else part[i][-1:].repeat(64, 0)]), soft)[len(part[i + 1]):][:len(part[i])]
+        else: b = blur(part[i], soft)
+        out[int(round(h * (1 - z1))):int(round(h * (1 - z0)))] = b
+    return out.astype(np.float32)
+
+
+BARKS = {     # metres of one turn of the picture, metres of its height, zones as shares from the foot up (see woody_textures.py)
+    "sage": lambda: Bark("bark_sage", 0.13, 0.13),
+    "cottonwood": lambda: Bark("bark_cottonwood", 0.55, 2.20, (0.0, 0.5), (0.5, 0.75), (0.75, 1.0), switch=0.13, relief=relief("cottonwood", ((0.0, 0.5), (0.5, 0.75), (0.75, 1.0))), depth=0.045),
+    "aspen": lambda: Bark("bark_aspen", 0.80, 3.20, (0.0, 0.0), (0.0, 0.25), (0.25, 1.0), relief=relief("aspen", ((0.0, 0.0), (0.0, 0.25), (0.25, 1.0))), depth=0.02),
+    "willow": lambda: Bark("bark_willow", 0.55, 2.20, (0.0, 0.5), (0.5, 0.75), (0.75, 1.0)),      # the smooth limb bark of the cottonwood, tinted by its material
+    "dead": lambda: Bark("deadwood", 0.50, 2.00, relief=relief("deadwood"), depth=0.03),
+}
+
+
+def branch_sides(r):
+    return int(np.clip(round(5 + 90 * r ** 0.75), 5, 40))
+
+
+def wood(plant, sk, bark, twig_row, dead_row, rng, thick, tone, bark_tint, sides=branch_sides, lobes=0.05, smooth=lambda r: np.clip(6 * r, 0.004, 0.2), tol=0.25, base=None, start_rough=lambda order, r: False, relief=0.0, flare=0.45, twist=0.0, slack=0.0002, ends=lambda r: True):
+    """Turns the skeleton into skins: what is thicker than `thick` gets bark, the rest goes to the leaf slot as twigs.
+    tone(sk, nodes) -> palette place of twigs; bark_tint: palette row the bark is tinted with."""
+    L, R, T, S, V = [], [], [], [], []
+    for par, c in sk.axes():
+        nodes = c if par < 0 else np.concatenate([[par], c]); P = sk.pos[nodes]; r = sk.rad[nodes].copy()
+        if par >= 0: r[0] = min(sk.rad[par], sk.rad[c[0]] * 1.05)
+        if len(nodes) < 2: continue
+        live = sk.alive[c[-1]]; big = r > (thick(P[:, 2]) if callable(thick) else thick); k = len(nodes) if big.all() else int(np.argmin(big))   # points 0..k-1 carry bark
+        if k >= 2:
+            j = min(k + 1, len(nodes)); Q, q, t = spline(P[:j], r[:j], smooth); par_r = sk.rad[par] if par >= 0 else 0.0
+            if par >= 0 and flare > 0:      # a branch swells where it leaves its parent
+                s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]); q = q * (1 + flare * np.exp(-np.maximum(s - par_r, 0) / (1.4 * q[0] + 0.3 * par_r + 1e-4)))
+            if par >= 0: q = np.minimum(q, par_r * (0.88 + 0.9 * np.maximum(s / par_r - 0.9, 0)))      # its open end stays hidden inside the parent
+            fl = base if par < 0 else None
+            tube(plant.wood, Q, q, bark, rng, sides, row_v(bark_tint), rng.random(), tint_u=np.interp(t, np.arange(j), tone(sk, nodes[:j])), start_rough=start_rough(sk.order[c[0]], r[min(1, k - 1)]), lobes=lobes, relief=relief, flare=fl, cap=ends(r[j - 1]) if j == len(nodes) else False, first=par_r, twist=twist)
+            nodes, P, r = nodes[k - 1:], P[k - 1:], r[k - 1:]
+            if j == len(nodes) + k - 1 and len(nodes) < 2: continue
+        if len(nodes) < 2: continue
+        i = thin_out(P, r, tol * float(np.median(r)) + slack); L.append(P[i]); R.append(r[i]); T.append(tone(sk, nodes[i]) * (1.0 if live else 0.35)); S.append(4 if r[0] > (0.010 if callable(thick) else 0.8 * thick) else 3); V.append(row_v(twig_row if live else dead_row))
+    twigs(plant.leaf, L, R, T, S, V, rng)
+
+
+def extend(sk, tips, length, rng, up=0.5, wob=0.1, pieces=4, droop=0.0):
+    """Adds this summer's shoot to the given tips: a few nodes more, turning upwards (or hanging)."""
+    m = len(tips); n = sk.n; k = pieces; N = n + m * k; sk.tips = n + np.arange(m) * k + k - 1; sk.grown = np.repeat(tips, k); names = "pos dir u len par cont lat order born died rad term light fall spur alive removed".split()
+    old = {a: getattr(sk, a) for a in names}
+    for a in names: v = old[a]; z = np.zeros((N,) + v.shape[1:], v.dtype); z[:n] = v; setattr(sk, a, z)
+    i = n + np.arange(m)[:, None] * k + np.arange(k)[None]; sk.par[i] = i - 1; sk.par[i[:, 0]] = tips; sk.cont[i] = i + 1; sk.cont[i[:, -1]] = -1; sk.lat[i] = -1; sk.cont[tips] = i[:, 0]; sk.term[tips] = False; sk.term[i[:, -1]] = True; sk.alive[i] = True; sk.died[i] = 32000; sk.born[i] = sk.years
+    d = sk.dir[tips].copy(); p = sk.pos[tips].copy(); L = np.broadcast_to(length, (m,)) / k; r0 = sk.rad[tips]
+    for j in range(k):
+        d = unit(d + np.array([0, 0, up / k * 2 - droop * (j + 1) / k]) + wob * rng.standard_normal((m, 3))); p = p + d * L[:, None]; q = i[:, j]; sk.pos[q] = p; sk.dir[q] = d; sk.len[q] = L; sk.order[q] = sk.order[tips]; sk.light[q] = sk.light[tips]; sk.rad[q] = r0 * (1 - 0.6 * (j + 1) / k)
+    sk.n = N; return sk
+
+
+def prune(sk, height, keep, rng):
+    """Takes away side branches that never rise above `height` metres (browsed, broken, shaded out); keep: share that stays."""
+    top = sk.pos[:, 2].copy()
+    for i in range(sk.n - 1, 0, -1):
+        if sk.par[i] >= 0: top[sk.par[i]] = max(top[sk.par[i]], top[i])
+    for i in range(sk.n):
+        j = sk.par[i]
+        if j >= 0 and (sk.removed[j] or (sk.lat[j] == i and top[i] < height and rng.random() > keep)): sk.removed[i] = True
+    return sk
+
+
+# ----------------------------------------------------------------------------------------------------------- big sagebrush
+
+def sagebrush(seed, height, width, stems=9, years=14, stalks=0.10, tone=0.30, dens=1.0, lead=0.85, thin=1.0, candle=(0.065, 0.185), shell=0.42, big=1.0, **own):
+    """Artemisia tridentata. Many crooked stems from one foot, bare inside, a shell of upright leafy shoots outside, in clumps."""
+    rng = np.random.default_rng(seed); roots = []; az = rng.random() * 6.283; w = width / 2; steep = math.degrees(math.atan2(w, height))
+    for i in range(stems):
+        a = az + 2 * math.pi * (i + 0.5 * rng.random()) / stems; q = (i * 0.618 + 0.3) % 1.0; inc = math.radians(np.clip((0.25 + 1.55 * q) * steep + rng.normal(0, 4), 6, 80)); r = rng.uniform(0.01, 0.05) * (0.5 + width)
+        roots.append(((r * math.cos(a), r * math.sin(a), -0.04), (math.sin(inc) * math.cos(a), math.sin(inc) * math.sin(a), math.cos(inc)), rng.uniform(0.6, 1.35)))
+    g = dict(L0=0.030 * (0.55 + 0.5 * height), alpha=3.9, lam0=0.50, lam1=0.50, nlead=5, nlat=4, ang=46, angv=14, xi=0.24, eta0=0.03, eta1=0.07, noise0=0.24, noise1=0.20, hmax=height * 0.84, hpow=4, widthlim=w * 0.92, lump=0.18, lumpk=0.55 * width, lumpz=0.08,
+             kext=1.0, h=0.05, shed=0.05, minq=0.28, grace=3, pbud=0.66, acro=1.0, sag=0.04, leafarea=0.0024 * thin, gexp=2.3, r0=0.0010, south=0.15, sky_low=1.0, vigsd=0.2, pdie=0.2, spurs=99); g.update(own); P = params(**g)
+    ext = ((-w * 1.6, w * 1.6), (-w * 1.6, w * 1.6), (-0.1, height * 1.35)); ev = [(int(years * rng.uniform(0.45, 0.9)), rng.uniform(0.04, 0.16), 1) for _ in range(rng.integers(2, 5))]
+    sk = Skeleton(P, seed, roots, years, ext, cap=120000, events=ev); sk.weather(seed, 7, fine=6); sk.rescale_radii(0.010 + 0.018 * height, tip=0.0011)
+    p = Plant("sagebrush", BARKS["sage"]()); br = noise3(sk.pos, 0.18, seed + 1); live = np.nonzero(sk.term & sk.alive & ~sk.removed)[0]
+    # part of the tips carry this summer's upright shoot, which makes the outline spiky
+    li = sk.light[live]; go = (rng.random(len(live)) < lead * np.clip((li - 0.25) / 0.35, 0, 1.3)); sk = extend(sk, live[go], rng.uniform(*candle, go.sum()) * (0.55 + 0.55 * height), rng, up=1.15, wob=0.06, pieces=3)
+    br = np.concatenate([br, np.zeros(sk.n - len(br))]); own = np.arange(sk.n); own[sk.n - len(sk.grown):] = sk.grown; br = br[own]; light = sk.light[own]
+    def tn(s, n): return np.clip(0.95 - 90 * (s.rad[n] - 0.0011), 0.05, 0.95)
+    wood(p, sk, p.bark, "sage_twig", "dead_twig", rng, 0.0055, tn, "sage_twig", lobes=0.16, smooth=lambda r: np.clip(3 * r, 0.012, 0.035), twist=1.2, tol=0.9, slack=0.0016)
+    live = np.nonzero(sk.term & sk.alive & ~sk.removed)[0]; q = np.clip(light[live] / 0.32, 0.35, 1.1); long = np.isin(live, sk.tips); Lf = np.where(long, 1.0, rng.uniform(0.035, 0.070, len(live)) * q); sp = rng.uniform(0.0050, 0.0064, len(live)) * np.where(long, 0.80, 1.0) / dens
+    S, D, dist, A, T = stations(sk, live, Lf, sp, seed, ages=np.where(long, 0, 6)); n = len(S)
+    ts = np.clip(dist / 0.014, 0.40, 1.0) * np.where(long[T], 0.62 + 0.36 * np.clip(dist / 0.09, 0, 1), 1 - 0.25 * np.clip((dist - 0.04) / 0.05, 0, 1)); warm = tone + 0.10 * br[live][T] + 0.05 * rng.standard_normal(len(live))[T]
+    B, DD, NN, LL, WW, TT, SEEN = [], [], [], [], [], [], []
+    for k in range(3):       # a tuft: one long leaf and one or two short ones from its axil
+        m = rng.random(n) < np.where(long[T], (1.0, 0.75, 0.40)[k], (1.0, 0.85, 0.50)[k]); i = np.nonzero(m)[0]; a = A[i] + (0, 0.55, -0.6)[k] + 0.25 * rng.standard_normal(len(i)); o = around(D[i], a)
+        inc = np.radians(np.clip((7 + np.where(long[T[i]], 13, 27) * np.clip(dist[i] / 0.03, 0, 1)) + (0, 8, 12)[k] + 7 * rng.standard_normal(len(i)), 3, 80)); d = D[i] * np.cos(inc)[:, None] + o * np.sin(inc)[:, None]; d[:, 2] += 0.12; d = unit(d)
+        SEEN.append(light[live][T[i]] - 0.10 * (k > 0) - 0.9 * np.clip(dist[i] - 0.05, 0, 0.1)); B.append(S[i] + o * 0.0009); DD.append(d); NN.append(unit(D[i] - d * (D[i] * d).sum(1, keepdims=True) + 0.25 * rng.standard_normal((len(i), 3)))); le = ts[i] * rng.uniform(0.018, 0.030, len(i)) * (1, 0.72, 0.58)[k] * big
+        LL.append(le); WW.append(le * rng.uniform(0.17, 0.25, len(i)) + 0.0007); t = warm[T[i]] + 0.09 * rng.standard_normal(len(i)) - 0.10 * (dist[i] < 0.012); dry = rng.random(len(i)) < 0.010 + 0.05 * np.clip((dist[i] - 0.05) / 0.03, 0, 1) * ~long[T[i]]; TT.append(np.where(dry, rng.uniform(0.93, 1.0, len(i)), np.clip(t, 0.01, 0.86)))
+    B, DD, NN, LL, WW, TT = (np.concatenate(x) for x in (B, DD, NN, LL, WW, TT)); N = len(B)
+    out = np.concatenate(SEEN) > shell; rn, be, tw = rng.random(N), rng.normal(-0.10, 0.14, N), rng.normal(0, 0.35, N)      # leaves of the outer shell are folded, those in its shade plain wedges
+    for shape, k in (("kite", out), ("chip", ~out)): leaves(p.leaf, shape, B[k], DD[k], NN[k], LL[k], WW[k], TT[k], row_v("sage_leaf"), rn[k], bend=be[k], fold=0.45, round_=0.2, twist=tw[k], thin=0.16)
+    # last year's flower stalks
+    pick = live[(rng.random(len(live)) < stalks) & (light[live] > 0.35) & ~long]; stalk(p, sk, pick, rng, height)
+    occ = Occlusion(np.concatenate([B + DD * LL[:, None] * 0.5, sk.pos[~sk.removed]]), np.concatenate([0.55 * LL * WW, np.full((~sk.removed).sum(), 6e-5)]), 0.03, k=0.8)
+    p.sk = sk; p.info = dict(leaves=N, shoots=len(live)); return p.finish(occ)
+
+
+def stalk(p, sk, tips, rng, height):
+    L, R, T, S = [], [], [], []; BB, DD, LL, TT = [], [], [], []
+    for i in tips:
+        h = rng.uniform(0.09, 0.27) * (0.6 + 0.4 * height); n = 5; d = unit(sk.dir[i] * 0.5 + np.array([0, 0, 1.0]) + 0.16 * rng.standard_normal(3)); P = [sk.pos[i] - sk.dir[i] * 0.01]
+        for _ in range(n): d = unit(d + 0.07 * rng.standard_normal(3) + np.array([0, 0, 0.05])); P.append(P[-1] + d * h / n)
+        P = np.array(P); L.append(P); R.append(np.linspace(0.0011, 0.0005, n + 1)); T.append(np.linspace(0.45, 0.05, n + 1)); S.append(3); w = rng.random()
+        for f in np.arange(0.38, 1.0, 0.016 / h * (1.5 if w < 0.5 else 0.9)):      # short side stalks with what is left of the heads
+            if rng.random() < 0.25: continue
+            b = np.array([np.interp(f * n, np.arange(n + 1), P[:, c]) for c in range(3)]); a = around(d[None], np.array([rng.random() * 6.283]))[0]; e = unit(d * 0.9 + a * 0.6); l = rng.uniform(0.008, 0.030) * (1.25 - f)
+            L.append(np.array([b, b + e * l])); R.append(np.array([0.0004, 0.0004])); T.append(np.array([0.3, 0.5])); S.append(3)
+            for _ in range(rng.integers(1, 4)): BB.append(b + e * l * rng.uniform(0.5, 1)); DD.append(unit(e + 0.7 * rng.standard_normal(3))); LL.append(rng.uniform(0.0025, 0.0045)); TT.append(rng.uniform(0.35, 0.95))
+    twigs(p.leaf, L, R, T, S, row_v("sage_stalk"), rng)
+    if BB: BB, DD = np.array(BB), np.array(DD); LL = np.array(LL); leaves(p.leaf, "lance2", BB, DD, around(DD, rng.random(len(BB)) * 6.283), LL, LL * 0.6, np.array(TT), row_v("sage_stalk"), rng.random(len(BB)), thin=0.3)
+
+
+# ------------------------------------------------------------------------------------------------------- canes: rabbitbrush
+
+def canes(P, D, length, rng, n=5, up=0.3, wob=0.08):
+    """Slim shoots as lines of n + 1 points: feet P, first directions D; up: how strongly they turn upwards on the way."""
+    m = len(P); d = unit(np.asarray(D, float)); X = np.empty((m, n + 1, 3)); X[:, 0] = P; L = np.broadcast_to(length, (m,))[:, None] / n
+    for k in range(n): d = unit(d + np.array([0, 0, up / n]) + wob * rng.standard_normal((m, 3))); X[:, k + 1] = X[:, k] + d * L
+    return X
+
+
+def on(X, i, t):
+    """Point and direction at the share t of line i."""
+    n = X.shape[1] - 1; q = np.clip(t, 0, 0.9999) * n; k = q.astype(int); f = (q - k)[:, None]; a = X[i, k]; b = X[i, k + 1]
+    return a * (1 - f) + b * f, unit(b - a)
+
+
+def rabbitbrush(seed, height, width, stems=14, tone=0.45, fresh=1.0, heads=0.40):
+    """Ericameria nauseosa in late June: pale felted canes of last year like a broom, dry flower heads of last autumn on many of them,
+    this summer's grey to yellow green shoots with linear leaves rising between; no flowers before August."""
+    rng = np.random.default_rng(seed); w = width / 2; roots = []; a0 = rng.random() * 6.283; steep = math.degrees(math.atan2(w * 0.85, height))
+    for i in range(stems):
+        a = a0 + 2.39996 * i + rng.normal(0, 0.3); inc = math.radians(np.clip(steep * 1.45 * math.sqrt((i + 0.6) / stems) + rng.normal(0, 5), 3, 68)); r = 0.075 * math.sqrt((i + 0.5) / stems) * (0.6 + width)
+        roots.append(((r * math.cos(a), r * math.sin(a), -0.03), (math.sin(inc) * math.cos(a), math.sin(inc) * math.sin(a), math.cos(inc)), rng.uniform(0.7, 1.3)))
+    P = params(L0=0.036 * height / 0.7, alpha=3.0, lam0=0.55, lam1=0.5, nlead=4, nlat=3, ang=36, angv=10, xi=0.10, eta0=0.10, eta1=0.14, noise0=0.10, noise1=0.12, hmax=height * 0.34, hpow=3, widthlim=w * 0.6, lump=0.15, lumpk=0.5 * width,
+               kext=0.9, h=0.05, shed=0.05, minq=0.20, grace=3, pbud=0.55, acro=1.4, sag=0.03, leafarea=0.0022, gexp=2.3, r0=0.0014, south=0.1, sky_low=0.8, vigsd=0.2, pdie=0.2)
+    sk = Skeleton(P, seed, roots, 7, ((-w * 1.6, w * 1.6), (-w * 1.6, w * 1.6), (-0.1, height * 1.35)), cap=60000); sk.weather(seed, 6, fine=5); sk.rescale_radii(0.006 + 0.007 * height, tip=0.0014)
+    p = Plant("rabbitbrush", BARKS["sage"]()); row = row_v("rabbit_stem")
+    wood(p, sk, p.bark, "rabbit_stem", "dead_twig", rng, 0.0042, lambda s, n: np.clip(0.42 - 60 * (s.rad[n] - 0.0014), 0.02, 0.45), "sage_twig", lobes=0.10, smooth=lambda r: np.clip(3 * r, 0.012, 0.04), tol=0.9)
+    # last year's canes, one to three from every living tip
+    live = np.nonzero(sk.term & sk.alive & ~sk.removed)[0]; j = np.repeat(live, rng.choice([1, 2, 3, 4], len(live), p=(0.15, 0.30, 0.35, 0.20))); m = len(j); out = sk.pos[j] * np.array([1, 1, 0]); out = out / (w + 1e-6)
+    d = unit(sk.dir[j] + np.array([0, 0, 0.55]) + 0.35 * out + 0.24 * rng.standard_normal((m, 3))); room = height * (1.0 - 0.25 * (out ** 2).sum(1)) - sk.pos[j, 2]; L = np.clip(room * rng.uniform(0.55, 0.98, m), 0.06, 0.6)
+    C = canes(sk.pos[j], d, L, rng, 6, 0.35, 0.07); dry = rng.random(m) < heads; r0 = 0.0011 + 0.0016 * L
+    t = np.where(dry, rng.uniform(0.18, 0.40, m), rng.uniform(0.35, 0.72, m))
+    twigs(p.leaf, list(C), [r0[i] * np.linspace(1, 0.55, 7) for i in range(m)], [np.clip(t[i] + np.linspace(-0.12, 0.12, 7), 0, 1) for i in range(m)], np.full(m, 4), row, rng)
+    # what is left of last autumn's flower heads: a flat bunch of small brooms of straw-coloured bracts
+    i = np.repeat(np.nonzero(dry)[0], rng.integers(5, 12, dry.sum())); a, e = on(C, i, 1 - 0.20 * rng.random(len(i)) ** 1.5); q = unit(e + 0.75 * around(e, rng.random(len(i)) * 6.283) * rng.uniform(0.3, 1, (len(i), 1)) + [0, 0, 0.25]); l = rng.uniform(0.012, 0.045, len(i)); h = a + q * l[:, None]
+    twigs(p.leaf, list(np.stack([a, h], 1)), [np.array([0.0006, 0.0005])] * len(i), [np.array([0.2, 0.3])] * len(i), np.full(len(i), 3), row, rng)
+    k = np.repeat(np.arange(len(i)), 6); n = len(k); b = unit(q[k] + 0.62 * around(q[k], np.tile(np.arange(6), len(i)) * 1.047 + rng.normal(0, 0.3, n)) * rng.uniform(0.35, 1.1, (n, 1))); le = rng.uniform(0.007, 0.013, n)
+    leaves(p.leaf, "lance2", h[k] - q[k] * 0.002, b, unit(q[k] + 0.3 * rng.standard_normal((n, 3))), le, le * 0.24 + 0.0006, np.clip(rng.normal(0.25, 0.18, len(i))[k] + rng.normal(0, 0.1, n), 0, 1), row_v("rabbit_head"), rng.random(n), bend=rng.normal(0.15, 0.2, n), thin=0.45)
+    # this summer's shoots from the upper part of the canes, leaves all along
+    i = np.repeat(np.arange(m), rng.poisson(np.where(dry, 3.2, 2.6) * fresh)); n = len(i); f = np.where(dry[i], rng.uniform(0.15, 0.72, n), rng.uniform(0.30, 1.0, n)); a, e = on(C, i, f); s = unit(e + 0.55 * around(e, rng.random(n) * 6.283) + [0, 0, 0.45]); ls = np.clip(rng.normal(0.115, 0.040, n), 0.04, 0.21) * (0.55 + 0.6 * height)
+    S = canes(a, s, ls, rng, 4, 0.35, 0.06); g = np.clip(rng.normal(0.80, 0.10, n), 0.5, 1); twigs(p.leaf, list(S), [np.linspace(0.0010, 0.0005, 5)] * n, [np.clip(x + np.linspace(-0.15, 0.1, 5), 0, 1) for x in g], np.full(n, 3), row, rng)
+    c = np.maximum(3, (ls / 0.0052).astype(int)); i = np.repeat(np.arange(n), c); u = np.concatenate([(np.arange(x) + 0.5) / x for x in c]); z = np.concatenate([np.arange(x) for x in c]); a, e = on(S, i, u); N = len(i); o = around(e, z * 2.4 + i * 1.7 + rng.normal(0, 0.3, N))
+    inc = np.radians(np.clip(52 - 30 * u + rng.normal(0, 9, N), 8, 80)); b = e * np.cos(inc)[:, None] + o * np.sin(inc)[:, None]; le = rng.uniform(0.026, 0.050, N) * (0.62 + 0.75 * np.sin(np.pi * np.clip(0.12 + 0.72 * u, 0, 1))) * (0.7 + 0.45 * height)
+    tn = np.clip(tone + 0.22 * (rng.normal(0, 1, n)[i] * 0.5 + (u - 0.5) * 0.6) + 0.06 * rng.standard_normal(N), 0.01, 0.92); tn = np.where(rng.random(N) < 0.012 + 0.05 * (u < 0.15), rng.uniform(0.94, 1, N), tn)
+    leaves(p.leaf, "linear", a, b, unit(e - b * (e * b).sum(1, keepdims=True) + 0.3 * rng.standard_normal((N, 3))), le, rng.uniform(0.0015, 0.0025, N), tn, row_v("rabbit_leaf"), rng.random(N), bend=rng.normal(-0.10, 0.16, N), fold=0.4, twist=rng.normal(0, 0.5, N), thin=0.45)
+    occ = Occlusion(np.concatenate([a, C.reshape(-1, 3), sk.pos[~sk.removed]]), np.concatenate([0.7 * le * 0.002, np.full(m * 7, 2.0e-4), np.full((~sk.removed).sum(), 6e-5)]), 0.03, k=0.9)
+    p.sk = sk; p.info = dict(leaves=N, canes=m, shoots=n); return p.finish(occ)
+
+
+# ----------------------------------------------------------------------------------------------------------------- willow
+
+def willow(seed, height, width, stems=30, years=7, tone=0.40, leaf=0.052, **own):
+    """Salix, the clumps along the ditches: a fountain of slim stems from one stool, leaves on the upper two thirds, feathery top."""
+    rng = np.random.default_rng(seed); w = width / 2; roots = []; a0 = rng.random() * 6.283; steep = math.degrees(math.atan2(w * 0.62, height))
+    for i in range(stems):
+        q = math.sqrt((i + 0.4) / stems); a = a0 + 2.39996 * i + rng.normal(0, 0.25); inc = math.radians(np.clip(steep * 1.5 * q + rng.normal(0, 5), 1, 58)); r = 0.17 * width * q * rng.uniform(0.7, 1.2)
+        roots.append(((r * math.cos(a), r * math.sin(a), -0.08), (math.sin(inc) * math.cos(a), math.sin(inc) * math.sin(a), math.cos(inc)), rng.uniform(0.45, 1.5)))
+    g = dict(L0=0.072 * (0.45 + 0.2 * height), alpha=5.5, lam0=0.68, lam1=0.55, nlead=10, nlat=7, ang=36, angv=9, xi=0.10, eta0=0.07, eta1=0.13, noise0=0.055, noise1=0.09, hmax=height * 0.92, hpow=4, widthlim=w * 0.95, lump=0.28, lumpk=0.5 * width,
+             kext=0.65, h=0.14, shed=0.03, minq=0.11, grace=3, pbud=0.62, acro=0.9, sag=0.10, leafarea=0.0050, gexp=2.1, r0=0.0011, south=0.2, sky_low=0.9, vigsd=0.25, pdie=0.1, spurs=99); g.update(own); P = params(**g); R = w * 1.7
+    sk = Skeleton(P, seed, roots, years, ((-R, R), (-R, R), (-0.15, height * 1.35)), cap=200000, events=[(int(years * 0.7), 0.05, 1), (int(years * 0.85), 0.03, 1)]); sk.weather(seed, 4, fine=2.0); sk.rescale_radii(0.0055 + 0.0042 * height, tip=0.0011); p = Plant("willow", BARKS["willow"]())
+    def tn(s, n): return np.clip(1.0 - 0.62 * (s.rad[n] - 0.0011) / 0.0045, 0.05, 1.0)
+    wood(p, sk, p.bark, "willow_stem", "dead_twig", rng, 0.0058, tn, "willow_stem", lobes=0.04, smooth=lambda r: np.clip(7 * r, 0.05, 0.15), sides=lambda r: int(np.clip(round(4 + 70 * r ** 0.75), 5, 9)), tol=0.9, slack=0.002, flare=0.3)
+    c, a = broadleaf(p, sk, seed, rng, leafy=0.24, spacing=0.0135, size=leaf, aspect=0.27, stalk=0.007, inc=40, droop=0.05, shape="lance", row="willow_leaf", tone=tone, noise_size=0.7, thin=0.7, bend=0.10, short=(0.06, 0.0080), lo=0.6, stalk_w=0.0010, spur=(0.60, 3.5), dry=0.004, face=0.25, far="lance2", split=1.9)
+    occ = Occlusion(np.concatenate([c, sk.pos[~sk.removed]]), np.concatenate([a, 2 * sk.rad[~sk.removed] * sk.len[~sk.removed]]), 0.10, k=0.6); p.sk = sk; return p.finish(occ)
+
+
+# ------------------------------------------------------------------------------------------------------------------ aspen
+
+def neighbours(rng, n, near, far, height, crown=1.5, base=0.45, dens=0.55, gap=None, time=11):
+    """Crowns of the trees around, for a tree that grows in a grove; gap: direction (radians) with nobody in it."""
+    out = []; a0 = rng.random() * 6.283
+    for i in range(n):
+        a = a0 + 6.283 * (i + rng.uniform(-0.3, 0.3)) / n
+        if gap is not None and math.cos(a - gap) > 0.35: continue
+        d = rng.uniform(near, far); out.append((d * math.cos(a), d * math.sin(a), crown * rng.uniform(0.8, 1.2), height * rng.uniform(0.85, 1.12), base * rng.uniform(0.7, 1.1), dens, time))
+    return out
+
+
+def broadleaf(p, sk, seed, rng, leafy, spacing, size, aspect, stalk, inc, droop, shape, row, tone, noise_size, thin, per=1.0, bend=0.12, fold=0.3, dry=0.002, hang=0.6, face=0.35, lo=0.25, round_=0.35, stalk_w=0.0013, short=(0.030, 0.0065), far=None, split=1e9, spur=(0.0, 4.0)):
+    """Leaves on stalks along the youngest shoots of a tree. inc: degrees between stalk and shoot; droop: how far the blade turns down;
+    face: how much the blades turn their upper side to the light; short: length and leaf spacing of the short shoots, old tips that put out
+    only a cluster of leaves every year; spur: share of the sleeping side buds on two- to six-year-old wood that carry a cluster, and
+    leaves in it. Returns the leaf places for the occlusion."""
+    live = np.nonzero(sk.term & sk.alive & ~sk.removed)[0]; q = np.clip(sk.light[live] / 0.30, lo, 1.1); m = len(live); young = sk.years - 1 - sk.born[live] < 1
+    S, D, dist, A, T = stations(sk, live, np.where(young, leafy * rng.uniform(0.6, 1.35, m), short[0] * rng.uniform(0.7, 1.3, m)) * q, np.where(young, spacing, short[1]) / q ** 0.35 * rng.uniform(0.85, 1.2, m), seed, ages=np.where(young, 1, 99))
+    k = rng.random(len(S)) < per; S, D, dist, A = S[k], D[k], dist[k], A[k]
+    if spur[0] > 0:
+        near = sk.light.copy()          # only buds were measured: the wood between them gets the light of the next one outwards
+        for i in range(sk.n - 1, -1, -1):
+            if near[i] == 0 and sk.cont[i] >= 0: near[i] = 0.92 * near[sk.cont[i]]
+        j = np.nonzero((near > 0.08) & (sk.lat < 0) & ~sk.term & sk.alive & ~sk.removed & (sk.par >= 0) & (sk.rad < 0.02))[0]; age = sk.years - 1 - sk.born[j]; j = j[(age >= 1) & (age <= 6) & (rng.random(len(j)) < spur[0])]
+        c = rng.poisson(spur[1] * np.clip(near[j] / 0.30, lo, 1.1)); j = np.repeat(j, c); o1 = np.concatenate([np.arange(x) for x in c]) if len(c) else np.zeros(0); e = around(sk.dir[j], sk.pos[j, 0] * 97 + sk.pos[j, 2] * 61); d1 = unit(e + 0.5 * sk.dir[j])
+        S = np.concatenate([S, sk.pos[j] + e * sk.rad[j][:, None] + d1 * (0.004 * o1)[:, None]]); D = np.concatenate([D, d1]); dist = np.concatenate([dist, np.full(len(j), 0.03)]); A = np.concatenate([A, o1 * 2.4 + sk.pos[j, 1] * 53])
+    n = len(S); o = around(D, A); g = np.radians(np.clip(rng.normal(inc, 14, n) - 22 * (dist < 0.02), 8, 105)); d = unit(D * np.cos(g)[:, None] + o * np.sin(g)[:, None]); ls = stalk * rng.uniform(0.65, 1.25, n)
+    e = unit(d + np.array([0, 0, -0.35]) * rng.uniform(0, 1, (n, 1))); foot = S + 0.5 * ls[:, None] * (d + e); b = unit(e + np.array([0, 0, -1.0]) * droop * rng.uniform(0.3, 1.5, (n, 1)) + 0.30 * rng.standard_normal((n, 3)))
+    light = np.array([0.0, -0.25, 1.0]); N = unit(light * face + rng.standard_normal((n, 3)) * (1 - face) * hang + D * 0.1); L = size * np.clip(rng.normal(1, 0.17, n), 0.5, 1.4) * np.clip(0.62 + dist / 0.05 * 0.38, 0.62, 1.0)
+    t = tone + 0.13 * noise3(S, noise_size, seed + 3) + 0.10 * noise3(S, noise_size * 0.25, seed + 4) + 0.11 * rng.standard_normal(n) + 0.12 * (dist < 0.03); t = np.where(rng.random(n) < dry, rng.uniform(0.95, 1.0, n), np.clip(t, 0.01, 0.92))
+    W = L * aspect * rng.uniform(0.88, 1.12, n); rn = rng.random(n); be = rng.normal(bend, 0.12, n); fo = fold * rng.uniform(0.3, 1.5, n); tw = rng.normal(0, 0.25, n); low = S[:, 2] < split
+    for sh, k in ((shape, low), (far or shape, ~low)):       # above `split` metres nobody can stand beside the leaves: the simpler shape does
+        if k.any(): leaves(p.leaf, sh, foot[k], b[k], N[k], L[k], W[k], t[k], row_v(row), rn[k], stalk=S[k] if k is low else None, bend=be[k], fold=fo[k], round_=round_, twist=tw[k], thin=thin, stalk_w=stalk_w)
+    p.info = dict(leaves=n, shoots=m); return foot + b * L[:, None] * 0.5, 0.62 * L * L * aspect
+
+
+def aspen(seed, height, width, base, years=None, lean=(0.0, 0.0), grove=5, gap=None, tone=0.42, dead=6, crook=0.05, leaf=0.050, hurt=2, near=(2.2, 3.8), ntime=16, ndens=0.15, nbase=0.45, stand=2.3, start=True, short=(0.034, 0.0056), leafy=0.17, spur=(0.75, 5.0), **own):
+    """Populus tremuloides in a grove: one slim pale trunk, the crown high and narrow, the shaded lower branches dead or gone."""
+    rng = np.random.default_rng(seed); w = width / 2; years = years or int(12 + 1.6 * height)
+    g = dict(L0=0.120, alpha=6.0, lam0=0.72, lam1=0.52, nlead=5, nlat=4, ang=56, angv=11, xi=0.16, eta0=0.30, eta1=0.10, noise0=crook, noise1=0.13, hmax=height * 0.90, hpow=5, widthlim=w * 0.85, lump=0.22, lumpk=1.1 * width,
+             kext=0.62, h=0.30, shed=0.045, minq=0.08, grace=3, pbud=0.50, acro=1.3, sag=0.10, leafarea=0.013, gexp=2.0, r0=0.0016, south=0.25, sky_low=0.9, vigsd=0.25, pdie=0.12, spurs=99, stand=stand, standp=1.5, leanx=lean[0], leany=lean[1])
+    g.update(own); P = params(**g); tip = P[wc.R0]
+    nb = neighbours(rng, grove, *near, height, dens=ndens, time=ntime, base=nbase, gap=gap) if grove else []; R = max(w * 2.2, 1.6); ev = [(int(years * rng.uniform(0.6, 0.95)), rng.uniform(0.03, 0.10), 1) for _ in range(hurt)]
+    sk = Skeleton(P, seed, [((0, 0, -0.25), (lean[0] * 3 + rng.normal(0, 0.05), lean[1] * 3 + rng.normal(0, 0.05), 1), 1.0)], years, ((-R, R), (-R, R), (-0.3, height * 1.2)), cap=250000, neighbours=nb, events=ev)
+    sk.weather(seed, dead, fine=1.3); sk.rescale_radii(base, tip=tip); p = Plant("aspen", BARKS["aspen"]())
+    def tn(s, n): return np.clip(1.0 - 0.7 * (s.rad[n] - tip) / 0.006, 0.0, 1.0)
+    fl = rng.random(3) * 6.283; out = 1.0 if base > 0.04 else 0.5
+    def flare(th, s, r): return 1 + out * np.exp(-np.maximum(s - 0.2, 0) / 0.22) * (0.30 + 0.16 * np.cos(3 * th + fl[0]) + 0.10 * np.cos(5 * th + fl[1]))
+    wood(p, sk, p.bark, "aspen_twig", "dead_twig", rng, 0.0055, tn, "aspen_twig", lobes=0.035, smooth=lambda r: np.clip(3.2 * r, 0.03, 0.16), base=flare, start_rough=lambda o, r: start and o == 0, sides=lambda r: int(np.clip(round(4 + 95 * r ** 0.72), 5, 30)), tol=0.7)
+    c, a = broadleaf(p, sk, seed, rng, leafy=leafy, spacing=0.020, size=leaf, aspect=0.95, stalk=leaf * 0.85, inc=58, droop=0.75, shape="round", row="aspen_leaf", tone=tone, noise_size=1.2, thin=0.95, short=short, spur=spur, lo=0.4)
+    occ = Occlusion(np.concatenate([c, sk.pos[~sk.removed]]), np.concatenate([a, 2 * sk.rad[~sk.removed] * sk.len[~sk.removed]]), min(0.22, height * 0.04), k=0.6); p.sk = sk; return p.finish(occ)
+
+
+def aspen_sapling(seed, height, width, base, years, tone=0.55, lean=(0.0, 0.0), **own):
+    """A root sucker beside the old trees: smooth stem, long leafy shoots, large leaves, nothing dead yet."""
+    g = dict(L0=0.075, alpha=6.5, lam0=0.62, nlead=8, nlat=5, pbud=0.80, ang=48, eta0=0.35, eta1=0.14, noise0=0.045, h=0.12, leafarea=0.008, r0=0.0013, minq=0.10, sag=0.05, xi=0.12, kext=0.7); g.update(own)
+    return aspen(seed, height, width, base, years=years, lean=lean, grove=0, tone=tone, leaf=0.054, hurt=0, stand=0.8, start=False, short=(0.045, 0.0075), leafy=0.26, spur=(0.3, 3.0), **g)
+
+
+# ------------------------------------------------------------------------------------------------------- narrowleaf cottonwood
+
+def trunk_sides(r):
+    """Corners of a thick stem: fine enough (2.8 cm) to carry the furrows of the bark in the shape itself."""
+    return int(np.clip(round(2 * np.pi * r / 0.028), 20, 100)) if r > 0.11 else int(np.clip(round(4 + 66 * r ** 0.75), 5, 20))
+
+
+def trunk_step(r): return 0.036 if r > 0.11 else float(np.clip(9 * r, 0.12, 0.4))
+
+
+def cottonwood(seed, height, width, base, stems=1, years=24, tone=0.42, leaf=0.105, spur=15.0, dead=5, hurt=((0.75, 0.05), (0.85, 0.03)), spread=0.5, splay=0.16, crook=0.10, lean=(0.05, 0.0), flare_=0.30, browse=2.2, **own):
+    """Populus angustifolia: thick furrowed trunk or several, limbs that climb in clumps, a broad ragged crown, some dead tops."""
+    rng = np.random.default_rng(seed); w = width / 2
+    g = dict(L0=0.185, alpha=3.4, lam0=0.55, lam1=0.52, nlead=5, nlat=4, ang=48, angv=13, xi=0.26, eta0=0.18, eta1=0.13, noise0=crook, noise1=0.14, hmax=height * 0.94, hpow=5, widthlim=w * 0.84, lump=0.26, lumpk=0.42 * width, lumpz=0.20, oval=0.40,
+             kext=0.70, h=0.45, shed=0.09, minq=0.14, grace=4, pbud=0.76, acro=1.5, sag=0.12, leafarea=0.028, gexp=2.1, r0=0.0021, south=0.25, sky_low=1.0, vigsd=0.25, pdie=0.12, spurs=99); g.update(own); P = params(**g)
+    roots = []; a0 = rng.random() * 6.283
+    for i in range(stems):
+        a = a0 + 6.283 * (i + rng.uniform(-0.2, 0.2)) / stems; q = spread * rng.uniform(0.6, 1.1) if stems > 1 else 0.0; t = splay * rng.uniform(0.6, 1.4) if stems > 1 else 0.0
+        roots.append(((q * math.cos(a), q * math.sin(a), -0.35), (lean[0] + t * math.cos(a), lean[1] + t * math.sin(a), 1), rng.uniform(0.75, 1.2) if stems > 1 else 1.0))
+    R = w * 1.7; sk = Skeleton(P, seed, roots, years, ((-R, R), (-R, R), (-0.4, height * 1.25)), cap=400000, events=[(int(years * y), q, 1) for y, q in hurt])
+    sk.weather(seed, dead, fine=1.0); prune(sk, browse, 0.1, rng); sk.rescale_radii(base, tip=0.0021); p = Plant("cottonwood", BARKS["cottonwood"]())
+    def tn(s, n): return np.clip(1.0 - 0.75 * (s.rad[n] - 0.0021) / 0.008, 0.0, 1.0)
+    fl = rng.random(3) * 6.283
+    def flare(th, s, r): return 1 + np.exp(-np.maximum(s - 0.35, 0) / 0.45) * (flare_ + 0.14 * np.cos(3 * th + fl[0]) + 0.10 * np.cos(5 * th + fl[1]) + 0.05 * np.cos(8 * th + fl[2]))
+    wood(p, sk, p.bark, "cottonwood_twig", "dead_twig", rng, lambda z: np.where(z < 3.5, 0.008, 0.0140), tn, "cottonwood_twig", lobes=0.05, smooth=trunk_step, base=flare, start_rough=lambda o, r: r > 0.055, sides=trunk_sides, tol=0.9, relief=1.0, flare=0.40, slack=0.008)
+    c, a = broadleaf(p, sk, seed, rng, leafy=0.36, spacing=0.016, size=leaf, aspect=0.33, stalk=leaf * 0.18, lo=0.70, inc=52, droop=0.45, shape="lance", far="lance2", split=3.2, row="cottonwood_leaf", tone=tone, noise_size=2.2, thin=0.85, bend=0.16, short=(0.072, 0.0053), stalk_w=0.0014, spur=(0.95, spur))
+    occ = Occlusion(np.concatenate([c, sk.pos[~sk.removed]]), np.concatenate([a, 2 * sk.rad[~sk.removed] * sk.len[~sk.removed]]), 0.30, k=0.55); p.sk = sk; return p.finish(occ)
+
+
+# --------------------------------------------------------------------------------------------------------------- dead wood
+
+def dead_sides(r): return int(np.clip(round(2 * np.pi * r / 0.020), 22, 110)) if r > 0.07 else int(np.clip(round(5 + 85 * r ** 0.75), 5, 22))
+
+
+def dead_step(r): return 0.030 if r > 0.07 else float(np.clip(5 * r, 0.03, 0.2))
+
+
+def snag(seed, height, width, base, years=20, broken=0.80):
+    """A poplar dead for decades: bark and twigs gone, limbs broken short, the top torn off, silver-grey wood with drying cracks."""
+    rng = np.random.default_rng(seed); w = width / 2
+    P = params(L0=0.20, alpha=3.2, lam0=0.58, lam1=0.52, nlead=5, nlat=4, ang=52, angv=12, xi=0.22, eta0=0.20, eta1=0.08, noise0=0.09, noise1=0.16, hmax=height, hpow=5, widthlim=w * 0.8, lump=0.3, lumpk=0.4 * width, lumpz=0.2, oval=0.3,
+               kext=0.8, h=0.45, shed=0.10, minq=0.16, grace=4, pbud=0.6, acro=1.5, sag=0.12, leafarea=0.03, gexp=2.1, r0=0.002, spurs=99)
+    R = w * 1.7; sk = Skeleton(P, seed, [((0, 0, -0.35), (0.04, 0.02, 1), 1.0)], years, ((-R, R), (-R, R), (-0.4, height * 1.25)), cap=300000, events=[(int(years * 0.6), 0.08, 1), (int(years * 0.8), 0.06, 1)]); sk.weather(seed, 9, fine=1.5); sk.rescale_radii(base, tip=0.002)
+    order = np.where(sk.par < 0, 0, sk.order); cut = rng.random(sk.n); top = height * broken
+    for par, c in sk.axes():                                  # every limb has lost its end somewhere
+        r = sk.rad[c]; stay = rng.uniform(0.30, 0.95) if par >= 0 else 2.0; k = np.nonzero((np.arange(len(c)) > stay * len(c)) | (r < 0.006 + 0.010 * rng.random()) | ((par < 0) & (sk.pos[c, 2] > top)))[0]
+        if len(k): sk.removed[c[k[0]:]] = True
+    for i in range(sk.n):
+        if sk.par[i] >= 0 and sk.removed[sk.par[i]]: sk.removed[i] = True
+    sk.alive[:] = False; sk.died[:] = 0; p = Plant("snag", BARKS["dead"]()); fl = rng.random(3) * 6.283
+    def flare(th, s, r): return 1 + np.exp(-np.maximum(s - 0.35, 0) / 0.40) * (0.26 + 0.16 * np.cos(3 * th + fl[0]) + 0.10 * np.cos(5 * th + fl[1]))
+    wood(p, sk, p.bark, "dead_twig", "dead_twig", rng, 0.0075, lambda s, n: np.clip(0.15 + 0.3 * rng.random(len(n)), 0, 1), "dead_twig", lobes=0.07, smooth=dead_step, base=flare, sides=dead_sides, tol=0.8, relief=1.0, flare=0.35, twist=0.10, slack=0.002, ends=lambda r: "torn" if r > 0.014 else True)
+    q = np.nonzero(~sk.removed)[0]; occ = Occlusion(sk.pos[q], 2 * sk.rad[q] * sk.len[q], 0.30, k=0.6); p.sk = sk; p.info = dict(limbs=len(p.wood.P)); return p.finish(occ)
+
+
+def log(seed, length, r0, r1, stubs=6, bow=0.05, ends=("cut", "torn"), fork=False, sink=0.12, flare_=0.0):
+    """A fallen trunk, bark long gone, lying along x, a little sunk in, with what is left of its branches."""
+    rng = np.random.default_rng(seed); n = 24; t = np.linspace(0, 1, n); x = (t - 0.5) * length; R = r0 + (r1 - r0) * t ** 0.9; ph = rng.random(4) * 6.283
+    y = bow * length * (np.sin(np.pi * t + 0.4 * ph[0] / 6.283) - 0.6) + 0.03 * np.sin(7 * t + ph[1]); z = R * (1 - 2 * sink) + 0.05 * length * bow * np.sin(np.pi * t) + 0.02 * np.sin(5 * t + ph[2]); X = np.stack([x, y, z], 1); p = Plant("log", BARKS["dead"]()); d = (X[0] - X[1]) / np.linalg.norm(X[0] - X[1])
+    # the thick end faces -x: its own short piece turned round, so that both ends can be torn or cut
+    fl = (lambda th, s, r: 1 + flare_ * np.exp(-s / 0.35) * (1 + 0.5 * np.cos(3 * th + ph[3]))) if flare_ else None
+    m = n // 3; Q, q, _ = spline(X[m::-1], R[m::-1], dead_step); fl2 = (lambda th, s, r: 1 + flare_ * np.exp(-np.maximum(s[-1] - s, 0) / 0.30) * (1 + 0.5 * np.cos(3 * th + ph[3]))) if flare_ else None
+    Q2, q2, _ = spline(X[m:], R[m:], dead_step); v = row_v("dead_twig"); up = np.array([0, 0, 1.0])
+    # one skin from end to end; the thick end gets its cap by a second call that only makes the end
+    A, a, _ = spline(X, R, dead_step); tube(p.wood, A, a, p.bark, rng, dead_sides, v, rng.random(), tint_u=np.full(len(A), 0.3), start_rough=False, lobes=0.07, relief=1.0, flare=(lambda th, s, r: fl(th, s, r)) if fl else None, cap=ends[1], seed_dir=up, twist=0.12)
+    f = p.wood; k = dead_sides(r0); th = np.linspace(0, 2 * np.pi, k + 1); T = d; U = unit(up - T * T[2]); W = np.cross(T, U); D = np.cos(th)[:, None] * U + np.sin(th)[:, None] * W; first = f.P[0]; ang = np.arctan2((first[:, :] - X[0]) @ W, (first[:, :] - X[0]) @ U) % (2 * np.pi); s0 = np.abs((first - X[0]) @ T) < 0.012; o = np.argsort(ang[s0]); rad = np.linalg.norm((first - X[0]) - ((first - X[0]) @ T)[:, None] * T, axis=1)[s0][o]
+    RR = np.interp(th, np.concatenate([ang[s0][o] - 2 * np.pi, ang[s0][o], ang[s0][o] + 2 * np.pi]), np.tile(rad, 3)); RR[-1] = RR[0]; wc.stem_end(f, ends[0], X[0], T, D, RR, th / 6.283 * max(1, round(2 * np.pi * r0 / p.bark.width)), p.bark.height, 0.3, v, rng.random(), rng, p.bark, 0.0)
+    for i in range(stubs):
+        q = rng.uniform(0.18, 0.93); c = np.array([np.interp(q, t, X[:, j]) for j in range(3)]); r = np.interp(q, t, R); a = rng.uniform(-0.2, np.pi + 0.2); e = unit(np.array([rng.uniform(0.2, 0.7), math.cos(a), max(math.sin(a), -0.05)])); br = r * rng.uniform(0.18, 0.40); L = r + rng.uniform(0.06, 0.55) * (1.4 if fork and i == 0 else 0.8)
+        if fork and i == 0: br = r * 0.72; L = 1.5; e = unit(np.array([0.8, 0.55, 0.25]))
+        K = np.array([c + e * L * u + np.array([0.10 * L, 0, 0.12 * L]) * u * u for u in np.linspace(0, 1, 5)]); G = np.linspace(br * 1.25, br * 0.8, 5); H, h, _ = spline(K, G, lambda r: 0.03); s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(H, axis=0), axis=1))])
+        tube(p.wood, H, np.minimum(h * (1 + 0.5 * np.exp(-np.maximum(s - r, 0) / (1.2 * br))), r * (0.80 + 0.9 * np.maximum(s / r - 0.95, 0))), p.bark, rng, lambda r: max(10, dead_sides(r)), v, rng.random(), tint_u=np.full(len(H), 0.3), start_rough=False, lobes=0.05, relief=0.6, cap="torn", first=r, twist=0.3)
+    c = np.concatenate([X + D0 * R[:, None] * 0.7 for D0 in (np.array([0, 1, 0]), np.array([0, -1, 0]), np.array([0, 0, 0.4]))]); occ = Occlusion(c, 0.02, 0.12, k=0.4); p.info = dict(stubs=stubs); p.sk = None; return p.finish(occ)
+
+
+def stump(seed, height, radius, kind="cut", roots=5, lean=0.04, lobes=0.09):
+    """What is left where a tree stood: weathered grey foot with root swellings, sawn, snapped or rotten hollow."""
+    rng = np.random.default_rng(seed); p = Plant("stump", BARKS["dead"]()); v = row_v("dead_twig"); fl = rng.random(4) * 6.283; a0 = rng.random() * 6.283; X = np.array([[lean * z * 1.0, 0.3 * lean * z, z] for z in np.linspace(-0.25, height, 7)]); R = radius * np.linspace(1.12, 0.94, 7)
+    ra = a0 + 2 * np.pi * (np.arange(roots) + rng.uniform(-0.25, 0.25, roots)) / roots; wd = rng.uniform(0.24, 0.36, roots); am = rng.uniform(0.55, 1.15, roots); up = np.array([1.0, 0, 0])
+    def flare(th, s, r):
+        g = np.zeros(np.broadcast_shapes(th.shape, s.shape))
+        for a, w, h in zip(ra, wd, am): g = g + h * np.exp(-(((th - a + np.pi) % (2 * np.pi) - np.pi) / w) ** 2)
+        return 1 + np.exp(-np.maximum(s - 0.20, 0) / (0.42 * radius + 0.05)) * (0.12 + g)
+    A, a, _ = spline(X, R, dead_step); tube(p.wood, A, a, p.bark, rng, lambda r: 72 if kind != "rotten" else 84, v, rng.random(), tint_u=np.full(len(A), 0.3), start_rough=False, lobes=lobes, relief=1.0, flare=flare, cap=kind, seed_dir=up, twist=0.15)
+    for a in ra:                  # roots that run out under the soil
+        L = rng.uniform(1.2, 2.4) * radius + radius; e = np.array([math.cos(a), -math.sin(a), 0]) ; q = rng.normal(0, 0.25); K = []
+        for u in np.linspace(0, 1, 7): d = np.array([math.cos(-a + q * u), math.sin(-a + q * u), 0]); K.append(d * (0.35 * radius + L * u) + np.array([0, 0, -0.10 * radius + 0.06 * radius * math.sin(4 * u + q * 9) - 0.35 * radius * u ** 1.4]))
+        K = np.array(K); G = radius * np.linspace(0.40, 0.13, 7) * rng.uniform(0.75, 1.1); H, h, _ = spline(K, G, lambda r: 0.03); tube(p.wood, H, h, p.bark, rng, lambda r: max(9, dead_sides(r)), v, rng.random(), tint_u=np.full(len(H), 0.35), start_rough=False, lobes=0.10, relief=0.6, cap=True, first=0.6 * radius, twist=0.3)
+    t = np.linspace(0, 2 * np.pi, 24, endpoint=False); c = np.concatenate([np.stack([radius * 0.8 * np.cos(t), radius * 0.8 * np.sin(t), np.full(24, z)], 1) for z in np.linspace(0, height * 0.9, 6)]); occ = Occlusion(c, 0.006, 0.08, k=0.4); p.info = dict(roots=roots); p.sk = None; return p.finish(occ)
+
+
+SPECIES = {
+    "sagebrush_a": lambda: sagebrush(11, 0.85, 1.35, stems=9, stalks=0.04, leafarea=0.0026, dens=1.08),
+    "sagebrush_b": lambda: sagebrush(17, 1.00, 1.45, stems=8, stalks=0.09, tone=0.24, leafarea=0.0032, big=1.15, dens=1.08),
+    "sagebrush_c": lambda: sagebrush(18, 0.76, 1.42, stems=11, stalks=0.02, tone=0.38, leafarea=0.0029, big=1.08),
+    "sagebrush_d": lambda: sagebrush(13, 0.66, 1.20, stems=9, stalks=0.10, tone=0.28, leafarea=0.0025),
+    "sagebrush_e": lambda: sagebrush(14, 0.50, 0.95, stems=8, stalks=0.04, tone=0.42, leafarea=0.0022),
+    "sagebrush_f": lambda: sagebrush(15, 0.36, 0.70, stems=7, stalks=0.0, tone=0.33, leafarea=0.0020),
+    "aspen_a": lambda: aspen(23, 13.0, 4.2, 0.122),
+    "aspen_b": lambda: aspen(24, 11.2, 3.5, 0.094, lean=(0.012, 0.004), tone=0.50, crook=0.065),
+    "aspen_c": lambda: aspen(35, 13.8, 4.8, 0.142, gap=0.6, grove=6, tone=0.36, hurt=3),
+    "aspen_d": lambda: aspen(27, 9.0, 3.1, 0.074, lean=(-0.02, 0.012), tone=0.46, crook=0.09, stand=2.6),
+    "aspen_e": lambda: aspen(28, 7.2, 3.0, 0.058, stand=1.2, tone=0.58, hurt=1, dead=4),
+    "aspen_sapling_a": lambda: aspen_sapling(31, 1.9, 0.9, 0.012, 5),
+    "aspen_sapling_b": lambda: aspen_sapling(32, 3.0, 1.3, 0.018, 7, lean=(0.02, 0.0)),
+    "aspen_sapling_c": lambda: aspen_sapling(33, 4.3, 1.8, 0.028, 9, lean=(-0.012, 0.01), alpha=5.0),
+    "cottonwood_a": lambda: cottonwood(3, 16.0, 10.5, 0.40, kext=1.0, lump=0.40, hurt=((0.6, 0.08), (0.75, 0.06), (0.85, 0.05), (0.9, 0.03))),
+    "cottonwood_b": lambda: cottonwood(4, 15.0, 7.2, 0.22, stems=4, shed=0.07, tone=0.36, spur=11.0, hurt=((0.8, 0.05), (0.88, 0.02))),
+    "cottonwood_c": lambda: cottonwood(7, 19.5, 11.5, 0.38, years=28, stand=1.25, xi=0.28, eta1=0.07, ang=54, alpha=4.6, kext=0.85, tone=0.46, hurt=((0.6, 0.10), (0.8, 0.06), (0.9, 0.04), (0.93, 0.02))),
+    "cottonwood_d": lambda: cottonwood(8, 12.2, 7.5, 0.21, years=20, lean=(0.10, 0.02), tone=0.52, hurt=((0.85, 0.04),)),
+    "rabbitbrush_a": lambda: rabbitbrush(41, 0.85, 1.05, stems=16),
+    "rabbitbrush_b": lambda: rabbitbrush(42, 0.68, 0.85, stems=13, tone=0.62, heads=0.55),
+    "rabbitbrush_c": lambda: rabbitbrush(43, 0.52, 0.72, stems=11, tone=0.35, heads=0.25),
+    "willow_a": lambda: willow(51, 2.85, 3.4, stems=36, years=8, alpha=4.8),
+    "willow_b": lambda: willow(52, 2.05, 2.6, stems=30, years=7, tone=0.55, alpha=6.0),
+    "willow_c": lambda: willow(53, 3.35, 3.9, stems=34, years=8, tone=0.32, alpha=4.7),
+    "dead_tree": lambda: snag(61, 13.0, 8.0, 0.23),
+    "log_a": lambda: log(62, 6.2, 0.21, 0.125, stubs=7, bow=0.035, ends=("cut", "torn")),
+    "log_b": lambda: log(63, 4.1, 0.27, 0.19, stubs=4, bow=0.02, ends=("rotten", "torn"), fork=True, sink=0.20, flare_=0.18),
+    "stump_a": lambda: stump(64, 0.42, 0.24, "cut", roots=5),
+    "stump_b": lambda: stump(65, 0.85, 0.19, "torn", roots=4, lean=0.10),
+    "stump_c": lambda: stump(66, 0.30, 0.30, "rotten", roots=6, lobes=0.12),
+}

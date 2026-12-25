@@ -131,6 +131,12 @@ public sealed class VehicleSim
     public SurfaceHit BodyHit { get; private set; }
     /// <summary>Times the ground guard has lifted the car back over a surface it had gone through (0.34), for the tests and the pose log.</summary>
     public int GroundGuardLifts { get; private set; }
+    /// <summary>
+    /// The car has been put down and not stepped yet: it stands at its static ride height and <see cref="WheelState.Compression"/> holds the springs' sag, though no wheel
+    /// has probed the road (<see cref="WheelState.InContact"/>). A view that asked for contact alone drew the wheels hanging into the road until the engine was started.
+    /// </summary>
+    public bool Standing { get; private set; }
+
     public bool Airborne { get; private set; }
     public float AirborneTime { get; private set; }
     /// <summary>Largest normal approach speed (m/s) at which a wheel regained contact during the last step; zero otherwise.</summary>
@@ -214,7 +220,12 @@ public sealed class VehicleSim
         _accumulator = 0f;
         _brakeLine = 0f;
         Drivetrain.Reset();
-        foreach (var w in Wheels) w.Reset();
+        foreach (var w in Wheels)
+        {
+            w.Reset();
+            w.Compression = sag;
+        }
+        Standing = true;
         BodyHit = Track.Probe(Position, ref Cursor, true);
     }
 
@@ -286,6 +297,7 @@ public sealed class VehicleSim
         LandingImpact = 0f;
         while (_accumulator >= FixedStep)
         {
+            Standing = false;
             SubStep(input, FixedStep);
             _accumulator -= FixedStep;
         }

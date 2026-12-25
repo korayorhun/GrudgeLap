@@ -11,6 +11,7 @@
 #include "GlpPaint.h"
 #include "GlpScores.h"
 #include "GlpShowroom.h"
+#include "GlpStills.h"
 #include "GlpUpdate.h"
 #include "GlpWindscreen.h"
 #include "grudgelap_physics.h"
@@ -45,7 +46,7 @@ class UMaterialInstanceDynamic;
  * text> for the car driven and -GlpCockpits=<file> for each car try a seat without building the module;
  * -GlpTour[=seconds] photographs each car to drive in turn after that many seconds of its credit (Saved/Screenshots/Glp/
  * tour_<index>_<view>.png) and quits, -GlpTourCars=1+8 only those; -GlpLocal=<shadow>,<highlight>[,<detail>] and
- * -GlpCabinEv=<stops> set the seat's local exposure and its extra exposure, -GlpGlass=<transmittance>,<specular>,<opacity>
+ * -GlpCabinEv=<stops>, -GlpCabinFill=<share> set the seat's local exposure, its extra exposure and its fill, -GlpGlass=<transmittance>,<specular>,<opacity>
  * the glass the windows wear from the seat.
  *
  * The menu, the upscaler and the updater (0.78): -GlpUpscaling=off|native|quality|balanced|performance|ultra sets the
@@ -182,7 +183,9 @@ public:
 	float DashOffset() const { return Dash; }
 	bool Attract() const { return bAttract; }
 	const FGlpScores& HighScores() const { return Scores; }
-	UTexture* InstrumentPanel() const;
+	const UGlpInstruments* InstrumentPanel() const;
+	/** From the seat of a car whose dials show no gear (a cabin of 0.90 with the real car's own instruments). */
+	bool WantsGearOnScreen() const;
 	/** The Esc menu, for the HUD to draw. */
 	const FGlpMenu& Menu() const { return PauseMenu; }
 	/** The showroom (0.79), for the HUD to draw: its state, and what it prints about the car on show. */
@@ -218,6 +221,7 @@ private:
 	void HandleGlobalKeys();
 	void SyncViews(float DeltaSeconds);
 	void SyncTrafficAndTrain(float DeltaSeconds);
+	void SyncCows(float DeltaSeconds);
 	void UpdateTipping();
 	void MapProps();
 	void Automate(float DeltaSeconds);
@@ -259,6 +263,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UGlpInstruments> Instruments;
+
+	/** The needles and the live pictures of the cabins made again for 0.90. */
+	TSharedPtr<struct FGlpGauges> Gauges;
 
 	UPROPERTY()
 	TObjectPtr<USceneCaptureComponent2D> Mirror;
@@ -327,6 +334,20 @@ private:
 	TUniquePtr<FGlpCarView> Ghost;
 	TArray<TWeakObjectPtr<AActor>> TrainCars;
 	TArray<glp_body> TrainBodies;
+
+	/** A cow of the herd (0.90): the level's actor for the simulation's cow Body, and her pose, which M_Cow (Scripts/world/built.py) draws from the mesh's
+	 *  custom primitive data: 0 how far her head is up, 1 the stride's phase, 2 how much she trots, 3 her own number. */
+	struct FCow
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		int32 Body = INDEX_NONE;
+		FVector Offset = FVector::ZeroVector;   // the actor's place from the simulation's
+		FVector Seen = FVector::ZeroVector;     // where the simulation had her last
+		float Rest = 0.f;                       // her head while nothing is about: 0 grazing, 1 up
+		float Lift = 0.f, Stride = 0.f, Gait = 0.f, Alert = 40.f;
+	};
+	TArray<FCow> Cows;
+	TArray<glp_body> CowBodies;
 	float TrainDistance = 1e9f;   // m from the player to the nearest car of the running train
 
 	/** A prop the car can knock over (signs, crossbucks), by simulation prop index, with its standing pose. */
@@ -362,8 +383,19 @@ private:
 	float CabinShadow = 0.62f;
 	float CabinHighlight = 0.9f;
 	float CabinDetail = 1.f;
+	/** The same for the views from outside (0.90): a camera's file of a sunlit scene keeps the shaded side of a barn readable; until then the shade was nearly black. */
+	static constexpr float OpenShadow = 0.82f;
+	static constexpr float OpenHighlight = 0.94f;
 	/** Stops more exposure from the seat by day: the cabin frames the picture and the eye opens to it a little. */
 	float CabinEv = 0.25f;
+	/**
+	 * The daylight that reaches a cabin's surfaces through its windows, as a share of the light outside (0.90, M_Cabin): the engine's bounced light loses most
+	 * of it on the way in, and a black dashboard in the shade was a black hole. A desk by a large window gets a tenth to a fifth. Less seen from outside.
+	 */
+	float CabinFill = 0.3f;
+	static constexpr float ShutCabinFill = 0.08f;
+	/** The hour's light on what floats in the air, cd/m2 (FGlpLook::AirLight, or the photographed deck's). */
+	FLinearColor AirLight = FLinearColor::Black;
 	float LookEv = 14.f;         // the hour's and the weather's exposure, EV100 (ApplyWeather)
 	bool bViewLookInside = false;
 
@@ -434,7 +466,10 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> CloudInstance;
 	float SunLux = -1.f;
+	float SunContact = 0.f;   // the level's contact shadows of the sun, centimetres (ApplyWeather)
+	TStrongObjectPtr<UMaterialInterface> CloudShadows;   // the level's light function on the sun: the clear day's cloud shadows (0.90)
 	float FogDensity = -1.f;
+	float FogFalloff = 0.2f;
 	FLinearColor FogColour = FLinearColor::White;
 	float ExposureEv = -1.f;
 	int32 WeatherShown = -1;
@@ -450,11 +485,22 @@ private:
 	float DayBloom = -1.f;
 	float DayFlare = -1.f;
 	float DayGrain = -1.f;
+	float DayWhite = 5600.f;        // the clear day's white balance and shutter (GlpLookFor)
+	float DayShutter = 0.1f;
 	float CloudCoverage = -1.f;     // the level's cloud coverage (Cloud_GlobalCoverage), which the hours scale
 	FVector2f CloudLayer = FVector2f(-1.f, -1.f);   // the level's cloud layer, km: bottom and height (the overcast's lower and thicker)
 	bool bLevelVolumetricFog = false;
 	bool bMegaLightsAvailable = false;
 	FString LookShown;              // the last look logged, so a new credit in the same look logs nothing
+	/**
+	 * Seconds left in which the light of the hour before is driven out of the global illumination's caches (HurryLight). They take a change over a few per
+	 * cent a frame, and a day is sixteen thousand times a night: the land glowed for fifteen seconds after the hour had changed (0.90).
+	 */
+	float LightHurry = 0.f;
+	float LeafLightTry = -1.f;  // -GlpLeafLight=<share>: tried in place of the hour's (GlpLook.h)
+	bool bPanelFace = false;    // the car's binnacle shows the instrument panel (GLP.Dials, FitOutCockpit)
+	bool bGearOnFace = false;   // a display of the cabin shows the gear
+	void HurryLight(float DeltaSeconds);
 
 	// -GlpCamera and -GlpOrbit (0.77): the Godot version's fixed views, for pictures shot alike in both versions.
 	TOptional<FGlpShot> FixedCamera;
@@ -586,6 +632,15 @@ private:
 	void TakeUpdateLine();
 
 	// Automated runs (see the class comment).
+	TArray<FGlpStill> Stills;    // -GlpStills=<file>: the pictures still to take, the one being taken first (0.90)
+	FString StillsFolder;        // -GlpStillsOut=<folder>
+	float StillSettle = 2.f;     // -GlpStillsSettle=<seconds>: from a cut to its picture
+	float StillClock = -1.f;     // since the cut; below zero before the first
+	float StillWaited = 0.f;     // seconds the pictures have waited for shaders to compile (the editor's -game)
+	bool bStillShot = false;
+	/** Turns the scene to the first still of the list: its car, hour and weather (a new credit when one changes) and its camera. */
+	void ShowStill();
+	void RunStills(float DeltaSeconds);
 	float TourSeconds = 0.f;     // -GlpTour: each car's credit is photographed this far in
 	float TourClock = 0.f;
 	bool bTourShot = false;
@@ -595,7 +650,8 @@ private:
 	float QuitAfter = 0.f;
 	bool bClockFromStart = false;
 	bool bSaveBest = false;
-	bool bHold = false;   // -GlpHold: the simulation does not step (the renderer's motion alone, for checks)
+	bool bHold = false;   // -GlpHold: the simulation does not step once the car has settled on its springs (the renderer's motion alone, for checks)
+	float HeldSeconds = 0.f;   // how long a held run has let the car settle: its body is put down a hand's breadth over its ride height
 	int32 AttractGearbox = GLP_MANUAL_AUTO_CLUTCH;
 	bool bFrameCap = false;      // the game holds its frame rate (a window on a screen, not the off-screen runs)
 	int32 FrameCap = 0;          // fps asked for at the last look

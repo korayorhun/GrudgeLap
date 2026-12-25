@@ -12,16 +12,16 @@ namespace
 	};
 
 	// The Godot version's CarView.Paints: the car's own colour as its model has it, then the classic colours. The
-	// silver is a metallic: drawn as a solid it was a flat light grey, hardly told from the white.
+	// silver is a metallic: drawn as a solid it was a flat light grey, hardly told from the white. As linear shares of the light a real paint sends back (0.90).
 	const FPreset Presets[] = {
 		{ TEXT("ORIGINAL"), true, {} },
-		{ TEXT("RED"), false, { FLinearColor(0.76f, 0.03f, 0.05f) } },
-		{ TEXT("WHITE"), false, { FLinearColor(0.90f, 0.90f, 0.87f) } },
-		{ TEXT("SILVER"), false, { FLinearColor(0.62f, 0.63f, 0.64f), 0.6f, 0.3f } },
+		{ TEXT("RED"), false, { FLinearColor(0.36f, 0.010f, 0.008f) } },
+		{ TEXT("WHITE"), false, { FLinearColor(0.80f, 0.80f, 0.77f) } },
+		{ TEXT("SILVER"), false, { FLinearColor(0.70f, 0.71f, 0.72f), 0.85f, 0.5f } },
 		{ TEXT("BLACK"), false, { FLinearColor(0.035f, 0.035f, 0.04f) } },
 		{ TEXT("DARK BLUE"), false, { FLinearColor(0.05f, 0.10f, 0.30f) } },
 		{ TEXT("GREEN"), false, { FLinearColor(0.06f, 0.24f, 0.13f) } },
-		{ TEXT("YELLOW"), false, { FLinearColor(0.92f, 0.70f, 0.05f) } },
+		{ TEXT("YELLOW"), false, { FLinearColor(0.80f, 0.55f, 0.03f) } },
 	};
 
 	const TCHAR* const FinishNames[] = { TEXT("SOLID"), TEXT("METALLIC"), TEXT("PEARL") };
@@ -124,13 +124,13 @@ FGlpPaint GlpPaint::Mixed(const FLinearColor& Srgb, EGlpFinish Finish)
 	Paint.Srgb = FLinearColor(FMath::Clamp(Srgb.R, 0.03f, 0.92f), FMath::Clamp(Srgb.G, 0.03f, 0.92f), FMath::Clamp(Srgb.B, 0.03f, 0.92f));
 	if (Finish == EGlpFinish::Metallic)
 	{
-		Paint.Metallic = 0.6f;
-		Paint.Roughness = 0.3f;
+		Paint.Metallic = 0.85f;
+		Paint.Roughness = 0.5f;
 	}
 	else if (Finish == EGlpFinish::Pearl)
 	{
-		Paint.Metallic = 0.3f;
-		Paint.Roughness = 0.32f;
+		Paint.Metallic = 0.55f;
+		Paint.Roughness = 0.45f;
 		Paint.Pearl = 1.f;
 	}
 	return Paint;
@@ -429,11 +429,11 @@ int32 GlpPaint::SelfTest(TArray<FString>& Failures)
 	const FGlpPaint White = Mixed(FLinearColor(1.f, 1.f, 1.f), EGlpFinish::Solid);
 	const FGlpPaint Black = Mixed(FLinearColor(0.f, 0.f, 0.f), EGlpFinish::Solid);
 	Check(FMath::IsNearlyEqual(White.Srgb.R, 0.92f) && FMath::IsNearlyEqual(Black.Srgb.G, 0.03f), TEXT("a mixed colour is held between 0.03 and 0.92"));
-	Check(White.Pearl == 0.f && FMath::IsNearlyEqual(White.Metallic, 0.05f) && FMath::IsNearlyEqual(White.Roughness, 0.38f), TEXT("a solid's base coat"));
+	Check(White.Pearl == 0.f && White.Metallic == 0.f && FMath::IsNearlyEqual(White.Roughness, 0.5f), TEXT("a solid's base coat"));
 	const FGlpPaint Metallic = Mixed(FLinearColor(0.2f, 0.4f, 0.6f), EGlpFinish::Metallic);
 	const FGlpPaint Pearl = Mixed(FLinearColor(0.2f, 0.4f, 0.6f), EGlpFinish::Pearl);
-	Check(FMath::IsNearlyEqual(Metallic.Metallic, 0.6f) && FMath::IsNearlyEqual(Metallic.Roughness, 0.3f) && Metallic.Pearl == 0.f, TEXT("a metallic's base coat"));
-	Check(FMath::IsNearlyEqual(Pearl.Metallic, 0.3f) && FMath::IsNearlyEqual(Pearl.Roughness, 0.32f) && Pearl.Pearl == 1.f, TEXT("a pearl's base coat"));
+	Check(FMath::IsNearlyEqual(Metallic.Metallic, 0.85f) && FMath::IsNearlyEqual(Metallic.Roughness, 0.5f) && Metallic.Pearl == 0.f, TEXT("a metallic's base coat"));
+	Check(FMath::IsNearlyEqual(Pearl.Metallic, 0.55f) && FMath::IsNearlyEqual(Pearl.Roughness, 0.45f) && Pearl.Pearl == 1.f, TEXT("a pearl's base coat"));
 	Check(Metallic.PearlTint().Equals(Metallic.Linear(), 1e-5f) && !Pearl.PearlTint().Equals(Pearl.Linear(), 1e-3f), TEXT("only a pearl flops to another colour"));
 	{
 		float Hue = 0.f, Saturation = 0.f, Lightness = 0.f, TintHue = 0.f, TintSaturation = 0.f, TintLightness = 0.f;
@@ -443,7 +443,7 @@ int32 GlpPaint::SelfTest(TArray<FString>& Failures)
 		ToHsl(PearlTintOf(FLinearColor(0.9f, 0.9f, 0.9f)), TintHue, TintSaturation, TintLightness);
 		Check(FMath::IsNearlyEqual(TintHue, 0.11f, 1e-3f) && TintSaturation > 0.3f, TEXT("a white pearl flops to its mica's warm gold"));
 	}
-	Check(Preset(3).IsSet() && FMath::IsNearlyEqual(Preset(3)->Metallic, 0.6f) && FString(PresetName(3)) == TEXT("SILVER"), TEXT("the silver is a metallic"));
+	Check(Preset(3).IsSet() && FMath::IsNearlyEqual(Preset(3)->Metallic, 0.85f) && FString(PresetName(3)) == TEXT("SILVER"), TEXT("the silver is a metallic"));
 	Check(!Preset(0).IsSet() && Preset(1).IsSet() && Preset(1)->Pearl == 0.f, TEXT("ORIGINAL has no paint of its own, RED has"));
 
 	// The book: the settings' lines in, the lines out, the last mixed colour remembered past a preset.

@@ -49,6 +49,9 @@ public:
 	 */
 	void Update(const glp_state& State, float TrainDistance, bool bInterior, float DeltaSeconds);
 
+	/** Whether the train's locomotive is the steam engine of the plain level; the diesel of the photographed country (0.90) is heard by its wheels. */
+	void SetSteamTrain(bool bSteamTrain) { bSteamTrainRuns = bSteamTrain; }
+
 protected:
 	virtual bool Init(int32& SampleRate) override;
 	virtual int32 OnGenerateAudio(float* OutAudio, int32 NumSamples) override;
@@ -118,6 +121,7 @@ private:
 		float Wind = 0.f;
 		float Rain = 0.f;   // how hard it rains, 0 to 1 (the credit's weather)
 		float TrainLevel = 0.f;
+		bool bSteamTrain = true;
 		float Thump = 0.f;
 		bool bCrash = false;    // the burst of noise, when no crash recording is loaded
 		bool bClunk = false;
@@ -221,7 +225,8 @@ private:
 	float TrainClock = 0.f;
 	float ClunkLevel = 0.f, ClunkPhase = 0.f, ClunkLp = 0.f;
 	FVoice SteamVoice;
-	bool bSteam = false;   // the steam loop is loaded: it stands in for the synthesised clack
+	bool bSteam = false;   // the steam loop is loaded and wanted: it stands in for the synthesised clack
+	bool bSteamTrainRuns = true;
 	float WindLp = 0.f, Thump = 0.f, ThumpPhase = 0.f;
 	float RainLp = 0.f, RainLp2 = 0.f;
 	double MusicPosition = 0.0;

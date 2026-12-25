@@ -618,8 +618,9 @@ internal sealed class UpdateSession
             Offer(release);
             return Refuse($"v{release.VersionText} has no {(_installed ? "installer" : "portable zip")} for this copy");
         }
-        // The portable copy also unpacks the zip beside it before copying: room for the package twice over.
-        var options = _options.Client ?? new UpdateClientOptions { Reserve = _installed ? 64L << 20 : Math.Max(package.Size ?? 0, 600L << 20) };
+        // The portable copy also unpacks the zip beside it, to half as much again (the executable packs well), before copying, and the new version may be the larger one:
+        // room for the package three times over.
+        var options = _options.Client ?? new UpdateClientOptions { Reserve = _installed ? 64L << 20 : Math.Max(2 * (package.Size ?? 0), 600L << 20) };
         var client = new UpdateClient(_http, options, Log);
         _client = client;
         _shown = default;

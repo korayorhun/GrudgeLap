@@ -14,7 +14,7 @@ public sealed class TrackGeometry
     /// <summary>Frames after a fork within which sibling branches are still searched (they diverge within ~50 m).</summary>
     private const int BranchOverlap = 90;
 
-    public TrackGeometry(TrackPath common, TrackPath speed, TrackPath stunt, TrackPath final, IReadOnlyList<SkidPad>? pads = null, float rollingGround = 2.2f)
+    public TrackGeometry(TrackPath common, TrackPath speed, TrackPath stunt, TrackPath final, IReadOnlyList<SkidPad>? pads = null, float rollingGround = 2.2f, IReadOnlyList<TerrainField.Rise>? rises = null)
     {
         Common = common;
         Speed = speed;
@@ -22,7 +22,7 @@ public sealed class TrackGeometry
         Final = final;
         Paths = [common, speed, stunt, final];
         Pads = pads ?? [];
-        Terrain = new TerrainField(Paths, Pads) { RollingAmplitude = rollingGround };
+        Terrain = new TerrainField(Paths, Pads, rises: rises) { RollingAmplitude = rollingGround };
     }
 
     public TrackPath Common { get; }

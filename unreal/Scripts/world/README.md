@@ -1,0 +1,49 @@
+# The photographed country (0.90)
+
+The scripts that make the land round the circuit: ground, plants, road, steel, buildings, farm things, the Teton range, the sky,
+the cars' cabins and paints. They write into `unreal/Import/World` (`unreal/Import/Cars` and `Import/Cabin` for the cars), all of it
+ignored by git and rebuilt from here; `dress.py` lays the result over the level. Every step can run again alone: the same input gives
+the same files, and the level build imports only what has changed (`stale.py`).
+
+Python 3 with numpy, scipy, numba, pillow, pyproj and tifffile (with imagecodecs), ffmpeg on the PATH; Blender 4.5 for the lines that say `blender` (`blender --background
+--factory-startup --python <script> -- <arguments>`), its program in the variable `GLP_BLENDER` for the scripts that start it themselves. Scripts that read downloads run with `python -I`.
+
+## In this order
+
+`W` is `../../Import/World`, the current folder is this one.
+
+| What | Steps |
+|---|---|
+| The circuit as numbers | `dotnet run --project ../../Tools/WorldData -- W/Data inner:-1100:-1100:2200:2200:1 outer:-3000:-3000:6000:6000:8` writes `W/Data` (roads, props, the simulation's own terrain) |
+| The plan: what grows and lies where | `plan.py W/Data W/Plan` |
+| The ground as a mesh, the creek | `terrain.py W/Data W/Plan W/Terrain`, `water.py W/Plan W/Terrain` |
+| The ground's materials | `../fetch_polyhaven.py ../../Import/PolyHaven`, `ground_maps.py W/Plan ../../Import/PolyHaven W/Ground` |
+| Grass, flowers, litter | `cover_fetch.py`, `cover_make.py` |
+| Sagebrush, willows, aspens, cottonwoods; the sagebrush far off, in patches | `woody_fetch.py`, `woody_make.py textures all`, `sage_patch.py` |
+| Pines, spruces, firs, the woods on the hills | `conifer_fetch.py`, `conifer_make.py textures all`, then `leaf_wood.py` (every tree as two meshes, leaves and wood; again whenever a tree has changed) |
+| Fences, hay, fields, poles, railway, train, stones, small things | `rural_scans.py`, `rural_textures.py`, `rural_fences.py`, `rural_hay.py`, `rural_fields.py`, `rural_poles.py`, `rural_railway.py`, `rural_small.py`, `rural_train.py`; the herd: `blender … rural_cow.py -- <model.glb> W/Rural` |
+| The loop, the bridges, the signs, the tower | `steel_fetch.py`, `steel_textures.py`, `steel_faces.py`, `steel_loop.py`, `steel_bridge.py`, `steel_overpass.py`, `steel_signs.py`, `steel_tower.py`; the loop and the bridges stand on the drawn ground, so again after `terrain.py` |
+| The road and its shoulders | `road_fetch.py`, `road_gravel.py`, `road_maps.py`, `road_detail.py`, `road_stones.py`, `road_edge.py ../../Import/track.glb W/Road/shoulders.glb` |
+| Barns, houses, the station, the yards | `buildings_fetch.py`, `buildings_textures.py`, `blender … buildings_make.py` |
+| The Teton range and the valley | `range_fetch.py lidar cliffs far sentinel naip` (1.9 GB of open data, kept in W/Range/_src or under `GLP_RANGE_WORK`), `range_land.py`, `range_view.py`, `range_prep.py`, `range_colour.py base near far horizon`, `range_mesh.py canopy mesh`, `range_check.py` |
+| The clear day's clouds and their shadows | `sky_clouds.py <kloofendal_48d_partly_cloudy_puresky .hdr> W/Sky`, `sky_shadows.py W/Sky` |
+| The other hours' and weathers' skies (8K .hdr of Poly Haven's pure skies) | `sky_photo.py <.hdr> <name> W/Sky`: rocky_ridge sky_sunrise, kloppenheim_06 sky_dusk, qwantani_moonrise sky_night, overcast_soil sky_grey (contrast 1.4), mud_road sky_rain (1.5), kloppenheim_07 sky_grey_night |
+| The cars: cabins, small maps | `cabin_fetch.py`, `cabin_tiles.py`, `blender … cabin_<car>.py`, `cars_join.py`, `cars_prepare.py` (with `../prepare_model_car.py` and `../car_blockers.py`, which closes the openings a model lets the light through), `car_maps.py W/Cars` |
+| Where everything stands | `scatter.py W/Data W/Plan W/Terrain W/Scatter`, `place.py ../../Import`, `road_place.py`, `buildings_places.py`, then `scatter.py` once more (it clears the buildings' floors) |
+
+## Laying it over the level
+
+`..\build.cmd` builds the level from the game's export as before and then runs `dress.py` over it. For work on single steps:
+
+```
+python stale.py ground,plants
+UnrealEditor-Cmd.exe GrudgeLapUE.uproject -run=pythonscript -script="dress.py ground,plants /Game/Maps/Feasibility /Game/Maps/DevFull" -unattended -nosplash -nop4 -NoSound
+```
+
+The steps: ground, plants, rural, steel, road, buildings, range, look, sky, cars, paint. Each removes what it replaces, so it may run again on a level it
+has dressed already. `ue.py` holds the editor's helpers, `shaders/` the materials' code, `built.py` everything built, `far.py` the range, `cars.py` and
+`paint.py` the cars.
+
+## Axes
+
+The simulation: x east, y up, z north, metres. The track's export, the plan and every table here: z SOUTH. Unreal: X east, Y south, Z up, centimetres.

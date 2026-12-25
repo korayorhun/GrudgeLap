@@ -252,7 +252,7 @@ internal static class NativeApi
         {
             var wheel = car.Wheels[i];
             state.WheelSpin[i] = wheel.SpinAngle;
-            state.WheelCompression[i] = wheel.InContact ? wheel.Compression : 0f;
+            state.WheelCompression[i] = wheel.InContact || car.Standing ? wheel.Compression : 0f;
             state.WheelContact[i] = wheel.InContact ? 1 : 0;
             state.WheelSurface[i] = wheel.InContact ? (int)wheel.Surface : (int)SurfaceType.None;
             state.WheelSlipAngle[i] = wheel.SlipAngle;

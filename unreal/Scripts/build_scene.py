@@ -405,21 +405,33 @@ def surface_material(name, folder, u_tiling, v_tiling, tint=(1.0, 1.0, 1.0), mac
     return material
 
 
+def air_light_parameter():
+    """MPC_Weather's AirLight: the light what floats in the air stands in, in cd/m2: the photographed deck's mean, or a clear hour's sun and sky together
+    (AGlpGame::ApplyWeather, FGlpLook::AirLight). The rain and the puffs (rain_material, puff_material) take it from here: the engine's translucency
+    volume gave white smoke in the sun less light than the road under it."""
+    parameter = unreal.CollectionVectorParameter()
+    parameter.set_editor_property("parameter_name", "AirLight")
+    parameter.set_editor_property("default_value", unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+    return parameter
+
+
+def weather_scalar(name, value):
+    parameter = unreal.CollectionScalarParameter()
+    parameter.set_editor_property("parameter_name", name)
+    parameter.set_editor_property("default_value", value)
+    return parameter
+
+
 def weather_assets():
-    """MPC_Weather (Wetness and Rain, set by the game from the simulation's weather, AGlpGame::ApplyWeather) and the
+    """MPC_Weather (Wetness, Rain, LeafLight and AirLight, set by the game from the simulation's weather, AGlpGame::ApplyWeather) and the
     puddle mask the wet ground reads. Made before the ground materials, which read the collection; the rain's streaks
     (rain_material) come after the night's collection, which they read too (0.77)."""
     path = f"{GAME}/Materials/MPC_Weather"
     if eal.does_asset_exist(path):
         eal.delete_asset(path)
     collection = asset_tools.create_asset("MPC_Weather", f"{GAME}/Materials", unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
-    parameters = []
-    for name in ("Wetness", "Rain"):
-        parameter = unreal.CollectionScalarParameter()
-        parameter.set_editor_property("parameter_name", name)
-        parameter.set_editor_property("default_value", 0.0)
-        parameters.append(parameter)
-    collection.set_editor_property("scalar_parameters", parameters)
+    collection.set_editor_property("scalar_parameters", [weather_scalar("Wetness", 0.0), weather_scalar("Rain", 0.0), weather_scalar("LeafLight", 1.0)])
+    collection.set_editor_property("vector_parameters", [air_light_parameter()])
     eal.save_loaded_asset(collection)
     WEATHER["collection"] = collection
     decals = os.path.join(IMPORT, "Decals")
@@ -428,9 +440,8 @@ def weather_assets():
 
 
 def rain_material():
-    """M_Rain, the rain's streaks (AGlpGame::FallRain): as the Godot version's rain.gdshader, a faint lit streak (alpha
-    0.3, sRGB 0.78, 0.82, 0.90) gone within 1.2 m of the eye and whole from 4.5 m; until 0.76 an unlit sheet panning down
-    a cylinder round the camera. At night the player's two low beams light it here (0.77, RAIN_BEAMS_HLSL, MPC_Night):
+    """M_Rain, the rain's streaks (AGlpGame::FallRain): faint, gone within 1.2 m of the eye and whole from 4.5 m. A drop is a small
+    lens that shows the sky: its light is the deck's (0.90, MPC_Weather's AirLight; until then it was lit like a painted card). At night the player's two low beams light it here (0.77, RAIN_BEAMS_HLSL, MPC_Night):
     they are kept out of the translucency lighting volume, which lit every streak round the car, and the streaks took
     none of their light."""
     rain_path = f"{GAME}/Materials/M_Rain"
@@ -438,12 +449,10 @@ def rain_material():
         eal.delete_asset(rain_path)
     rain = asset_tools.create_asset("M_Rain", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
     rain.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    rain.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
-    rain.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_NON_DIRECTIONAL)
+    rain.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     rain.set_editor_property("two_sided", True)
     colour = mel.create_material_expression(rain, unreal.MaterialExpressionConstant3Vector, -500, -100)
     colour.set_editor_property("constant", unreal.LinearColor(0.571, 0.638, 0.787, 1.0))
-    mel.connect_material_property(colour, "", unreal.MaterialProperty.MP_BASE_COLOR)
     where = mel.create_material_expression(rain, unreal.MaterialExpressionWorldPosition, -1000, 200)
     eye = mel.create_material_expression(rain, unreal.MaterialExpressionCameraPositionWS, -1000, 300)
     reach = mel.create_material_expression(rain, unreal.MaterialExpressionDistance, -750, 250)
@@ -452,15 +461,19 @@ def rain_material():
     fade = mel.create_material_expression(rain, unreal.MaterialExpressionCustom, -500, 200)
     fade.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
     fade.set_editor_property("description", "GrudgeLap rain streak")
-    fade.set_editor_property("code", "return 0.30 * smoothstep(120.0, 450.0, Reach);")
-    entry = unreal.CustomInput()
-    entry.set_editor_property("input_name", "Reach")
-    fade.set_editor_property("inputs", [entry])
+    # A drop is thinner than a pixel from 6 m on: there it pales instead of growing. Soft across, thin at both ends (0.90).
+    fade.set_editor_property("code", """float2 q = UV * 2.0 - 1.0;
+return 0.55 * (1.0 - q.x * q.x) * (1.0 - q.y * q.y * q.y * q.y) * smoothstep(120.0, 450.0, Reach) * min(1.0, 600.0 / Reach);""")
+    entries = []
+    for name in ("Reach", "UV"):
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        entries.append(entry)
+    fade.set_editor_property("inputs", entries)
     mel.connect_material_expressions(reach, "", fade, "Reach")
+    mel.connect_material_expressions(mel.create_material_expression(rain, unreal.MaterialExpressionTextureCoordinate, -750, 400), "", fade, "UV")
     mel.connect_material_property(fade, "", unreal.MaterialProperty.MP_OPACITY)
-    rough = mel.create_material_expression(rain, unreal.MaterialExpressionConstant, -500, 400)
-    rough.set_editor_property("r", 1.0)
-    mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    air = collection(rain, "AirLight", -500, 500, "weather")
     beams = custom_node(rain, LOW_BEAM_HLSL + RAIN_BEAMS_HLSL,
                         [("Colour", colour), ("P", node(rain, unreal.MaterialExpressionWorldPosition, -1400, 600)),
                          ("Cam", node(rain, unreal.MaterialExpressionCameraPositionWS, -1400, 700)),
@@ -470,7 +483,9 @@ def rain_material():
                          ("Gain", collection(rain, "RainGain", -1400, 1400)),
                          ("Exposure", node(rain, unreal.MaterialExpressionEyeAdaptation, -1400, 1500))],
                         -800, 800, description="GrudgeLap rain in the beams")
-    mel.connect_material_property(beams, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    both = custom_node(rain, "return Air.rgb * 0.75 + Beams;", [("Air", air), ("Beams", beams)], -400, 700, description="GrudgeLap rain")
+    mel.connect_material_property(both, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.set_material_usage(rain, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)   # without it a -game run draws the engine's own material
     mel.recompile_material(rain)
     eal.save_loaded_asset(rain)
     log("rain made: M_Rain, lit by the player's beams at night")
@@ -754,8 +769,9 @@ for (int i = 0; i < 2; i++)
     }
 }
 float L = On * Gain * sum / 3.14159265;
-// Held under the half floats' range like the glows: a drop at the lamp would otherwise be a million times the night's white.
-return Colour * min(L * Exposure, 4000.0) / max(Exposure, 1e-8);"""
+// Held under the picture's white: a drop near the lamp is a thousand times brighter, but it crosses its pixels in a thousandth of the shutter's time.
+L = L * Exposure;
+return Colour * L / (1.0 + L / 0.7) / max(Exposure, 1e-8);"""
 
 STARS_HLSL = """// The stars (0.77), added to the sky's pixels after the upscaler (a post-process blendable): a procedural field the size of
 // the Yale catalogue's (about 9200 stars to magnitude 6.5), even over the sphere (one in a cube-face cell of 160 x 160 with
@@ -849,7 +865,7 @@ struct FGlpGlass
 {
     float4 Weather;
     float4 Wiper;
-    float4 Blades;
+    float4 Blade[2];
     float Hash12(float2 p)
     {
         float3 p3 = frac(float3(p.xyx) * 0.1031);
@@ -887,19 +903,17 @@ struct FGlpGlass
         float2 u = f * f * (3.0 - 2.0 * f);
         return lerp(lerp(Hash12(i), Hash12(i + float2(1.0, 0.0)), u.x), lerp(Hash12(i + float2(0.0, 1.0)), Hash12(i + float2(1.0, 1.0)), u.x), u.y);
     }
-    // The blades' pivots on the pane, metres: the driver's near the left corner, the passenger's by the middle (a
-    // left-hand-drive car's pair), a little under the glass's lower edge. Parked, a blade lies along the foot of the
-    // glass pointing right (0.10 rad); it sweeps up to a little past upright (1.62 rad).
-    float2 Pivot(int k) { return float2(k == 0 ? Blades.x : Blades.y, Blades.z); }
-    float Reach(int k) { return (k == 0 ? 0.62 : 0.55) * Blades.w; }
-    // The blade's angle about its pivot now: parked, or along a sweep up and back with the eased motion of a crank.
-    float BladeAngle()
-    {
-        if (Weather.w < 0.5 || Wiper.x >= Wiper.y) return 0.10;
-        float x = Wiper.x / Wiper.y;
-        float e = x < 0.5 ? 0.5 - 0.5 * cos(6.28318531 * x) : 0.5 - 0.5 * cos(3.14159265 * (2.0 - 2.0 * x));
-        return lerp(0.10, 1.62, e);
-    }
+    // The wipers (0.90: each car's own, GlpWindscreen::Blades), the driver's first: the pivot's place on the pane, a little
+    // under the glass's lower edge, how far it reaches and the angle it sweeps up to. Parked, a blade lies along the foot
+    // of the glass pointing right (0.10 rad). The blade itself is the outer four fifths of the reach.
+    float2 Pivot(int k) { return Blade[k].xy; }
+    float Reach(int k) { return Blade[k].z; }
+    float Inner(int k) { return Blade[k].z * 0.19; }
+    // How far along its sweep a blade is now, 0 to 1: parked, or up and back with the eased motion of a crank.
+    float Swept() { return Weather.w < 0.5 || Wiper.x >= Wiper.y ? 0.0 : 0.5 - 0.5 * cos(6.28318531 * Wiper.x / Wiper.y); }
+    float BladeAngle(int k) { return lerp(0.10, Blade[k].w, Swept()); }
+    // Its speed there, radians a second.
+    float BladeRate(int k) { return Weather.w < 0.5 || Wiper.x >= Wiper.y ? 0.0 : (Blade[k].w - 0.10) * 3.14159265 * abs(sin(6.28318531 * Wiper.x / Wiper.y)) / Wiper.y; }
     // Seconds since a blade last passed the point g of the windscreen, or a long time for a point no blade reaches.
     float SinceWipe(float2 g)
     {
@@ -910,15 +924,31 @@ struct FGlpGlass
             float2 d = g - Pivot(k);
             float r = length(d);
             float a = atan2(d.y, d.x);
-            if (r < 0.08 || r > Reach(k) || a < 0.10 || a > 1.62) continue;
+            if (r < Inner(k) || r > Reach(k) || a < 0.10 || a > Blade[k].w) continue;
             // Where on the sweep the blade passes this angle, going up and coming back.
-            float f = (a - 0.10) / 1.52;
+            float f = (a - 0.10) / (Blade[k].w - 0.10);
             float up = acos(1.0 - 2.0 * f) / 3.14159265 * 0.5 * Wiper.y;
             float down = Wiper.y - up;
             float s = Wiper.x >= down ? Wiper.x - down : Wiper.x >= up ? Wiper.x - up : Wiper.x + Wiper.z - down;
             best = min(best, s);
         }
         return best;
+    }
+    // One long part of wiper k at the place q of the plane it stands in: from r0 to r1 along it, w0 to w1 to either side of
+    // its line, as a shutter open for a 120th of a second sees it on its way (the pass comes after the engine's motion
+    // blur). x its cover, y the place across it, -1 its lower side, 1 its upper.
+    float2 Part(int k, float2 q, float r0, float r1, float w0, float w1, float fine)
+    {
+        float angle = BladeAngle(k);
+        float2 along = float2(cos(angle), sin(angle));
+        float2 d = q - Pivot(k);
+        float run = dot(d, along);
+        float off = d.y * along.x - d.x * along.y;
+        float w = lerp(w0, w1, saturate((run - r0) / (r1 - r0)));
+        float b = max(BladeRate(k) * abs(run) / 240.0, fine);
+        float cover = min(1.0, w / b) * saturate((w + b - abs(off)) / (2.0 * min(w, b)));
+        cover *= saturate((run - r0) / fine + 0.5) * saturate((r1 - run) / fine + 0.5);
+        return float2(cover, clamp(off / (w + b), -1.0, 1.0));
     }
     // One layer of drops on cells `cell` metres across: xy the pixel's place in the drop it lies in (from the drop's
     // middle, metres), z the drop's cover there (0 to 1, soft at its rim), w its rim's shade. `way` is where the air
@@ -963,7 +993,8 @@ struct FGlpGlass
 FGlpGlass G;
 G.Weather = Weather;
 G.Wiper = Wiper;
-G.Blades = Blades;
+G.Blade[0] = BladeLeft;
+G.Blade[1] = BladeRight;
 float2 UV = GetViewportUV(Parameters);
 // The custom depth's own picture, as large as the upscaler's input and standing still: its four texels round the
 // pixel's place.
@@ -1049,6 +1080,12 @@ if (water > 0.0)
     float since = side ? 1.0e4 : G.SinceWipe(g);
     // The film between the sweeps: the view goes soft as water gathers (and stays soft where no blade reaches).
     float film = rain * Light.z * smoothstep(0.0, 4.0, since);
+    // Right behind the rubber fine lines of water stand for a moment, round the pivot, and run together.
+    if (!side && since < 0.5)
+    {
+        float2 d = g - G.Pivot(length(g - G.Pivot(0)) < G.Reach(0) || G.Reach(1) <= 0.0 ? 0 : 1);
+        film += rain * 0.35 * exp(-since / 0.13) * smoothstep(0.35, 0.8, G.Noise(float2(length(d) * 420.0, atan2(d.y, d.x) * 5.0)));
+    }
     if (film > 0.0)
     {
         // The view six pixels soft at 1080 lines: its own pixel and eight more on a disc round it.
@@ -1085,21 +1122,41 @@ if (water > 0.0)
         colour = lens * drop.z + colour * (1.0 - drop.z);
         alpha = drop.z + alpha * (1.0 - drop.z);
     }
-    // The blades themselves: black rubber on a thin arm, a centimetre and a half across.
+    // The wipers themselves (0.90; until then two black strips): the rubber on the glass, the holder and its claws over it, and the arm
+    // from its pivot to the holder's middle, each at its own height over the pane. The driver looks through the pane at them, so what
+    // stands higher lies further along the view. Black paint in the rain: dark, with the sky along the upper side of what is round.
     if (Weather.w > 0.5 && !side)
     {
-        float angle = G.BladeAngle();
-        float2 along = float2(cos(angle), sin(angle));
+        float3 outward = CarUp.xyz * Glasshouse.x - CarBack.xyz * Glasshouse.y;
+        float3 look = normalize(spot);
+        float2 slide = float2(dot(look, across), dot(look, upward)) / max(dot(look, outward), 0.2);
+        float fine = 1.4 * pane * 0.01 * 2.0 * TanHalf.y / max(lines, 1.0);      // a pixel or so, on the glass
+        float3 sheen = float3(0.90, 0.96, 1.0) * Light.y / max(Exposure, 1.0e-8);
         for (int b = 0; b < 2; b++)
         {
-            float2 d = g - G.Pivot(b);
-            float run = dot(d, along);
-            float off = abs(d.x * along.y - d.y * along.x);
-            if (run > 0.08 && run < G.Reach(b))
+            float r0 = G.Inner(b);
+            float r1 = G.Reach(b);
+            if (r1 < 0.1) continue;
+            float mid = 0.5 * (r0 + r1);
+            float half_ = 0.5 * (r1 - r0);
+            // From the farthest to the nearest: the arm and the clip at its end, the holder's two halves, the four claws, the rubber.
+            float2 parts[9];
+            parts[0] = G.Part(b, g + slide * 0.036, -0.03, mid, 0.0105, 0.0050, fine);
+            parts[1] = G.Part(b, g + slide * 0.030, mid - 0.022, mid + 0.020, 0.0085, 0.0070, fine);
+            parts[2] = G.Part(b, g + slide * 0.017, mid - 0.56 * half_, mid, 0.0028, 0.0050, fine);
+            parts[3] = G.Part(b, g + slide * 0.017, mid, mid + 0.56 * half_, 0.0050, 0.0028, fine);
+            parts[4] = G.Part(b, g + slide * 0.010, r0 + 0.10 * half_, mid - 0.40 * half_, 0.0022, 0.0034, fine);
+            parts[5] = G.Part(b, g + slide * 0.010, mid + 0.40 * half_, r1 - 0.10 * half_, 0.0034, 0.0022, fine);
+            parts[6] = G.Part(b, g + slide * 0.006, r0, r1, 0.0036, 0.0036, fine);
+            parts[7] = G.Part(b, g + slide * 0.001, r0, r1, 0.0018, 0.0018, fine);
+            parts[8] = G.Part(b, g + slide * 0.040, -0.05, 0.035, 0.0170, 0.0150, fine);
+            for (int n = 0; n < 9; n++)
             {
-                float blade = 1.0 - smoothstep(0.0065, 0.0085, off);
-                colour = colour * (1.0 - blade);
-                alpha = blade + alpha * (1.0 - blade);
+                float2 one = parts[n];
+                float round_ = exp(-pow((one.y - 0.5) / 0.22, 2.0));
+                float3 paint = sheen * (n == 7 ? 0.004 : 0.011 + (n < 2 || n == 8 ? 0.11 : 0.06) * round_);
+                colour = paint * one.x + colour * (1.0 - one.x);
+                alpha = one.x + alpha * (1.0 - one.x);
             }
         }
     }
@@ -1130,12 +1187,12 @@ if (Light.x > 0.0)
             float2 d = g - G.Pivot(w);
             float r = length(d);
             float a = atan2(d.y, d.x);
-            if (r < 0.08 || r > G.Reach(w) || a < 0.10 || a > 1.62) continue;
+            if (r < G.Inner(w) || r > G.Reach(w) || a < 0.10 || a > G.Blade[w].w) continue;
             float x = r * 106.0 + G.Noise(g * 7.0) * 0.6;
             float depth = G.Hash12(float2(floor(x), w * 7.0 + 3.0));
             float scratch = smoothstep(max(127.0 / max(lines, 1.0), 0.02), 0.0, abs(frac(x) - 0.5));
             // Faded over the sweep's last few degrees, as the blade's rest and its turn leave the glass less worn.
-            float edge = smoothstep(0.10, 0.20, a) * smoothstep(1.62, 1.52, a);
+            float edge = smoothstep(0.10, 0.20, a) * smoothstep(G.Blade[w].w, G.Blade[w].w - 0.10, a);
             // The scratch's own line here, in the camera's frame, and how nearly it lies across the way to the sun
             // (within some 20 degrees: the grooves are not clean).
             float3 groove = (across * -d.y + upward * d.x) / r;
@@ -1350,9 +1407,8 @@ def windscreen_material():
     into the period, a sweep's length, the period, the car's speed in m/s), the light (the sun's haze, the drops' glint,
     the film's strength, the drops' lens), the sun and the car's axes in the camera's frame (x right, y up, z ahead),
     the windscreen's lower edge there (Anchor, cm) and the pane's rise with the checks (Glasshouse: the cosine and sine
-    of the windscreen's rise, nothing, a check to draw). The blades (the two pivots' places across the pane, their
-    height on it and the reach's scale, metres) are the one parameter the game does not set: every car has the pair
-    its default here describes. Before the bloom and after the upscaler and the motion blur: the drops
+    of the windscreen's rise, nothing, a check to draw), and the car's own wipers (BladeLeft, BladeRight: the pivot on the
+    pane, the reach, metres, and the angle they sweep up to; no reach, no wiper). Before the bloom and after the upscaler and the motion blur: the drops
     stay sharp while the road behind them streams by, and the sun's haze blooms. The custom depth and its stencil, which
     say where the glass is, and the scene's depth, which says how much room there is behind it, are read in the code at
     places of its own choosing; their nodes only let the material have them. M_Pane, which the panes wear to be written
@@ -1385,7 +1441,8 @@ def windscreen_material():
     # The values a still picture of the level shows before the game sets its own: a dry glass under no sun.
     defaults = (("Weather", (0.0, 0.0, 0.85, 0.0)), ("Wiper", (0.0, 1.1, 1.1, 0.0)), ("Light", (0.0, 1.0, 0.55, 2.2)),
                 ("SunView", (0.0, 0.0, 1.0, 0.0)), ("CarRight", (1.0, 0.0, 0.0, 0.0)), ("CarBack", (0.0, 0.0, -1.0, 0.0)),
-                ("CarUp", (0.0, 1.0, 0.0, 0.0)), ("Anchor", (38.0, -30.0, 90.0, 0.0)), ("Blades", (-0.50, 0.07, -0.04, 1.0)),
+                ("CarUp", (0.0, 1.0, 0.0, 0.0)), ("Anchor", (38.0, -30.0, 90.0, 0.0)), ("BladeLeft", (-0.50, -0.04, 0.62, 1.62)),
+                ("BladeRight", (0.07, -0.04, 0.55, 1.62)),
                 ("Glasshouse", (0.8776, 0.4794, 0.0, 0.0)))
     for index, (name, value) in enumerate(defaults):
         inputs.append((name, node(glass, unreal.MaterialExpressionVectorParameter, -1100, -50 + 100 * index, parameter_name=name,
@@ -1777,12 +1834,26 @@ def place_game(car, materials, inside_glass=None):
     log("game placed")
 
 
+def blank_material(name):
+    """The level's material of that name, new or emptied: world/dress.py's step paint makes the paints again in a level that stands, and an asset cannot be deleted and
+    made again under one name in one session."""
+    path = f"{GAME}/Materials/{name}"
+    if not eal.does_asset_exist(path):
+        return asset_tools.create_asset(name, f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material = eal.load_asset(path)
+    for _ in range(12):   # one call leaves some of the nodes behind
+        mel.delete_all_material_expressions(material)
+        if mel.get_num_material_expressions(material) == 0:
+            return material
+    raise RuntimeError(f"the material {path} could not be emptied")
+
+
 def paint_material():
     """The car paint: a clear-coated metallic over the colour Godot wrote into the vertex colours, (0.757, 0.027,
     0.047) on the paint and a dark grey on the seams and trim. The vector parameter Paint replaces the red and
     leaves the trim, so the traffic copies (FGlpCarView::Clone) wear the original drones' colours on the same
     material; its default is the red itself, so the player's car is unchanged."""
-    material = asset_tools.create_asset("M_CarPaint", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material = blank_material("M_CarPaint")
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     material.set_editor_property("use_material_attributes", True)
     attributes = mel.create_material_expression(material, unreal.MaterialExpressionMakeMaterialAttributes, 0, 0)
@@ -1812,11 +1883,7 @@ def paint_material():
     mel.connect_material_expressions(vertex, "", colour, "A")
     mel.connect_material_expressions(paint, "", colour, "B")
     mel.connect_material_expressions(share, "", colour, "Alpha")
-    mel.connect_material_expressions(colour, "", attributes, "BaseColor")
-    for y, (pin, value) in enumerate((("Metallic", 0.35), ("Roughness", 0.38), ("ClearCoat", 1.0), ("ClearCoatRoughness", 0.04))):
-        constant = mel.create_material_expression(material, unreal.MaterialExpressionConstant, -250, 200 + y * 100)
-        constant.set_editor_property("r", value)
-        mel.connect_material_expressions(constant, "", attributes, pin)
+    paint_finish(material, attributes, colour, share)
     mel.recompile_material(material)
     eal.save_loaded_asset(material)
     return material
@@ -1852,7 +1919,8 @@ def paint_finish(material, attributes, colour, share=None):
     - From outside, a face in the box that looks into the cabin is lining: one whose normal points to a point low
       between the seats (30 cm behind the eye and 60 cm under it), or which looks at the eye from within 75 cm of it.
       That is the inner skin of the roof and the pillars and the door tops seen through the windows; the outer skins
-      look away and stay paint."""
+      look away and stay paint. So does (0.90) a flank seen from its own side, whichever way its normals point: the
+      Renault 12's front doors are modelled inside out, and stood black in the blue body."""
     position = mel.create_material_expression(material, unreal.MaterialExpressionWorldPosition, -1100, 450)
     local = mel.create_material_expression(material, unreal.MaterialExpressionTransformPosition, -900, 450)
     local.set_editor_property("transform_source_type", unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
@@ -1880,11 +1948,12 @@ def paint_finish(material, attributes, colour, share=None):
             "bool inside = all(Local > Low.xyz) && all(Local < High.xyz);\n"
             "bool seated = all(Camera > Low.xyz) && all(Camera < High.xyz);\n"
             "bool above = Local.z > Sill || (Local.y > Cowl && abs(Local.x) > 50.0);\n"
-            "bool looks = (dot(ToEye, ToEye) < 5625.0 && dot(Normal, ToEye) > 0.0) || dot(Normal, Seats - Local) > 0.0;\n")
+            "bool looks = (dot(ToEye, ToEye) < 5625.0 && dot(Normal, ToEye) > 0.0) || dot(Normal, Seats - Local) > 0.0;\n"
+            "bool flank = abs(Local.x) > 55.0 && Camera.x * Local.x > 0.0 && abs(Camera.x) > abs(Local.x);\n")
     custom = mel.create_material_expression(material, unreal.MaterialExpressionCustom, -650, 600)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
     custom.set_editor_property("description", "GrudgeLap lining")
-    custom.set_editor_property("code", rule + "return (inside && (seated ? above : looks)) ? 1.0 : 0.0;")
+    custom.set_editor_property("code", rule + "return (inside && (seated ? above : looks && !flank)) ? 1.0 : 0.0;")
     inputs = []
     for name in ("Local", "Camera", "Low", "High", "Normal", "Sill", "Cowl"):
         entry = unreal.CustomInput()
@@ -1928,9 +1997,9 @@ def paint_finish(material, attributes, colour, share=None):
     mel.connect_material_expressions(tint, "", flopped, "B")
     mel.connect_material_expressions(flop, "", flopped, "Alpha")
     colour = flopped
-    # The base coat's finish (0.79): parameters at the values the paint had as constants.
+    # The base coat's finish: parameters, a solid paint's unless the car's own instance or the showroom's paint says otherwise (0.90: real paints' values).
     finish = {}
-    for y, (name, default) in enumerate((("Metallic", 0.35), ("Roughness", 0.38))):
+    for y, (name, default) in enumerate((("Metallic", 0.0), ("Roughness", 0.5))):
         parameter = mel.create_material_expression(material, unreal.MaterialExpressionScalarParameter, -900, 1500 + y * 100)
         parameter.set_editor_property("parameter_name", name)
         parameter.set_editor_property("default_value", default)
@@ -1945,7 +2014,6 @@ def paint_finish(material, attributes, colour, share=None):
     mel.connect_material_expressions(colour, "", mix, "A")
     mel.connect_material_expressions(lining, "", mix, "B")
     mel.connect_material_expressions(custom, "", mix, "Alpha")
-    mel.connect_material_expressions(mix, "", attributes, "BaseColor")
     if os.environ.get("GLP_DEBUG_LINING"):
         # A diagnosis aid: every painted face in the colours of what the rule sees of it: red from the seat and above the
         # windscreen's lower edge, green in the cabin's box, blue a face that looks into the cabin.
@@ -1957,22 +2025,98 @@ def paint_finish(material, attributes, colour, share=None):
         for node, output, pin in wires:
             mel.connect_material_expressions(node, output, debug, pin)
         mel.connect_material_expressions(debug, "", attributes, "BaseColor")
-    for y, (pin, paint_value, lining_value) in enumerate((("Metallic", 0.35, 0.0), ("Roughness", 0.38, 0.9),
-                                                         ("ClearCoat", 1.0, 0.0), ("ClearCoatRoughness", 0.04, 0.04))):
-        value = mel.create_material_expression(material, unreal.MaterialExpressionLinearInterpolate, -250, 200 + y * 100)
-        value.set_editor_property("const_a", paint_value)
-        value.set_editor_property("const_b", lining_value)
-        if pin in finish:
-            mel.connect_material_expressions(finish[pin], "", value, "A")
-        mel.connect_material_expressions(custom, "", value, "Alpha")
-        mel.connect_material_expressions(value, "", attributes, pin)
+    coat = clear_coat(material, local, camera, facing, mix, custom, finish)
+    for pin, (source, output) in coat.items():
+        if pin != "BaseColor" or not os.environ.get("GLP_DEBUG_LINING"):
+            mel.connect_material_expressions(source, output, attributes, pin)
+
+
+def number_map(folder, stem, path):
+    """A picture that holds numbers, not colours: no sRGB curve, and blocks that keep the channels apart."""
+    texture = import_texture(folder, stem, "numbers", path)
+    if texture.get_editor_property("srgb") or texture.get_editor_property("compression_settings") != unreal.TextureCompressionSettings.TC_BC7:
+        texture.set_editor_property("srgb", False)
+        texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_BC7)
+        eal.save_loaded_asset(texture)
+    return texture
+
+
+CLEAR_COAT_HLSL = """// A car's outer skin: the paint under its clear coat, whose spray left waves (slopes of half a degree, stored 20 times steeper), and the road's dust on its lower parts.
+float3 n = normalize(Normal);
+float metres = length(Camera - Local) * 0.01;
+// Near, the waves bend what the coat mirrors; from ten metres they are finer than a pixel and only soften it.
+float away = saturate((metres - 2.5) / 7.0);
+float3 weight = n * n;
+weight *= weight;
+weight /= weight.x + weight.y + weight.z;
+float2 side = abs(n.x) > abs(n.y) ? Local.yz : Local.xz;
+float3 slope = 0.0;
+float2 film = float2(0.5, 0.0);
+#if !RAYHITGROUPSHADER
+float2 a = Local.yz / 30.0, b = Local.xz / 30.0, c = Local.xy / 30.0;
+float2 wa = Peel.SampleGrad(PeelSampler, a, ddx(a), ddy(a)).rg * 2.0 - 1.0;
+float2 wb = Peel.SampleGrad(PeelSampler, b, ddx(b), ddy(b)).rg * 2.0 - 1.0;
+float2 wc = Peel.SampleGrad(PeelSampler, c, ddx(c), ddy(c)).rg * 2.0 - 1.0;
+slope = weight.x * float3(0.0, wa) + weight.y * float3(wb.x, 0.0, wb.y) + weight.z * float3(wc, 0.0);
+slope *= 0.05 * Waves * (1.0 - away) * (1.0 - Lined);
+side /= 160.0;
+film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
+#endif
+// The car's frame has its origin at the centre of gravity, 45 cm over the road.
+float low = saturate(1.0 - (Local.z + 45.0) / 62.0);
+float lies = saturate(Dust * (low * low * (0.80 + 0.45 * film.x) + 0.008 * film.x + (0.02 + 0.5 * low) * film.y)) * (1.0 - Lined);
+Slope = slope;
+Metallic = lerp(Metal * (1.0 - lies), 0.0, Lined);
+Roughness = lerp(lerp(Rough, 0.85, lies), 0.9, Lined);
+// Pigment lies in the same resin as the coat over it: a solid paint mirrors nothing of its own (flakes do, by Metallic). With the engine's usual 4 % the red was pink in the sun.
+Specular = 0.35 * max(lies, Lined);
+Coat = lerp(1.0 - 0.75 * lies, 0.0, Lined);
+CoatRoughness = lerp(0.03, 0.10, away) + 0.05 * Dust * film.x + 0.35 * lies;
+return lerp(Colour, float3(0.27, 0.225, 0.175), lies * 0.8);"""
+
+
+def clear_coat(material, local, camera, facing, colour, lined, finish):
+    """The outer skin's outputs (0.90): pin of the material attributes -> (expression, output). local, camera, facing: the place, the eye and the normal in the car's own
+    frame; lined: 1 where the cabin's lining is drawn in place of the paint; finish: the base coat's Metallic and Roughness. The waves come as a slope in the car's frame
+    and are turned into the surface's own, so that a panel drawn from its back keeps the engine's turned normal. Parameters: Waves (1: a series car's coat), Dust."""
+    picture = {}
+    for i, stem in enumerate(("peel", "film")):
+        path = os.path.join(ROOT, "Import", "World", "Cars", f"{stem}.png")
+        kind = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
+        picture[stem] = node(material, unreal.MaterialExpressionTextureObject, -1100, 1800 + 200 * i, texture=number_map("Cars", stem, path), sampler_type=kind)
+    inputs = {"Local": (local, ""), "Camera": (camera, ""), "Normal": (facing, ""), "Colour": (colour, ""), "Lined": (lined, ""), "Metal": (finish["Metallic"], ""),
+              "Rough": (finish["Roughness"], ""), "Peel": (picture["peel"], ""), "Film": (picture["film"], ""),
+              "Waves": (node(material, unreal.MaterialExpressionScalarParameter, -1100, 2200, parameter_name="Waves", default_value=1.0), ""),
+              "Dust": (node(material, unreal.MaterialExpressionScalarParameter, -1100, 2300, parameter_name="Dust", default_value=0.55), "")}
+    made = node(material, unreal.MaterialExpressionCustom, -500, 1900, code=CLEAR_COAT_HLSL, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, description="GrudgeLap clear coat")
+    entries, further = [], []
+    for name in inputs:
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        entries.append(entry)
+    for name, kind in (("Slope", 3), ("Metallic", 1), ("Roughness", 1), ("Specular", 1), ("Coat", 1), ("CoatRoughness", 1)):
+        output = unreal.CustomOutput()
+        output.set_editor_property("output_name", name)
+        output.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3 if kind == 3 else unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        further.append(output)
+    made.set_editor_property("inputs", entries)
+    made.set_editor_property("additional_outputs", further)
+    for name, (source, output) in inputs.items():
+        if not mel.connect_material_expressions(source, output, made, name):
+            raise RuntimeError(f"clear coat: input {name} was not connected")
+    turned = node(material, unreal.MaterialExpressionTransform, -250, 2100, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
+                  transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+    mel.connect_material_expressions(made, "Slope", turned, "")
+    normal = custom_node(material, "return normalize(float3(Turned.xy, 1.0));", [("Turned", turned, "")], -100, 2100, description="GrudgeLap coat normal")
+    return {"BaseColor": (made, "return"), "Normal": (normal, ""), "Metallic": (made, "Metallic"), "Roughness": (made, "Roughness"), "Specular": (made, "Specular"), "ClearCoat": (made, "Coat"),
+            "ClearCoatRoughness": (made, "CoatRoughness")}
 
 
 def paint_solid_material():
     """The paint of the parts Godot paints with a plain material instead of the vertex colour: the strakes, the
     intakes, the mirror housings (CarView's solidPaint, (0.54, 0.002, 0.004) linear). The same clear coat as
     M_CarPaint and the same Paint parameter, so the traffic copies are painted all over in their own colour."""
-    material = asset_tools.create_asset("M_CarPaintSolid", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material = blank_material("M_CarPaintSolid")
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     # Both faces (0.74): the prepared models' panels are not all wound one way (the Renault 12's doors on mirrored nodes,
     # the Godot game draws its paint from both sides), and a one-sided paint left holes where a panel faced inwards.
@@ -2004,7 +2148,7 @@ def paint_textured_material():
     Godot game draws such a paint. Until 0.78 the only other colour was a traffic copy's, the texture times it: a navy
     205 times beige was near black. The mask is read as the colour texture the importer made of it and turned back
     into its numbers here (the sRGB curve), so that no texture's settings have to be changed."""
-    material = asset_tools.create_asset("M_CarPaintTextured", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material = blank_material("M_CarPaintTextured")
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     material.set_editor_property("two_sided", True)   # as M_CarPaintSolid
     material.set_editor_property("use_material_attributes", True)
@@ -2070,53 +2214,57 @@ def paint_textured_material():
     return material
 
 
+PUFF_HLSL = """// A puff is torn, not round: noise of its own eats into it from the rim, more as it thins out (0.90).
+struct FTear
+{
+    float Hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+    float Noise(float2 p)
+    {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(Hash(i), Hash(i + float2(1.0, 0.0)), f.x), lerp(Hash(i + float2(0.0, 1.0)), Hash(i + 1.0), f.x), f.y);
+    }
+} Tear;
+float body = saturate(1.0 - length(UV - 0.5) * 2.0);
+float2 q = UV * 2.4 + Own * float2(37.0, 91.0);
+float n = Tear.Noise(q) * 0.5 + Tear.Noise(q * 2.3 + 5.0) * 0.3 + Tear.Noise(q * 5.3 + 9.0) * 0.2;
+float shape = smoothstep(0.0, 1.0, body * 1.3 + (n - 0.5) * 1.5) * smoothstep(0.0, 0.3, body);
+float soft = smoothstep(0.0, 60.0, Scene - Depth);
+return 0.55 * shape * Alpha * soft * smoothstep(150.0, 350.0, Reach);"""
+
+
 def puff_material():
-    """The wheels' dust, tyre smoke and spray (0.76, GlpGame's Puffs): a soft round puff on a plane the game turns to
-    the camera, lit as translucency is (the sun's light and the sky's, in the translucency volume), in the colour and
-    opacity each instance carries (its custom data: 0 the opacity, 1-3 the linear colour). As the Godot version's
-    WheelDust: the puff's alpha 0.55 at its centre, none at its rim; soft where it meets the road or the ground (a
-    smoothstep over 60 cm of depth behind it, as Godot's proximity fade; the quads cut into it in hard bands), clear
-    within 1.5 m of the eye and whole from 3.5 m by the distance from the eye, not the depth along the view (Godot's
-    pixel distance fade; from the seat a sliding rear tyre's smoke, its puffs 3 m across, filled the car)."""
+    """The wheels' dust, tyre smoke and spray (0.76, GlpGame's Puffs): a soft puff on a plane the game turns to
+    the camera, lit as translucency is (at night the lamps' light, in the translucency volume) and by the hour's own light
+    (0.90, MPC_Weather's AirLight), in the colour and opacity each instance carries (its custom data: 0 the
+    opacity, 1-3 the linear colour). The puff's alpha is 0.55 at its centre, none at its torn rim (PUFF_HLSL); soft where it
+    meets the road or the ground (a smoothstep over 60 cm of depth behind it, as Godot's proximity fade; the quads cut into
+    it in hard bands), clear within 1.5 m of the eye and whole from 3.5 m by the distance from the eye, not the depth along
+    the view (Godot's pixel distance fade; from the seat a sliding rear tyre's smoke, its puffs 3 m across, filled the car)."""
+    path = f"{GAME}/Materials/M_Puff"
+    if eal.does_asset_exist(path):
+        eal.delete_asset(path)
     m = asset_tools.create_asset("M_Puff", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_NON_DIRECTIONAL)
     m.set_editor_property("two_sided", True)
-    colour = mel.create_material_expression(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -500, -150)
-    colour.set_editor_property("data_index", 1)
+    colour = node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -500, -150, data_index=1)
     mel.connect_material_property(colour, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    alpha = mel.create_material_expression(m, unreal.MaterialExpressionPerInstanceCustomData, -800, 100)
-    alpha.set_editor_property("data_index", 0)
-    uv = mel.create_material_expression(m, unreal.MaterialExpressionTextureCoordinate, -800, 0)
-    depth = mel.create_material_expression(m, unreal.MaterialExpressionPixelDepth, -800, 200)
-    scene = mel.create_material_expression(m, unreal.MaterialExpressionSceneDepth, -800, 300)
-    where = mel.create_material_expression(m, unreal.MaterialExpressionWorldPosition, -1100, 400)
-    eye = mel.create_material_expression(m, unreal.MaterialExpressionCameraPositionWS, -1100, 500)
-    reach = mel.create_material_expression(m, unreal.MaterialExpressionDistance, -800, 450)
-    mel.connect_material_expressions(where, "", reach, "A")
-    mel.connect_material_expressions(eye, "", reach, "B")
-    custom = mel.create_material_expression(m, unreal.MaterialExpressionCustom, -500, 100)
-    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    custom.set_editor_property("description", "GrudgeLap puff")
-    custom.set_editor_property("code", "float rim = length(UV - 0.5) * 2.0; "
-                               "float soft = smoothstep(0.0, 60.0, Scene - Depth); "
-                               "return 0.55 * saturate(1.0 - rim) * Alpha * soft * smoothstep(150.0, 350.0, Reach);")
-    inputs = []
-    for name in ("UV", "Alpha", "Depth", "Scene", "Reach"):
-        entry = unreal.CustomInput()
-        entry.set_editor_property("input_name", name)
-        inputs.append(entry)
-    custom.set_editor_property("inputs", inputs)
-    mel.connect_material_expressions(uv, "", custom, "UV")
-    mel.connect_material_expressions(alpha, "", custom, "Alpha")
-    mel.connect_material_expressions(depth, "", custom, "Depth")
-    mel.connect_material_expressions(scene, "", custom, "Scene")
-    mel.connect_material_expressions(reach, "", custom, "Reach")
-    mel.connect_material_property(custom, "", unreal.MaterialProperty.MP_OPACITY)
-    rough = mel.create_material_expression(m, unreal.MaterialExpressionConstant, -250, 300)
-    rough.set_editor_property("r", 1.0)
-    mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    # A little cloud in the open sees the sky above and the land below: two thirds of the light.
+    glow = custom_node(m, "return Colour * Air.rgb * 0.65;", [("Colour", colour), ("Air", collection(m, "AirLight", -500, -50, "weather"))], -250, -50, description="GrudgeLap puff's light")
+    mel.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    reach = node(m, unreal.MaterialExpressionDistance, -800, 450)
+    link(node(m, unreal.MaterialExpressionWorldPosition, -1100, 400), reach, "A")
+    link(node(m, unreal.MaterialExpressionCameraPositionWS, -1100, 500), reach, "B")
+    shape = custom_node(m, PUFF_HLSL,
+                        [("UV", node(m, unreal.MaterialExpressionTextureCoordinate, -800, 0)), ("Alpha", node(m, unreal.MaterialExpressionPerInstanceCustomData, -800, 100, data_index=0)),
+                         ("Depth", node(m, unreal.MaterialExpressionPixelDepth, -800, 200)), ("Scene", node(m, unreal.MaterialExpressionSceneDepth, -800, 300)),
+                         ("Reach", reach), ("Own", node(m, unreal.MaterialExpressionPerInstanceRandom, -800, 550))],
+                        -500, 100, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="GrudgeLap puff")
+    mel.connect_material_property(shape, "", unreal.MaterialProperty.MP_OPACITY)
+    mel.connect_material_property(node(m, unreal.MaterialExpressionConstant, -250, 300, r=1.0), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
     return m
@@ -2317,42 +2465,53 @@ def cabin_instance(source, parent, cache):
     return instance
 
 
-def screen_material(name, parameter, lit, emissive_scale, flip_u=False, screen_units=True):
-    """A surface that shows a render target the game draws (the instrument panel, the mirror's view). With
-    screen_units its glow is given in the light units of the screen rather than the scene's (Eye Adaptation
-    Inverse): the level's fixed exposure is set for sunlight and would leave a plain emissive black. Without, the
-    texture already holds the scene's light (the mirror's capture before exposure) and goes through as it is."""
+def screen_material(name, parameter, emissive_scale):
+    """A lit surface that shows a render target the game draws (the instrument panel). Its glow is given in the light units of the screen rather than the scene's (Eye Adaptation
+    Inverse): the level's fixed exposure is set for sunlight and would leave a plain emissive black."""
     material = asset_tools.create_asset(name, f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
-    if not lit:
-        material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    sample = mel.create_material_expression(material, unreal.MaterialExpressionTextureSampleParameter2D, -700, 0)
-    sample.set_editor_property("parameter_name", parameter)
-    sample.set_editor_property("texture", eal.load_asset("/Engine/EngineResources/DefaultTexture"))
-    if flip_u:
-        # A mirror shows the scene left-right reversed: u becomes 1 - u.
-        coordinates = mel.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate, -1100, 0)
-        coordinates.set_editor_property("u_tiling", -1.0)
-        offset = mel.create_material_expression(material, unreal.MaterialExpressionConstant2Vector, -1100, 150)
-        offset.set_editor_property("r", 1.0)
-        offset.set_editor_property("g", 0.0)
-        shifted = mel.create_material_expression(material, unreal.MaterialExpressionAdd, -900, 0)
-        mel.connect_material_expressions(coordinates, "", shifted, "A")
-        mel.connect_material_expressions(offset, "", shifted, "B")
-        mel.connect_material_expressions(shifted, "", sample, "UVs")
-    glow = mel.create_material_expression(material, unreal.MaterialExpressionMultiply, -450, 100)
-    glow.set_editor_property("const_b", emissive_scale)
-    mel.connect_material_expressions(sample, "RGB", glow, "A")
-    if screen_units:
-        screen = mel.create_material_expression(material, unreal.MaterialExpressionEyeAdaptationInverse, -250, 100)
-        mel.connect_material_expressions(glow, "", screen, "")
-        mel.connect_material_property(screen, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    else:
-        mel.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    if lit:
-        mel.connect_material_property(sample, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
-        roughness = mel.create_material_expression(material, unreal.MaterialExpressionConstant, -250, 250)
-        roughness.set_editor_property("r", 0.3)
-        mel.connect_material_property(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    sample = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -700, 0, parameter_name=parameter, texture=eal.load_asset("/Engine/EngineResources/DefaultTexture"))
+    glow = node(material, unreal.MaterialExpressionMultiply, -450, 100, const_b=emissive_scale)
+    link(sample, glow, "A", "RGB")
+    screen = node(material, unreal.MaterialExpressionEyeAdaptationInverse, -250, 100)
+    link(glow, screen)
+    mel.connect_material_property(screen, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.connect_material_property(sample, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(node(material, unreal.MaterialExpressionConstant, -250, 250, r=0.3), "", unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.recompile_material(material)
+    eal.save_loaded_asset(material)
+    return material
+
+
+MIRROR_HLSL = """// The road behind, from the camera over the inner mirror (AGlpGame): 26 degrees tall, 78.8 wide; its right is the car's left.
+// Side 0: the inner mirror, the whole picture across its glass, left and right changed over.
+// Side -1 or 1: the left or the right outer mirror (car_mirrors.py: texture coordinates in metres from the glass's middle). A convex glass of 1.4 m radius a good metre
+// from the eye takes in 2.3 rad for every metre of it; a driver turns it outward until his own car is just out of it.
+if (Side == 0.0)
+{
+    return float2(1.0 - Uv.x, Uv.y);
+}
+float Left = -0.19 * Side - 2.3 * Uv.x;
+float Down = 2.3 * Uv.y;
+return 0.5 + 0.5 * float2(tan(Left) / 0.8209, tan(Down) / 0.2309);"""
+
+
+def mirror_view_material():
+    """M_MirrorView, the glass of the car's mirrors: the texture already holds the scene's light, before exposure, and goes through as it is, less what silvered glass keeps."""
+    path = f"{GAME}/Materials/M_MirrorView"
+    if eal.does_asset_exist(path):
+        eal.delete_asset(path)
+    material = asset_tools.create_asset("M_MirrorView", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mel.set_material_usage(material, unreal.MaterialUsage.MATUSAGE_NANITE)
+    # Which mirror it is comes with the mesh (AGlpGame's SetCustomPrimitiveDataFloat; nothing set reads 0).
+    side = node(material, unreal.MaterialExpressionScalarParameter, -1300, 150, parameter_name="Side", default_value=0.0, use_custom_primitive_data=True, primitive_data_index=0)
+    at = custom_node(material, MIRROR_HLSL, [("Uv", node(material, unreal.MaterialExpressionTextureCoordinate, -1300, 0)), ("Side", side)], -1000, 0,
+                     unreal.CustomMaterialOutputType.CMOT_FLOAT2, "GrudgeLap mirror")
+    view = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -700, 0, parameter_name="View", texture=eal.load_asset("/Engine/EngineResources/DefaultTexture"))
+    link(at, view, "UVs")
+    kept = node(material, unreal.MaterialExpressionMultiply, -400, 0, const_b=0.85)
+    link(view, kept, "A", "RGB")
+    mel.connect_material_property(kept, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(material)
     eal.save_loaded_asset(material)
     return material
@@ -2378,8 +2537,8 @@ def game_materials(paint):
     eal.save_loaded_asset(ghost)
     # CarView.MountInstruments: the panel as albedo with an emission of 0.45. The mirror: unshaded, u flipped, the
     # light behind at the 85 % a silvered glass gives back.
-    instruments = screen_material("M_Instruments", "Panel", lit=True, emissive_scale=0.45)
-    mirror = screen_material("M_MirrorView", "View", lit=False, emissive_scale=0.85, flip_u=True, screen_units=False)
+    instruments = screen_material("M_Instruments", "Panel", 0.45)
+    mirror = mirror_view_material()
     return {"M_CarPaint": paint, "M_Ghost": ghost, "M_Instruments": instruments, "M_MirrorView": mirror}
 
 
@@ -2435,6 +2594,38 @@ def inside_glass_material():
     eal.save_loaded_asset(material)
     return material
 
+
+
+# The cars' own paints (0.90): the model -> (its paint as the file has it, the same paint's colour under the coat as linear albedo, Metallic, Roughness). The files'
+# colours were pure screen colours ((0.8, 0, 0.001), (0.01, 0.08, 0.67)), brighter and cleaner than any pigment. A red car in photographs of the valley shows 1.3 to 1.4 times
+# the red of the sunlit road beside it (as pictures' values): it sends back a third of the red light and a hundredth of the rest. At 0.60 it ran into the camera's limit
+# and turned coral. A metallic's colour is that of its flakes. A paint that is not here (a texture's) is a solid in its own colour.
+FACTORY_PAINT = {
+    "flat12": (((0.8, 0.0, 0.001), (0.36, 0.0085, 0.0045), 0.0, 0.50),),       # Rosso Corsa, a solid
+    "458": (((0.776, 0.0, 0.024), (0.36, 0.0080, 0.0050), 0.0, 0.50),),
+    "v8": (((1.0, 0.114, 0.0), (0.62, 0.120, 0.008), 0.70, 0.45),),            # an orange with fine flakes
+    "brz": (((0.010, 0.078, 0.672), (0.010, 0.060, 0.330), 0.55, 0.45),),      # a blue pearl
+    "turbohatch": (((0.007, 0.071, 0.837), (0.008, 0.050, 0.330), 0.60, 0.45), ((0.0, 0.015, 0.21), (0.003, 0.015, 0.100), 0.0, 0.50)),
+    "estate": (((0.004, 0.073, 0.296), (0.012, 0.072, 0.240), 0.0, 0.50),),
+    "fleet": (((0.392, 0.392, 0.392), (0.45, 0.46, 0.47), 0.85, 0.50),),       # a silver
+    "clio": (((0.456, 0.014, 0.025), (0.27, 0.010, 0.008), 0.0, 0.50),),
+}
+
+
+def factory_paint(label, instance, colour):
+    """The real paint for a car's flat paint: sets it on the material instance when the table has the colour the model came with (remembered on the instance, so that a
+    changed table reaches a level that stands)."""
+    stem = label[len("PlayerCar_"):] if label.startswith("PlayerCar_") else "flat12"
+    said = eal.get_metadata_tag(instance, "GlpModelPaint")
+    own = [float(v) for v in said.split(",")] if said else [colour.r, colour.g, colour.b]
+    for model, real, metallic, roughness in FACTORY_PAINT.get(stem, ()):
+        if all(abs(a - b) < 0.02 for a, b in zip(own, model)):
+            eal.set_metadata_tag(instance, "GlpModelPaint", ",".join(f"{v:.4f}" for v in own))
+            mel.set_material_instance_vector_parameter_value(instance, "Paint", unreal.LinearColor(*real, 1.0))
+            mel.set_material_instance_scalar_parameter_value(instance, "Metallic", metallic)
+            mel.set_material_instance_scalar_parameter_value(instance, "Roughness", roughness)
+            return True
+    return False
 
 
 PAINT_WORDS = {"paint", "pintura", "carrosserie", "lack", "carpaint", "bodypaint"}
@@ -2592,6 +2783,8 @@ def dress_prepared_model(car, parts, materials):
                     if textured:
                         log(f"{car.get_actor_label()}: paint texture {instance.get_name()}, "
                             f"{'recoloured by ' + mask.get_path_name() if mask is not None else 'no mask: another colour is flat'}")
+                    if not textured:
+                        factory_paint(car.get_actor_label(), instance, colour)
                     if cabin is not None:
                         mel.set_material_instance_vector_parameter_value(instance, "CabinMin", cabin[0])
                         mel.set_material_instance_vector_parameter_value(instance, "CabinMax", cabin[1])
@@ -3575,8 +3768,10 @@ def vertex_colour_parent(parent, copies):
         return copies[name]
     base = parent.get_base_material()
     base_name = f"{base.get_name()}_VertexColour"
+    path = f"{GAME}/Materials/{base_name}"
+    if base_name not in copies and eal.does_asset_exist(path):
+        copies[base_name] = eal.load_asset(path)   # made by the level's build; the cars come later (world/cars.py)
     if base_name not in copies:
-        path = f"{GAME}/Materials/{base_name}"
         material = eal.duplicate_asset(base.get_path_name().split(".")[0], path)
         lit = material.get_editor_property("shading_model") != unreal.MaterialShadingModel.MSM_UNLIT
         multiply_vertex_colour(material, unreal.MaterialProperty.MP_BASE_COLOR if lit else unreal.MaterialProperty.MP_EMISSIVE_COLOR)
@@ -3589,7 +3784,11 @@ def vertex_colour_parent(parent, copies):
     if parent == base:
         copies[name] = copies[base_name]
         return copies[name]
-    instance = eal.duplicate_asset(parent.get_path_name().split(".")[0], f"{GAME}/Materials/{name}_VertexColour")
+    path = f"{GAME}/Materials/{name}_VertexColour"
+    if eal.does_asset_exist(path):
+        copies[name] = eal.load_asset(path)
+        return copies[name]
+    instance = eal.duplicate_asset(parent.get_path_name().split(".")[0], path)
     mel.set_material_instance_parent(instance, copies[base_name])
     mel.update_material_instance(instance)
     eal.save_loaded_asset(instance)
@@ -3887,4 +4086,6 @@ def main():
     log("done")
 
 
-main()
+# world/dress.py uses this file's helpers without building the level.
+if __name__ == "__main__":
+    main()

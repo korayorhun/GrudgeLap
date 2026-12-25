@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace GrudgeLap.Physics.Native;
 
 // Mirror include/grudgelap_physics.h field for field. Sequential layout pads like C: the int64 score follows
-// four bytes of padding at offset 88, and glp_state is 400 bytes (a multiple of the int64 alignment). Change both together and bump
+// four bytes of padding at offset 88, and glp_state is 408 bytes (a multiple of the int64 alignment). Change both together and bump
 // NativeApi.AbiVersion.
 
 /// <summary>glp_inputs: the driver's controls as the C side sends them.</summary>

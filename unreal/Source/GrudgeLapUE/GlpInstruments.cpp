@@ -2,15 +2,15 @@
 
 #include "Engine/Canvas.h"
 #include "Engine/CanvasRenderTarget2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "GlpDraw.h"
 #include "GlpSpace.h"
+#include "Kismet/KismetRenderingLibrary.h"
 
 namespace
 {
-	// The panel is laid out on 1024 x 400 (InstrumentCluster.PanelSize) and drawn at twice that: the mip chain
-	// then smooths the edges where the canvas draws none, both on the small binnacle face and in the HUD.
-	constexpr int32 PanelWidth = 1024;
-	constexpr int32 PanelHeight = 400;
+	// The panel is laid out on 1024 x 400 (InstrumentCluster.PanelSize) and its texture drawn at twice that: the mip
+	// chain then smooths the edges on the small binnacle face, where the canvas draws none.
 	constexpr int32 Supersample = 2;
 
 	using EAlign = FGlpPainter::EAlign;
@@ -21,12 +21,21 @@ namespace
 		return Colour;
 	}
 
-	void Dial(const FGlpPainter& P, const FVector2D& Centre, float Radius, float Value, float Max, int32 Majors, int32 MinorsPerMajor, const TCHAR* Caption, float RedlineFrom)
+	/** bOver: straight over the picture, on a disc of smoked glass with a fine bright rim. */
+	void Dial(const FGlpPainter& P, const FVector2D& Centre, float Radius, float Value, float Max, int32 Majors, int32 MinorsPerMajor, const TCHAR* Caption, float RedlineFrom, bool bOver)
 	{
 		constexpr float Start = UE_PI * 0.75f;
 		constexpr float Sweep = UE_PI * 1.5f;
-		P.Circle(Centre, Radius + 8.f, FGlpPainter::Srgb(0.16f, 0.16f, 0.17f));
-		P.Circle(Centre, Radius + 3.f, FGlpPainter::Srgb(0.005f, 0.005f, 0.008f));
+		if (bOver)
+		{
+			P.Circle(Centre, Radius + 14.f, FLinearColor(0.f, 0.f, 0.f, 0.46f));
+			P.Arc(Centre, Radius + 14.f, 0.f, UE_TWO_PI, 72, FLinearColor(1.f, 1.f, 1.f, 0.22f), 2.f);
+		}
+		else
+		{
+			P.Circle(Centre, Radius + 8.f, FGlpPainter::Srgb(0.16f, 0.16f, 0.17f));
+			P.Circle(Centre, Radius + 3.f, FGlpPainter::Srgb(0.005f, 0.005f, 0.008f));
+		}
 		if (RedlineFrom > 0.f)
 		{
 			P.Arc(Centre, Radius - 9.f, Start + Sweep * (RedlineFrom / Max), Start + Sweep, 16, FGlpPainter::Srgb(0.85f, 0.12f, 0.08f), 12.f);
@@ -44,7 +53,7 @@ namespace
 				P.Text(FString::Printf(TEXT("%.0f"), Max * i / Steps), At.X, At.Y, EAlign::Centre, 48.f, 24.f, Ink());
 			}
 		}
-		P.Text(Caption, Centre.X - 80.f, Centre.Y + 50.f, EAlign::Centre, 160.f, 16.f, FGlpPainter::Srgb(0.7f, 0.7f, 0.7f));
+		P.Text(Caption, Centre.X - 80.f, Centre.Y + 50.f, EAlign::Centre, 160.f, bOver ? 18.f : 16.f, FGlpPainter::Srgb(0.7f, 0.7f, 0.7f));
 		const float T = FMath::Clamp(Value / Max, 0.f, 1.f);
 		const float Angle = Start + Sweep * T;
 		const FVector2D Along(FMath::Cos(Angle), FMath::Sin(Angle));
@@ -71,7 +80,8 @@ namespace
 
 void UGlpInstruments::Create(UObject* WorldContext)
 {
-	Target = UCanvasRenderTarget2D::CreateCanvasRenderTarget2D(WorldContext, UCanvasRenderTarget2D::StaticClass(), PanelWidth * Supersample, PanelHeight * Supersample);
+	Target = UCanvasRenderTarget2D::CreateCanvasRenderTarget2D(WorldContext, UCanvasRenderTarget2D::StaticClass(),
+		FMath::RoundToInt32(PanelWidth) * Supersample, FMath::RoundToInt32(PanelHeight) * Supersample);
 	if (!Target)
 	{
 		return;
@@ -87,14 +97,14 @@ UTexture* UGlpInstruments::Texture() const
 	return Target;
 }
 
-void UGlpInstruments::Update(const glp_state& InState, const glp_car_spec& InSpec, bool bInKmh, float DeltaSeconds)
+void UGlpInstruments::Update(const glp_state& InState, const glp_car_spec& InSpec, bool bInKmh, float DeltaSeconds, bool bShown)
 {
 	State = InState;
 	Spec = InSpec;
 	bKmh = bInKmh;
 	bHasState = true;
 	Odometer += FMath::Abs(State.speed) * DeltaSeconds;
-	if (Target)
+	if (Target && bShown)
 	{
 		Target->FastUpdateResource();
 	}
@@ -102,8 +112,15 @@ void UGlpInstruments::Update(const glp_state& InState, const glp_car_spec& InSpe
 
 void UGlpInstruments::Draw(UCanvas* Canvas, int32 Width, int32 Height)
 {
-	const FGlpPainter P(Canvas, static_cast<float>(Width) / PanelWidth);
-	P.Rect(0.f, 0.f, PanelWidth, PanelHeight, FGlpPainter::Srgb(0.025f, 0.025f, 0.03f));
+	Paint(FGlpPainter(Canvas, static_cast<float>(Width) / PanelWidth), false);
+}
+
+void UGlpInstruments::Paint(const FGlpPainter& P, bool bOver) const
+{
+	if (!bOver)
+	{
+		P.Rect(0.f, 0.f, PanelWidth, PanelHeight, FGlpPainter::Srgb(0.025f, 0.025f, 0.03f));
+	}
 	if (!bHasState)
 	{
 		return;
@@ -115,22 +132,197 @@ void UGlpInstruments::Draw(UCanvas* Canvas, int32 Width, int32 Height)
 	const FVector2D SpeedCentre(262.f, 206.f);
 	// Numbers every 20 (every 40 on a long km/h scale) with four ticks between: denser scales are unreadable at a glance.
 	const float Step = bKmh && SpeedMax > 280.f ? 40.f : 20.f;
-	Dial(P, SpeedCentre, 176.f, Speed, SpeedMax, FMath::RoundToInt(SpeedMax / Step), 4, bKmh ? TEXT("km/h") : TEXT("MPH"), -1.f);
+	Dial(P, SpeedCentre, 176.f, Speed, SpeedMax, FMath::RoundToInt(SpeedMax / Step), 4, bKmh ? TEXT("km/h") : TEXT("MPH"), -1.f, bOver);
 	const double Distance = bKmh ? Odometer / 1000.0 : Odometer / 1609.344;
-	Readout(P, SpeedCentre + FVector2D(0.f, 92.f), FString::Printf(TEXT("%07.1f"), Distance), 22.f);
+	const FString Driven = FString::Printf(TEXT("%07.1f"), Distance);
+	const FVector2D Drums = SpeedCentre + FVector2D(0.f, 92.f);
+	if (bOver)
+	{
+		P.Text(Driven, Drums.X - 56.f, Drums.Y + 8.f, EAlign::Centre, 112.f, 22.f, FGlpPainter::Srgb(0.8f, 0.8f, 0.78f));
+	}
+	else
+	{
+		Readout(P, Drums, Driven, 22.f);
+	}
 
 	const float Redline = Spec.redline_rpm;
 	const float TachMax = FMath::CeilToFloat((Redline + 800.f) / 1000.f);
-	Dial(P, FVector2D(762.f, 206.f), 176.f, FMath::Max(State.rpm, 0.f) / 1000.f, TachMax, FMath::RoundToInt(TachMax), 5, TEXT("RPM x 1000"), Redline / 1000.f);
+	Dial(P, FVector2D(762.f, 206.f), 176.f, FMath::Max(State.rpm, 0.f) / 1000.f, TachMax, FMath::RoundToInt(TachMax), 5, TEXT("RPM x 1000"), Redline / 1000.f, bOver);
 
 	// Gear readout and warning lights in the column between the dials.
 	const FString Gear = State.gear < 0 ? TEXT("R") : State.gear == 0 ? TEXT("N") : FString::FromInt(State.gear);
-	P.Rect(474.f, 120.f, 76.f, 76.f, FGlpPainter::Srgb(0.01f, 0.03f, 0.02f));
-	P.Frame(474.f, 120.f, 76.f, 76.f, FGlpPainter::Srgb(0.3f, 0.3f, 0.32f), 2.f);
-	P.Text(Gear, 474.f, 196.f - 14.f, EAlign::Centre, 76.f, 54.f, FGlpPainter::Srgb(1.f, 0.75f, 0.2f));
+	if (!bOver)
+	{
+		P.Rect(474.f, 120.f, 76.f, 76.f, FGlpPainter::Srgb(0.01f, 0.03f, 0.02f));
+		P.Frame(474.f, 120.f, 76.f, 76.f, FGlpPainter::Srgb(0.3f, 0.3f, 0.32f), 2.f);
+	}
+	P.Text(Gear, 474.f, 196.f - 14.f, EAlign::Centre, 76.f, bOver ? 84.f : 54.f, FGlpPainter::Srgb(1.f, 0.75f, 0.2f), bOver);
 	const TCHAR* Mode = State.transmission == GLP_AUTOMATIC ? TEXT("AUTO") : State.transmission == GLP_MANUAL_AUTO_CLUTCH ? TEXT("STICK") : TEXT("CLUTCH");
-	P.Text(Mode, 442.f, 222.f, EAlign::Centre, 140.f, 16.f, FGlpPainter::Srgb(0.65f, 0.65f, 0.65f));
-	// Oil pressure and charge lamps light up with the ignition on and the engine stopped, as in any car.
-	Lamp(P, FVector2D(490.f, 268.f), TEXT("OIL"), !bRunning);
-	Lamp(P, FVector2D(534.f, 268.f), TEXT("BAT"), !bRunning);
+	P.Text(Mode, 442.f, 222.f, EAlign::Centre, 140.f, bOver ? 20.f : 16.f, bOver ? Ink() : FGlpPainter::Srgb(0.65f, 0.65f, 0.65f), bOver);
+	// Oil pressure and charge lamps light up with the ignition on and the engine stopped, as in any car; over the picture a dark one is not there.
+	if (!bRunning || !bOver)
+	{
+		Lamp(P, FVector2D(490.f, 268.f), TEXT("OIL"), !bRunning);
+		Lamp(P, FVector2D(534.f, 268.f), TEXT("BAT"), !bRunning);
+	}
+}
+
+namespace
+{
+	/** Towards Target with the time constant Seconds, whatever the frame rate. */
+	void Settle(float& Value, float Target, float Seconds, float DeltaSeconds)
+	{
+		Value += (Target - Value) * (1.f - FMath::Exp(-DeltaSeconds / Seconds));
+	}
+
+	/** An odometer's drums, the number's last digit in tenths: each drum darkens to its upper and lower edge as it curves away, and turns as the one below passes nine. */
+	void Drums(const FGlpPainter& P, double Value, int32 Count, float Cell, float Height, bool bTenths)
+	{
+		double Below = FMath::Frac(Value * (bTenths ? 10.0 : 1.0));
+		int64 Whole = static_cast<int64>(FMath::Floor(Value * (bTenths ? 10.0 : 1.0)));
+		for (int32 i = Count - 1; i >= 0; i--)
+		{
+			const int32 Digit = static_cast<int32>(Whole % 10);
+			const bool bLight = bTenths && i == Count - 1;
+			// The last drum creeps; the others follow while the one below goes from nine to nought.
+			const float Turn = i == Count - 1 ? static_cast<float>(Below) : static_cast<float>(FMath::Max(0.0, (Below - 0.9) * 10.0));
+			const float X = i * Cell;
+			const FLinearColor Ground = bLight ? FGlpPainter::Srgb(0.80f, 0.79f, 0.75f) : FGlpPainter::Srgb(0.055f, 0.055f, 0.06f);
+			const FLinearColor Figure = bLight ? FGlpPainter::Srgb(0.07f, 0.07f, 0.07f) : FGlpPainter::Srgb(0.87f, 0.86f, 0.82f);
+			P.Rect(X, 0.f, Cell, Height, Ground);
+			for (int32 Step = 0; Step < 2; Step++)
+			{
+				const float Down = Height * (0.80f + (Step == 0 ? -Turn : 1.f - Turn));
+				P.Text(FString::FromInt((Digit + Step) % 10), X, Down, FGlpPainter::EAlign::Centre, Cell, Height * 0.86f, Figure);
+			}
+			P.Shade(X, 0.f, Cell, Height, 1, 8, [](float, float Down)
+			{
+				const float Away = FMath::Abs(Down - 0.5f) * 2.f;
+				return FLinearColor(0.f, 0.f, 0.f, 0.75f * Away * Away * Away);
+			});
+			P.Rect(X, 0.f, Cell * 0.035f, Height, FLinearColor::Black);
+			Below = (Digit + Below) / 10.0;
+			Whole /= 10;
+		}
+	}
+
+	FLinearColor Lit(const FString& Colour)
+	{
+		return Colour == TEXT("amber") ? FGlpPainter::Srgb(1.f, 0.62f, 0.16f) : Colour == TEXT("red") ? FGlpPainter::Srgb(1.f, 0.16f, 0.10f) : Colour == TEXT("green") ? FGlpPainter::Srgb(0.42f, 0.95f, 0.45f)
+			: Colour == TEXT("blue") ? FGlpPainter::Srgb(0.45f, 0.72f, 1.f) : Colour == TEXT("dark") ? FGlpPainter::Srgb(0.06f, 0.07f, 0.06f) : FGlpPainter::Srgb(0.93f, 0.95f, 0.97f);
+	}
+}
+
+void FGlpGauges::Update(UObject* WorldContext, const glp_state& State, const glp_car_spec& Spec, bool bInKmh, float DeltaSeconds)
+{
+	const bool bRunning = State.engine_running != 0;
+	bKmh = bInKmh;
+	Gear = State.gear;
+	Trip += FMath::Abs(State.speed) * DeltaSeconds;
+	Driven += FMath::Abs(State.speed) * DeltaSeconds;
+	Settle(Speed, FMath::Abs(State.speed), 0.09f, DeltaSeconds);
+	Settle(Rpm, FMath::Max(State.rpm, 0.f), 0.045f, DeltaSeconds);
+	const float Revs = FMath::Clamp(State.rpm / FMath::Max(Spec.redline_rpm, 1.f), 0.f, 1.1f);
+	Settle(Oil, bRunning ? 1.6f + 3.6f * FMath::Min(Revs / 0.6f, 1.f) : 0.f, 0.35f, DeltaSeconds);
+	Settle(Boost, !bRunning ? 0.f : State.engine_torque > 20.f ? FMath::GetMappedRangeValueClamped(FVector2f(0.30f, 0.55f), FVector2f(-0.1f, 1.f), Revs) : -0.6f, 0.30f, DeltaSeconds);
+	Settle(Volts, bRunning ? 13.9f : 12.2f, 0.8f, DeltaSeconds);
+	Settle(Water, bRunning ? 88.f + 5.f * Revs : 84.f, 40.f, DeltaSeconds);
+	for (TPair<FString, FPicture>& Picture : Pictures)
+	{
+		Draw(WorldContext, Picture.Key, Picture.Value);
+	}
+}
+
+float FGlpGauges::Read(const FString& Gauge) const
+{
+	if (Gauge == TEXT("speed_kmh")) return Speed * GlpSpace::KmhPerMps;
+	if (Gauge == TEXT("speed_mph")) return Speed * GlpSpace::MphPerMps;
+	if (Gauge == TEXT("rpm")) return Rpm / 1000.f;
+	if (Gauge == TEXT("water")) return Water;
+	if (Gauge == TEXT("oil_temp")) return Water + 7.f;
+	if (Gauge == TEXT("oil_pressure")) return Oil;
+	if (Gauge == TEXT("boost")) return Boost;
+	if (Gauge == TEXT("volts")) return Volts;
+	if (Gauge == TEXT("fuel")) return FMath::Max(0.68f - static_cast<float>(Driven) / 400000.f, 0.1f);
+	const FDateTime Now = FDateTime::Now();
+	if (Gauge == TEXT("clock_hour")) return Now.GetHour() % 12 + Now.GetMinute() / 60.f;
+	if (Gauge == TEXT("clock_minute")) return Now.GetMinute() + Now.GetSecond() / 60.f;
+	return 0.f;
+}
+
+UTexture* FGlpGauges::Live(UObject* WorldContext, const FString& Name)
+{
+	FPicture& Picture = Pictures.FindOrAdd(Name);
+	if (!Picture.Target)
+	{
+		const FString Kind = Name.Contains(TEXT(".")) ? Name.Left(Name.Find(TEXT("."))) : Name;
+		const FIntPoint Size = Kind == TEXT("odo") ? FIntPoint(896, 128) : Kind == TEXT("trip") ? FIntPoint(512, 128) : Kind == TEXT("gear") ? FIntPoint(256, 256) : FIntPoint(512, 256);
+		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(WorldContext);
+		Target->RenderTargetFormat = RTF_RGBA8;
+		Target->ClearColor = FLinearColor::Black;
+		Target->bAutoGenerateMips = true;
+		Target->InitAutoFormat(Size.X, Size.Y);
+		Target->UpdateResourceImmediate(true);
+		Picture.Target.Reset(Target);
+		Draw(WorldContext, Name, Picture);
+	}
+	return Picture.Target.Get();
+}
+
+void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Picture) const
+{
+	FString Kind = Name, Colour;
+	Name.Split(TEXT("."), &Kind, &Colour);
+	const double Unit = bKmh ? 1000.0 : 1609.344;
+	// A car that has seen some road before it came here.
+	const double Odometer = (48213.4 * 1609.344 + Driven) / Unit, Away = Trip / Unit;
+	const FString GearText = Gear < 0 ? TEXT("R") : Gear == 0 ? TEXT("N") : FString::FromInt(Gear);
+	const FDateTime Now = FDateTime::Now();
+	const FString Clock = FString::Printf(TEXT("%d:%02d"), Now.GetHour(), Now.GetMinute());
+	const int32 Figures = FMath::RoundToInt(Speed * (bKmh ? GlpSpace::KmhPerMps : GlpSpace::MphPerMps));
+	// What the picture would show, to the fineness the eye could tell: it is drawn again when that changes.
+	const FString Shows = Kind == TEXT("odo") ? FString::Printf(TEXT("%.2f"), Odometer) : Kind == TEXT("trip") ? FString::Printf(TEXT("%.2f"), Away) : Kind == TEXT("gear") ? GearText
+		: Kind == TEXT("speed") ? FString::FromInt(Figures) : FString::Printf(TEXT("%s %s %.1f"), *GearText, *Clock, Odometer);
+	if (Shows == Picture.Shown || !Picture.Target)
+	{
+		return;
+	}
+	Picture.Shown = Shows;
+	UCanvas* Canvas = nullptr;
+	FVector2D Size;
+	FDrawToRenderTargetContext Context;
+	UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(WorldContext, Picture.Target.Get(), Canvas, Size, Context);
+	if (Canvas)
+	{
+		const FGlpPainter P(Canvas, 1.f);
+		const FLinearColor Ink = Lit(Colour);
+		const float W = static_cast<float>(Size.X), H = static_cast<float>(Size.Y);
+		// A reflecting display is dark figures on grey-green; the others are lit figures on black.
+		P.Rect(0.f, 0.f, W, H, Colour == TEXT("dark") ? FGlpPainter::Srgb(0.55f, 0.58f, 0.50f) : FGlpPainter::Srgb(0.012f, 0.012f, 0.014f));
+		if (Kind == TEXT("odo"))
+		{
+			Drums(P, Odometer, 7, W / 7.f, H, true);
+		}
+		else if (Kind == TEXT("trip"))
+		{
+			Drums(P, FMath::Fmod(Away, 1000.0), 4, W / 4.f, H, true);
+		}
+		else if (Kind == TEXT("gear"))
+		{
+			P.Text(GearText, 0.f, H * 0.80f, FGlpPainter::EAlign::Centre, W, H * 0.84f, Ink);
+		}
+		else if (Kind == TEXT("speed"))
+		{
+			P.Text(FString::FromInt(Figures), 0.f, H * 0.76f, FGlpPainter::EAlign::Centre, W, H * 0.72f, Ink);
+		}
+		else
+		{
+			P.Text(Clock, W * 0.05f, H * 0.22f, FGlpPainter::EAlign::Left, W * 0.5f, H * 0.17f, Ink);
+			P.Text(GearText, 0.f, H * 0.70f, FGlpPainter::EAlign::Centre, W, H * 0.46f, Ink);
+			P.Text(FString::Printf(TEXT("%.0f %s"), Odometer, bKmh ? TEXT("km") : TEXT("mi")), 0.f, H * 0.93f, FGlpPainter::EAlign::Centre, W, H * 0.16f, Ink);
+		}
+	}
+	UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(WorldContext, Context);
+	// The smaller sizes, which a dial a few pixels tall is read from: drawing to the target does not make them.
+	Picture.Target->UpdateResourceImmediate(false);
 }

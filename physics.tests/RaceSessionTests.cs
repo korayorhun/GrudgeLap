@@ -667,7 +667,15 @@ public sealed class RaceSessionTests
         var session = new RaceSession(track, new VehicleSpec(), RaceOptions.MediumNoTraffic);
         session.ChooseTransmission(TransmissionMode.Automatic);
         session.Step(new DriverInputs { Gear = DriverInputs.NoGearChange, Ignition = true }, Dt);
-        var cow = session.Herd.Cows.First(c => !track.Props.Any(o => o.Solid && Vector3.Distance(o.Position, c.Position) < 25f));
+        // One that stands clear of posts and trees and, since the herds have grown (0.90), with none of the others in the run-up or behind it.
+        bool Clear(Cow c)
+        {
+            var nose = Herd.Heading(c);
+            var side = Vector3.Normalize(new Vector3(nose.Y, 0f, -nose.X));
+            return !session.Herd.Cows.Any(o => o != c && Vector3.Dot(o.Position - c.Position, side) is > -18f and < 12f
+                && (o.Position - c.Position - side * Vector3.Dot(o.Position - c.Position, side)).Length() < 4f);
+        }
+        var cow = session.Herd.Cows.First(c => !track.Props.Any(o => o.Solid && Vector3.Distance(o.Position, c.Position) < 25f) && Clear(c));
         var home = cow.Position;
         // Come at its side from 15 m at 7 m/s (25 km/h): under the speed that makes it shy.
         var heading = Herd.Heading(cow);

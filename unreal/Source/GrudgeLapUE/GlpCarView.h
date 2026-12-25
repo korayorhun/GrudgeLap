@@ -157,6 +157,15 @@ public:
 	/** Every actor of this car tagged Tag (the outside mirrors). */
 	TArray<AActor*> FindAll(const TCHAR* Tag) const;
 
+	/** Every actor of this car with a tag that starts with Prefix, and what the tag says after it (0.90: GLP.Live.odo, GLP.Seat=fov=48). */
+	TArray<TPair<AActor*, FString>> FindWith(const TCHAR* Prefix) const;
+
+	/**
+	 * The needles of a cabin made again for 0.90 (nodes Needle_<gauge>, tagged GLP.Needle.<gauge>=<value>:<degrees>,...): each turns about its own spindle, clockwise
+	 * for the driver, by the angle its scale has at the gauge's reading.
+	 */
+	void TurnNeedles(TFunctionRef<float(const FString& Gauge)> Reading);
+
 private:
 	TWeakObjectPtr<AActor> RootActor;
 	TArray<TWeakObjectPtr<USceneComponent>> Wheels;
@@ -167,6 +176,14 @@ private:
 	TArray<FTransform> SpinnerRest;
 	FTransform SteeringRest;
 	FTransform DialsRest;
+	struct FNeedle
+	{
+		TWeakObjectPtr<USceneComponent> Part;
+		FTransform Rest;
+		FString Gauge;
+		TArray<FVector2f> Scale;   // value, degrees from where the needle was modelled; values rising
+	};
+	TArray<FNeedle> Needles;
 	/** A window or a lens of the car: the slot that wears the level's glass (M_Glass), and that glass. */
 	struct FGlassSlot
 	{
@@ -214,7 +231,7 @@ private:
 	void ShowLamps();
 	void ApplyTail();
 	TArray<TWeakObjectPtr<USpotLightComponent>> Beams;      // the player's two, or a drone's one
-	TWeakObjectPtr<USpotLightComponent> TailPool;           // the player's red on the road behind
+	TArray<TWeakObjectPtr<USpotLightComponent>> TailPools;  // the player's red on the road behind, one light a lamp
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> HeadGlows;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> TailGlows;
 	FGlpLampState Lamps;

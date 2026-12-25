@@ -29,8 +29,9 @@ public sealed class TerrainField
     /// or the loop takes over (the frames lie half a metre apart, so inside a run every point is within a quarter of
     /// a metre of one). Beyond that the pull fades out over the falloff instead of running on along the tangent:
     /// until 0.9.1 the embankment continued as a shelf under the bridge decks and the ramps. Only a run's ends are
-    /// clamped: the fork hill is the projection of the three roads that meet on its crest, and clamping every frame
-    /// cut a seven-metre notch between the branches.
+    /// clamped, never every frame. On a circuit without natural hills the ends of the paths themselves stay free: a hill
+    /// where roads meet is then the projection of those roads, and clamping it cut a seven-metre notch between the branches.
+    /// A circuit with natural hills has all its ends clamped, because the hill itself fills that notch.
     /// </summary>
     private const float AlongReach = 0.75f;
     private const byte ClampAhead = 1;    // the run ends after this frame
@@ -55,13 +56,22 @@ public sealed class TerrainField
     /// <summary>Flat ground under the buildings (<see cref="AddFlat"/>): a disc at the building's height, fading into the plain.</summary>
     private readonly List<SkidPad> _flats = new();
     private readonly int _seed;
+    private readonly IReadOnlyList<Rise> _rises;
     private readonly Vector3 _centre;
     private float _minX = float.MaxValue, _maxX = float.MinValue, _minZ = float.MaxValue, _maxZ = float.MinValue;
 
-    public TerrainField(IReadOnlyList<TrackPath> paths, IReadOnlyList<SkidPad> pads, int seed = 1989)
+    /// <summary>
+    /// A natural hill of the undisturbed ground (0.90), a rounded rise with its own width to the west, to the east and
+    /// across, for a crest the roads climb: the fork's was nothing but the roads' own embankment, a bank beside the
+    /// climb with a five-metre wall at its end.
+    /// </summary>
+    public readonly record struct Rise(float X, float Z, float Height, float West, float East, float Across);
+
+    public TerrainField(IReadOnlyList<TrackPath> paths, IReadOnlyList<SkidPad> pads, int seed = 1989, IReadOnlyList<Rise>? rises = null)
     {
         _pads = [.. pads];
         _seed = seed;
+        _rises = rises ?? [];
         var sum = Vector3.Zero;
         var count = 0;
         for (var p = 0; p < paths.Count; p++)
@@ -84,11 +94,17 @@ public sealed class TerrainField
                 var index = _frames.Count;
                 _frames.Add(f);
                 _pathOfFrame.Add(p);
-                // A run of earthwork ends where a structure follows or precedes it on the same path; a path's own
-                // ends join other paths and keep projecting (the fork hill, the merge).
+                // A run of earthwork ends where a structure follows or precedes it on the same path. A path's own
+                // ends join other paths and keep projecting, unless the circuit has natural hills (below).
                 byte clamp = 0;
                 if (i + 1 < frames.Count && !IsEarthwork(frames[i + 1])) clamp |= ClampAhead;
                 if (i > 0 && !IsEarthwork(frames[i - 1])) clamp |= ClampBehind;
+                // With natural hills (0.90) every path's ends are clamped as well, at the fork, at the merge and at the start
+                // bridge: the hill fills the notch between the branches, and an end that kept projecting pulled the ground
+                // beside the climb up to the crest's height as far back as the search reaches. The drawn country, the bridges'
+                // concrete and everything placed beside the roads were made on this ground.
+                if (_rises.Count > 0 && i == 0) clamp |= ClampBehind;
+                if (_rises.Count > 0 && i == frames.Count - 1) clamp |= ClampAhead;
                 _clampOfFrame.Add(clamp);
                 var key = CellOf(f.Origin.X, f.Origin.Z);
                 if (!_cells.TryGetValue(key, out var list)) _cells[key] = list = new List<int>();
@@ -454,6 +470,13 @@ public sealed class TerrainField
                   + ValueNoise(x / 95f, z / 95f, _seed + 7) * 0.12f
                   + ValueNoise(x / 38f, z / 38f, _seed + 13) * 0.04f;
             rolling = n * RollingAmplitude * envelope;
+        }
+        foreach (var rise in _rises)
+        {
+            var along = (x - rise.X) / (x < rise.X ? rise.West : rise.East);
+            var across = (z - rise.Z) / rise.Across;
+            var squared = along * along + across * across;
+            if (squared < 25f) rolling += rise.Height * MathF.Exp(-0.5f * squared);
         }
         var outside = MathF.Max(MathF.Max(_minX - 140f - x, x - _maxX - 140f), MathF.Max(_minZ - 140f - z, z - _maxZ - 140f));
         if (outside <= 0f || HillAmplitude <= 0f) return rolling;

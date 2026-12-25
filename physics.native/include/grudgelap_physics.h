@@ -64,11 +64,11 @@ enum { GLP_EVENT_ENGINE_STARTED, GLP_EVENT_ENGINE_STALLED, GLP_EVENT_ROUTE_CHOSE
        GLP_EVENT_WRONG_WAY, GLP_EVENT_CRASHED, GLP_EVENT_TIME_OUT, GLP_EVENT_COW_HIT, GLP_EVENT_SIGN_HIT,
        GLP_EVENT_KNOCKED, GLP_EVENT_COW_MOOED };
 /* KnockKind: what the car knocked into (glp_state.knock_kind). */
-enum { GLP_KNOCK_SOLID, GLP_KNOCK_DRONE, GLP_KNOCK_COW, GLP_KNOCK_LANDING };
+enum { GLP_KNOCK_SOLID, GLP_KNOCK_DRONE, GLP_KNOCK_COW, GLP_KNOCK_LANDING, GLP_KNOCK_RAIL };
 /* PropKind */
 enum { GLP_PROP_BARN, GLP_PROP_HOUSE, GLP_PROP_SHOP, GLP_PROP_HUT, GLP_PROP_TREE, GLP_PROP_COW, GLP_PROP_SIGN,
        GLP_PROP_SIGNPOST, GLP_PROP_TOWER, GLP_PROP_BARRIER, GLP_PROP_TRAIN, GLP_PROP_FLOWERS, GLP_PROP_FIELD,
-       GLP_PROP_GATE, GLP_PROP_CROSSBUCK, GLP_PROP_PUMP };
+       GLP_PROP_GATE, GLP_PROP_CROSSBUCK, GLP_PROP_PUMP, GLP_PROP_PIER };
 
 /* A quaternion is x, y, z, w in simulation space throughout. */
 typedef struct glp_state
@@ -89,7 +89,8 @@ typedef struct glp_state
     float best_lap_time;      /* s, +inf before the first lap */
     int64_t score;
     float wheel_spin[4];      /* rad, accumulated; front left, front right, rear left, rear right */
-    float wheel_compression[4]; /* m of suspension travel used; 0 when the wheel is in the air */
+    float wheel_compression[4]; /* m of suspension travel used; 0 when the wheel is in the air, but the static sag, with
+                                   wheel_contact 0, while the car has been set down and not stepped yet */
     int32_t wheel_contact[4];
     float hub_height;         /* m, the wheel hubs' rest plane below the centre of gravity (VehicleSpec.HubHeight) */
     float suspension_rest;    /* m of travel at full droop (VehicleSpec.SuspensionRest) */
@@ -106,7 +107,7 @@ typedef struct glp_state
     float wheel_slip_ratio[4];
     int32_t route;            /* GLP_ROUTE_* */
     int32_t off_road;
-    float off_road_timer;     /* s left before the car is put back */
+    float off_road_timer;     /* s since the car left the road; at the limit it is put back */
     int32_t wrong_way;
     int32_t crash_count;
     int32_t last_crash;       /* GLP_CRASH_* */

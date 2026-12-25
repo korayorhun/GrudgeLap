@@ -42,6 +42,7 @@ public:
 	decltype(&glp_message) MessageText = nullptr;
 	decltype(&glp_traffic) Traffic = nullptr;
 	decltype(&glp_train) Train = nullptr;
+	decltype(&glp_cows) Cows = nullptr;
 	decltype(&glp_props) Props = nullptr;
 	decltype(&glp_best_lap) BestLap = nullptr;
 	decltype(&glp_load_best_lap) LoadBestLap = nullptr;

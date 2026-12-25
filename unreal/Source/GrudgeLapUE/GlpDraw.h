@@ -20,7 +20,8 @@ struct FGlpPainter
 		Right,
 	};
 
-	FGlpPainter(UCanvas* InCanvas, float InScale);
+	/** Origin: where the virtual canvas begins on the real one, in its pixels. */
+	FGlpPainter(UCanvas* InCanvas, float InScale, const FVector2D& InOrigin = FVector2D::ZeroVector);
 
 	/** A colour as Godot writes it (sRGB components), as the linear colour the canvas expects. */
 	static FLinearColor Srgb(float R, float G, float B, float A = 1.f);
@@ -44,17 +45,22 @@ struct FGlpPainter
 	 * Text with its baseline at Y, aligned inside [X, X + Width] (Godot's DrawString). Width <= 0 places it from X
 	 * whatever the alignment. Size is the font size in pixels.
 	 */
-	void Text(const FString& Text, float X, float Y, EAlign Align, float Width, float Size, const FLinearColor& Colour) const;
+	/** bShadow: a soft dark edge under the type, for what stands on the picture itself without a plate (0.90). */
+	void Text(const FString& Text, float X, float Y, EAlign Align, float Width, float Size, const FLinearColor& Colour, bool bShadow = false) const;
 	/** How wide Text draws the text at this size, on the virtual canvas. */
 	float TextWidth(const FString& Text, float Size) const;
 
 	/** The virtual canvas: the real one divided by Scale. */
 	FVector2D Size() const;
 
+	/** Another painter on the same canvas, whose origin stands at (X, Y) of this one and whose unit is Share of this one's. */
+	FGlpPainter Inset(float X, float Y, float Share) const { return FGlpPainter(Canvas, Scale * Share, Map(FVector2D(X, Y))); }
+
 private:
-	FVector2D Map(const FVector2D& P) const { return P * Scale; }
+	FVector2D Map(const FVector2D& P) const { return Origin + P * Scale; }
 
 	UCanvas* Canvas;
 	float Scale;
+	FVector2D Origin;
 	const UFont* Font;
 };

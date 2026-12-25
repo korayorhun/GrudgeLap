@@ -61,6 +61,21 @@ bool GlpWindscreen::Hazy(const FVector3f& SunInView, float Share, bool bWasHazy)
 	return Glare(SunInView, Share) > 0.01f || (bWasHazy && Share > 0.f && SunInView.GetSafeNormal().Z > 0.62f);
 }
 
+TStaticArray<GlpWindscreen::FBlade, 2> GlpWindscreen::Blades(int32 Catalogue)
+{
+	TStaticArray<FBlade, 2> Pair;
+	if (Catalogue == 0)
+	{
+		// The Testarossa's one long blade: it rests along the foot of the glass and swings over to the driver's pillar.
+		Pair[0] = FBlade{ FVector2f(0.02f, -0.05f), 0.80f, 2.50f };
+		return Pair;
+	}
+	// A left-hand-drive car's pair: the driver's from near the left corner, the passenger's from by the middle.
+	Pair[0] = FBlade{ FVector2f(-0.50f, -0.04f), 0.62f, 1.62f };
+	Pair[1] = FBlade{ FVector2f(0.07f, -0.04f), 0.55f, 1.62f };
+	return Pair;
+}
+
 int32 GlpWindscreen::SelfTest(TArray<FString>& Failures)
 {
 	int32 Checks = 0;
@@ -139,6 +154,12 @@ int32 GlpWindscreen::SelfTest(TArray<FString>& Failures)
 	Check(!Hazy(FVector3f(0.764f, 0.f, 0.645f), 1.f, false) && Hazy(FVector3f(0.7f, 0.f, 0.72f), 1.f, false), TEXT("the haze's picture comes with its first trace"));
 	Check(Hazy(FVector3f(0.775f, 0.f, 0.632f), 1.f, true) && !Hazy(FVector3f(0.775f, 0.f, 0.632f), 1.f, false), TEXT("once drawn it stays a little past where it came"));
 	Check(!Hazy(FVector3f(0.8f, 0.f, 0.6f), 1.f, true) && !Hazy(FVector3f(0.f, 0.f, 1.f), 0.f, true), TEXT("it goes with the sun 52 degrees off, and under cloud"));
+	// The wipers by the car: the driver's blade first, the Testarossa's alone.
+	for (int32 Car = 0; Car < 14; Car++)
+	{
+		const TStaticArray<FBlade, 2> Pair = Blades(Car);
+		Check(Pair[0].Reach > 0.3f && Pair[0].Top > 1.f && (Pair[1].Reach > 0.f) == (Car != 0), TEXT("a car has its wipers"));
+	}
 	Check(Glint(EGlpHour::Night) < Glint(EGlpHour::Dusk) && Glint(EGlpHour::Dusk) < Glint(EGlpHour::Day) && Glint(EGlpHour::Sunrise) == 1.f, TEXT("the drops' glint follows the hour"));
 	return Checks;
 }

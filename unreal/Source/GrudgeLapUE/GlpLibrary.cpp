@@ -52,6 +52,7 @@ bool FGlpLibrary::Load()
 	Resolve(MessageText, TEXT("glp_message"));
 	Resolve(Traffic, TEXT("glp_traffic"));
 	Resolve(Train, TEXT("glp_train"));
+	Resolve(Cows, TEXT("glp_cows"));
 	Resolve(Props, TEXT("glp_props"));
 	Resolve(BestLap, TEXT("glp_best_lap"));
 	Resolve(LoadBestLap, TEXT("glp_load_best_lap"));

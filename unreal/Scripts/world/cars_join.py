@@ -1,0 +1,212 @@
+"""Import/Cars/<key>.glb: the game's own model of a car (game/assets/models/<key>.glb) with its cabin taken out and the one made for 0.90 put in. The exterior is not
+touched: it never goes through Blender.
+
+Usage: python cars_join.py <key...>   (without keys: every cabin in Import/Cars/parts)
+       python cars_join.py --list <key>   the old model's parts near the driver: node, material, triangles, box (to write the "drop" rules by)
+
+Import/Cars/parts/<key>.glb   the new cabin in the car's frame: metres, x right, y up from the centre of gravity, z back (the exporter's y-up form of Blender's
+                              x right, y forward, z up). Its top nodes, whatever hangs under them:
+  Cabin_<Part>      a part that stays a mesh of its own (Cabin_Dash, Cabin_Console, Cabin_Door_L, Cabin_Door_R, Cabin_Seats, Cabin_Roof, Cabin_Mirror ...)
+  Steering          the steering wheel: its origin the hub, its local y (Blender: z) the column's axis out of the wheel's face towards the driver, x to the right
+  Needle_<gauge>    a needle: its origin the spindle, its local z (Blender: -y) out of the face towards the driver, y up the face; modelled at the first mark of its scale
+  Live_<name>       a quad whose picture the game draws, texture coordinates 0 to 1, its local z towards the driver
+  Mirror            the rear-view mirror's glass: its origin the glass's middle, its local z towards the driver; one mesh of the material GLP_MirrorGlass in the glass's own
+                    outline, texture coordinates 0 to 1 across its box (u to the driver's right, v down)
+  Eye               optional: the driver's eyes, when they must stand elsewhere than in the old model
+  Body_<what>       optional: more of the car's body (a trim seen from outside too); joins the body's mesh (number plates and the like: Import/Cars/outside, see outside())
+Import/Cars/parts/<key>.json  "drop": rules for what leaves the old model, each {"node": regex, "material": regex, "box": [[x0, y0, z0], [x1, y1, z1]], "keep_box": [...]}: a
+                              triangle goes when its node's or an ancestor's name and its material match (a missing entry matches all) and its middle lies in the box and in no
+                              keep_box; plus "needles", "live" and "seat" (cars_prepare.py)."""
+import glob
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from prepare_car_model import load, merge, save, subtree, world_matrices  # noqa: E402  (puts numpy on the path)
+from prepare_model_car import Builder, compact, orthonormal, prune, read_accessor  # noqa: E402
+import numpy as np  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+MODELS = os.path.join(ROOT, "game", "assets", "models")
+CARS = os.path.join(ROOT, "unreal", "Import", "Cars")
+TOPS = ("Cabin_", "Needle_", "Live_", "Body_")
+
+
+def middles(doc, blob, primitive, world):
+    at = read_accessor(doc, blob, primitive["attributes"]["POSITION"]) @ world[:3, :3].T + world[:3, 3]
+    index = read_accessor(doc, blob, primitive["indices"]).astype(np.int64).ravel() if "indices" in primitive else np.arange(len(at))
+    index = index[: len(index) // 3 * 3].reshape(-1, 3)
+    return at, index, at[index].mean(axis=1)
+
+
+def names_up(doc, parents, node):
+    out = []
+    while node is not None:
+        out.append(doc["nodes"][node].get("name", ""))
+        node = parents.get(node)
+    return out
+
+
+def drop(doc, blob, rules):
+    """Takes the rules' triangles out of the model; returns how many went by rule."""
+    worlds, parents = world_matrices(doc)
+    b, gone = Builder(doc, blob), [0] * len(rules)
+    model = next(i for i, n in enumerate(doc["nodes"]) if n.get("name") == "CarModel")
+    for i in subtree(doc, model):
+        node = doc["nodes"][i]
+        if "mesh" not in node:
+            continue
+        up = names_up(doc, parents, i)
+        turning = any(re.fullmatch(r"Wheel\d", n) for n in up)
+        kept, touched = [], False
+        for primitive in doc["meshes"][node["mesh"]]["primitives"]:
+            material = doc["materials"][primitive["material"]].get("name", "") if "material" in primitive else ""
+            _, index, middle = middles(doc, blob, primitive, worlds[i])
+            leaves = np.zeros(len(index), bool)
+            for r, rule in enumerate(rules):
+                if "node" in rule and not any(re.search(rule["node"], n) for n in up) or "material" in rule and not re.search(rule["material"], material):
+                    continue
+                if turning != rule.get("wheels", False) or rule.get("triangles", len(index)) != len(index):
+                    continue
+                hit = np.ones(len(index), bool)
+                if "box" in rule:
+                    low, high = np.array(rule["box"], float)
+                    hit &= ((middle >= low) & (middle <= high)).all(axis=1)
+                if "keep_box" in rule:
+                    low, high = np.array(rule["keep_box"], float)
+                    hit &= ~((middle >= low) & (middle <= high)).all(axis=1)
+                gone[r] += int((hit & ~leaves).sum())
+                leaves |= hit
+            if leaves.any():
+                touched = True
+                if leaves.all():
+                    continue
+                primitive = dict(primitive, indices=b.accessor(index[~leaves].astype(np.uint32).reshape(-1, 1), "SCALAR", 5125, 34963))
+            kept.append(primitive)
+        if touched:
+            if kept:
+                doc["meshes"].append({"name": doc["meshes"][node["mesh"]].get("name", ""), "primitives": kept})
+                node["mesh"] = len(doc["meshes"]) - 1
+            else:
+                del node["mesh"]
+    return gone
+
+
+def outside(key, doc, blob):
+    """Import/Cars/outside/<key>.glb and .json (car_outside.py: number plates, exhausts, tyres): their rules drop the old parts ("wheels": true: on the wheels alone,
+    "triangles": a part of exactly so many); a top node Wheel<n>_<what> hangs on that wheel, any other on the body."""
+    path = os.path.join(CARS, "outside", key)
+    if not os.path.exists(path + ".glb"):
+        return
+    rules = json.load(open(path + ".json", encoding="utf-8"))["drop"]
+    new, new_blob = load(path + ".glb")
+    gone = drop(doc, blob, rules)
+    worlds, _ = world_matrices(doc)
+    new_worlds, _ = world_matrices(new)
+    offsets, base = merge(doc, blob, new, new_blob), len(doc["nodes"])
+    for i, node in enumerate(new["nodes"]):
+        wheel = re.match(r"(Wheel\d)_", node["name"])
+        home = next(k for k, n in enumerate(doc["nodes"][:base]) if k in worlds and n.get("name") == (wheel.group(1) if wheel else "CarModel"))
+        doc["nodes"].append({"name": node["name"], "mesh": node["mesh"] + offsets["meshes"], "matrix": (np.linalg.inv(worlds[home]) @ new_worlds[i]).T.ravel().tolist()})
+        doc["nodes"][home].setdefault("children", []).append(base + i)
+    print(f"{key}: {len(new['nodes'])} new parts outside; dropped by rule {gone}")
+
+
+def join(key):
+    doc, blob = load(os.path.join(MODELS, f"{key}.glb"))
+    said = json.load(open(os.path.join(CARS, "parts", f"{key}.json"), encoding="utf-8"))
+    new, new_blob = load(os.path.join(CARS, "parts", f"{key}.glb"))
+    tops = [i for scene in new["scenes"] for i in scene["nodes"]]
+    names = {i: new["nodes"][i].get("name", "") for i in range(len(new["nodes"]))}
+    strange = [names[i] for i in tops if not names[i].startswith(TOPS) and names[i] not in ("Steering", "Mirror", "Eye")]
+    if strange:
+        sys.exit(f"{key}: top nodes with names the game does not know: {strange}")
+    gone = drop(doc, blob, said.get("drop", []))
+    outside(key, doc, blob)
+    model = next(i for i, n in enumerate(doc["nodes"]) if n.get("name") == "CarModel")
+    replaced = {names[i] for i in tops}
+    out = {n for n in ("Steering", "Eye") if n in replaced} | ({"Mirror", "MirrorHung"} if "Mirror" in replaced else set()) | ({"Dials"} if said.get("needles") else set())
+    kids = doc["nodes"][model]["children"]
+    doc["nodes"][model]["children"] = [c for c in kids if doc["nodes"][c].get("name") not in out]
+    worlds, _ = world_matrices(doc)
+    home = np.linalg.inv(worlds[model])
+    offsets = merge(doc, blob, new, new_blob)
+    base = len(doc["nodes"])
+    new_worlds, _ = world_matrices(new)
+    for i, node in enumerate(new["nodes"]):
+        node = {k: v for k, v in node.items() if k in ("name", "mesh", "children", "matrix", "translation", "rotation", "scale")}
+        if "mesh" in node:
+            node["mesh"] += offsets["meshes"]
+        if "children" in node:
+            node["children"] = [c + base for c in node["children"]]
+        doc["nodes"].append(node)
+    b = Builder(doc, blob)
+    for i in tops:
+        node = doc["nodes"][base + i]
+        for k in ("translation", "rotation", "scale", "matrix"):
+            node.pop(k, None)
+        world = new_worlds[i]
+        if names[i] in ("Steering", "Mirror"):
+            # The game turns Steering's child Spin about its own y; both frames without scale, what is left goes to the mesh.
+            frame = orthonormal(world)
+            node["name"] = names[i] + "_part"
+            node["matrix"] = (np.linalg.inv(frame) @ world).T.ravel().tolist()
+            inner = [base + i] if names[i] == "Mirror" else [b.node("Spin", None, None, [base + i])]
+            top = b.node(names[i], home @ frame, None, inner)
+        else:
+            node["matrix"] = (home @ world).T.ravel().tolist()
+            top = base + i
+        doc["nodes"][model]["children"].append(top)
+    prune(doc)
+    os.makedirs(CARS, exist_ok=True)
+    target = os.path.join(CARS, f"{key}.glb")
+    save(target, doc, compact(doc, blob))
+    json.dump({k: v for k, v in said.items() if k in ("needles", "live", "seat")}, open(os.path.join(CARS, f"{key}.json"), "w", encoding="utf-8"), indent=1)
+    triangles = sum(new["accessors"][p["indices"]]["count"] // 3 for n in new["nodes"] if "mesh" in n for p in new["meshes"][n["mesh"]]["primitives"] if "indices" in p)
+    print(f"{key}: {len(tops)} new top nodes, {triangles} triangles; dropped by rule {gone}; {os.path.getsize(target) / 1e6:.0f} MB -> {target}")
+    for r, count in enumerate(gone):
+        if not count:
+            print(f"  rule {r} dropped nothing: {said['drop'][r]}")
+
+
+def listing(key):
+    doc, blob = load(os.path.join(MODELS, f"{key}.glb"))
+    worlds, parents = world_matrices(doc)
+    names = [n.get("name", "") for n in doc["nodes"]]
+    eye = worlds[names.index("Eye")][:3, 3]
+    print(f"{key}: eye {eye.round(3).tolist()}")
+    for name in ("Steering", "Dials", "Mirror", "MirrorHung"):
+        if name in names:
+            m = worlds[names.index(name)]
+            print(f"  {name}: at {m[:3, 3].round(3).tolist()}, axes x {m[:3, 0].round(3).tolist()} y {m[:3, 1].round(3).tolist()} z {m[:3, 2].round(3).tolist()}")
+    rows = []
+    for i in subtree(doc, names.index("CarModel")):
+        if "mesh" not in doc["nodes"][i]:
+            continue
+        up = names_up(doc, parents, i)
+        if any(re.fullmatch(r"Wheel\d", n) for n in up):
+            continue
+        for primitive in doc["meshes"][doc["nodes"][i]["mesh"]]["primitives"]:
+            at, index, middle = middles(doc, blob, primitive, worlds[i])
+            near = (np.abs(middle[:, 0]) < 0.85) & (np.abs(middle[:, 1] - eye[1] + 0.2) < 0.75) & (middle[:, 2] > eye[2] - 1.1) & (middle[:, 2] < eye[2] + 1.6)
+            if near.any():
+                p = middle[near]
+                rows.append((int(near.sum()), len(index), names[i], doc["materials"][primitive["material"]].get("name", "") if "material" in primitive else "-", p.min(0).round(2).tolist(), p.max(0).round(2).tolist()))
+    for near, whole, node, material, low, high in sorted(rows, reverse=True):
+        print(f"  {near:7} of {whole:7} triangles  node {node[:48]:48} material {material[:36]:36} {low} .. {high}")
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--list"]:
+        listing(args[1])
+        return
+    for key in args or [os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(CARS, "parts", "*.glb"))]:
+        join(key)
+
+
+if __name__ == "__main__":
+    main()

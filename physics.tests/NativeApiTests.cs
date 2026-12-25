@@ -48,6 +48,27 @@ public sealed unsafe class NativeApiTests
         Assert.True(state.Elapsed > 11f);
     }
 
+    /// <summary>0.90: before the engine is started no wheel has probed the road, and the wheels were drawn hanging into it, as deep as the springs sag.</summary>
+    [Fact]
+    public void ACarThatWaitsForItsKeyStandsOnItsSprings()
+    {
+        for (var car = 0; car < VehicleSpec.Catalogue.Length; car++)
+        {
+            var native = NativeApi.Create(car, 0);
+            NativeApi.ChooseTransmission(native, (int)TransmissionMode.Automatic);
+            var state = NativeApi.State(native);
+            var spec = VehicleSpec.Catalogue[car];
+            Assert.Equal((int)SessionPhase.StartEngine, state.Phase);
+            var road = native.Session.Track.StartFrame.Origin.Y;
+            for (var wheel = 0; wheel < 4; wheel++)
+            {
+                var foot = state.Position[1] + state.HubHeight - (state.SuspensionRest - state.WheelCompression[wheel]) - spec.WheelRadius;
+                Assert.Equal(0, state.WheelContact[wheel]);
+                Assert.True(MathF.Abs(foot - road) < 0.02f, $"{spec.Name}: wheel {wheel} stands {(foot - road) * 1000f:F0} mm over the road");
+            }
+        }
+    }
+
     /// <summary>ABI 9: a key's pedal is eased as the Godot host's KeyboardDriver eased it; a trigger's position is left alone.</summary>
     [Fact]
     public void KeyPedalsAreFeatheredAndTriggersAreNot()

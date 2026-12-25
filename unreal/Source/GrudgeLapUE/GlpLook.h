@@ -39,6 +39,19 @@ namespace GlpLook
 		}
 	}
 
+	/**
+	 * Which photographed sky an hour shows under a weather (0.90): the dome tagged GLP.Sky.<this> (Scripts/world/dress.py SKIES). A grey dawn and a grey
+	 * dusk are the grey day's deck, dimmer (FGlpLook::SkyGain).
+	 */
+	inline const TCHAR* SkyName(EGlpHour Hour, int32 Weather)
+	{
+		if (Weather != GLP_WEATHER_DRY)
+		{
+			return Hour == EGlpHour::Night ? TEXT("grey_night") : Weather == GLP_WEATHER_RAIN ? TEXT("rain") : TEXT("grey");
+		}
+		return Hour == EGlpHour::Sunrise ? TEXT("sunrise") : Hour == EGlpHour::Dusk ? TEXT("dusk") : Hour == EGlpHour::Night ? TEXT("night") : TEXT("day");
+	}
+
 	/** L on the title screen: day, sunrise, dusk, night, random, as the Godot version's CycleLight ([0, 1, 4, 3, 2]). */
 	inline int32 NextChoice(int32 Choice)
 	{
@@ -82,16 +95,17 @@ namespace GlpLook
 }
 
 /**
- * What an hour under a weather does to the level (0.77). Values marked "the level's" keep what build_scene.py set (the
- * clear day), so a day reproduces the 0.76 picture exactly; the rest are absolute.
+ * What an hour under a weather does to the level (0.77). Values marked "the level's" keep what the level's scripts set (the
+ * clear day: Scripts/world/dress.py, look); the rest are absolute. The exposures come on top of the level's compensation,
+ * 0.55 stops since 0.90 (dress.py EXPOSURE); until then the engine's own hidden stop was in every value.
  */
 struct FGlpLook
 {
 	/** The level's own sun direction (the day's, Godot's SunDirection); otherwise Towards. */
 	bool bLevelSun = true;
-	/** Towards the light, Godot axes (WorldBuilder's SunriseDirection, DuskDirection, MoonDirection). */
+	/** Towards the light, Godot axes (WorldBuilder's SunriseDirection, DuskDirection, MoonDirection); under a photographed sky its height is the photograph's. */
 	FVector Towards = FVector::UpVector;
-	/** The light's outer-space illuminance as a share of the level's sun (75 000 lux). */
+	/** The light's outer-space illuminance as a share of the level's sun (128 000 lux, Scripts/world/dress.py). */
 	float SunShare = 1.f;
 	/**
 	 * Lux on the ground, perpendicular to the light, when above zero: the outer-space illuminance is then whatever the
@@ -114,10 +128,36 @@ struct FGlpLook
 	 * gave more cloud, so the hours move it by the steps the Godot version's coverage takes from its day's 0.41.
 	 */
 	float CloudOffset = 0.f;
+	/** The photographed sky's light as a share of its own (Scripts/world/dress.py SKIES). */
+	float SkyGain = 1.f;
+	/**
+	 * The air under a closed deck: how much of the land's light a metre of it takes away, giving the deck's own light back (the dome's tag GLP.SkyHaze).
+	 * Zero: the level's fog; the clear hours' air is the sky atmosphere's.
+	 */
+	float Haze = 0.f;
+	/** The level's own fog, times this, on a grey day without the photographed deck (GlpLookWithoutDome). */
+	float PlainFog = 1.f;
+	/**
+	 * The light a puff of dust, smoke or spray stands in under a clear sky, cd/m2 (0.90; the sun's and the sky's together): the engine's translucency
+	 * volume gave them so little of the sun that white tyre smoke was darker than the road. Under a closed deck it is the dome's (the tag GLP.SkyLight).
+	 */
+	FLinearColor AirLight = FLinearColor(13000.f, 12800.f, 12600.f);
+	/**
+	 * How much of a midday sun's way through leaves and blades this light finds (MPC_Weather's LeafLight, Scripts/world/shaders/plant.hlsl). By day the plants match
+	 * photographs; under a low sun and a grey sky, where one leaf stands in the next one's light, the meadow glowed nearly as bright as the sky.
+	 */
+	float LeafLight = 1.f;
 	/** Bloom, lens flare and film grain; below zero the level's. */
 	float Bloom = -1.f;
 	float Flare = -1.f;
 	float Grain = -1.f;
+	/**
+	 * The light the camera's white balance takes for white, in kelvin; below zero the level's (5600, a camera set for the
+	 * midday sun, as the photographs of the valley were). A low sun keeps its warmth and the night its blue at 6500.
+	 */
+	float WhiteTemp = -1.f;
+	/** The shutter: the share of a thirtieth of a second it stands open (AGlpGame::ApplyWeather); below zero the level's 1/300 s. */
+	float Shutter = -1.f;
 	/** The height fog's volumetric fog: the rain's air at night, in which the beams show. */
 	bool bVolumetricFog = false;
 	/** Its extinction, times the height fog's own density, and its phase function's anisotropy (AGlpGame::ApplyWeather). */
@@ -141,21 +181,26 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 	FGlpLook Look;
 	if (bOvercast)
 	{
-		// The 0.13 overcast for every hour: a wide soft source behind the cloud from the day's direction.
+		// Under a closed deck the light comes from all of the sky (the photographed one, 0.90). What is left of the sun is a wide soft source from the day's
+		// direction, about a tenth of the whole: a little shape and no shadow to be seen. (Until 0.90 it was most of the light, and a grey day had a sun's shadows.)
 		Look.Colour = CloudLight;
-		Look.SourceAngle = 12.f;
+		Look.SourceAngle = 30.f;
+		Look.WhiteTemp = 6500.f;
+		Look.LeafLight = 0.35f;
+		Look.Haze = bRaining ? 9.0e-5f : 3.6e-5f;   // the range, 14 km off, keeps three fifths of its light under the grey deck, three tenths in the rain
 	}
 	switch (Hour)
 	{
 	case EGlpHour::Sunrise:
+		Look.WhiteTemp = 6200.f;
+		Look.Shutter = 0.12f;   // 1/250 s
 		if (bOvercast)
 		{
-			// 1800 lux, 2.3 stops under the grey day's light, with 1.7 stops more exposure (1.6 in the rain): the picture as
-			// far under the grey day's as the Godot version's (measured from the start line: 0.9 stops, 1.0 in the rain).
-			// The first estimate, 1.9 stops more from its Dawn 0.75, left it 0.3 and 0.45 stops too bright.
-			Look.SunShare = 0.024f;
+			// A fifth of the grey day's light, 2.3 stops, under 1.8 stops more exposure (1.7 in the rain): the picture stays a little darker than the day's.
+			Look.SunShare = 0.0032f;
+			Look.SkyGain = 0.2f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -4.4f : -4.1f;
+			Look.EvOffset = bRaining ? -4.2f : -3.9f;
 		}
 		else
 		{
@@ -163,7 +208,9 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.Towards = FVector(-0.991, 0.102, 0.087);   // WorldBuilder.SunriseDirection: 5.85 degrees, bearing 85
 			// Measured against the Godot version's sunrise (the plain and the road by the day's offsets): the low sun
 			// through the sky atmosphere gives the land more light than the 2300 lux of the first estimate.
-			Look.EvOffset = -2.f;
+			Look.EvOffset = -1.7f;
+			Look.LeafLight = 0.4f;
+			Look.AirLight = FLinearColor(2700.f, 2150.f, 1650.f);
 			Look.CloudOffset = -0.19f;   // Godot's coverage 0.22 against the day's 0.41
 		}
 		// The dusk's flare (0.77): the low sun dead ahead on the run east threw the day's 0.12 across the road and the
@@ -172,12 +219,13 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		Look.Flare = 0.04f;
 		break;
 	case EGlpHour::Dusk:
+		Look.WhiteTemp = 6200.f;
+		Look.Shutter = 0.25f;   // 1/120 s
 		if (bOvercast)
 		{
-			// 900 lux, 3.3 stops under the grey day's light, with 1.4 stops more exposure (1.2 in the rain): the picture as
-			// far under the grey day's as the Godot version's (measured from the start line: 3.1 stops, 3.2 in the rain).
-			// The first estimate, 1.9 stops more from its Dawn 0.45 and its exposure 0.95, left it a stop too bright.
-			Look.SunShare = 0.012f;
+			// A tenth of the grey day's light, 3.3 stops, under 1.7 stops more exposure (1.5 in the rain): plainly evening.
+			Look.SunShare = 0.0016f;
+			Look.SkyGain = 0.1f;
 			Look.bDisc = false;
 			Look.EvOffset = bRaining ? -4.0f : -3.8f;
 		}
@@ -185,8 +233,12 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		{
 			Look.bLevelSun = false;
 			Look.Towards = FVector(0.961, 0.102, 0.257);   // WorldBuilder.DuskDirection: behind the Tetons' ridge
-			// The valley in the range's shadow, lit by the sky alone; measured against the Godot version's dusk.
-			Look.EvOffset = -3.4f;
+			// The sun stands a finger's breadth over the ridge and lights the plain (0.90: the range at its true size; before it the valley lay in its shadow, at -3.4).
+			Look.EvOffset = -1.2f;
+			Look.LeafLight = 0.3f;
+			Look.AirLight = FLinearColor(3600.f, 2950.f, 2350.f);
+			// The engine's air shines towards a low sun so much that the range stood paler than the photographed sky behind it.
+			Look.SkyFactor = 0.35f;
 			Look.CloudOffset = -0.09f;   // Godot's 0.32
 		}
 		Look.Bloom = 0.4f;
@@ -194,29 +246,28 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		Look.Grain = 0.25f;
 		break;
 	case EGlpHour::Night:
+		Look.WhiteTemp = 6500.f;
+		Look.Shutter = 0.5f;   // 1/60 s
 		if (bOvercast)
 		{
-			// The grey deck lit from above: at 0.2 lux on the ground, half the clear night's, the sky and the mountains were
-			// black where the Godot version shows its deck grey-blue.
-			Look.GroundLux = 0.6f;
+			// The deck itself is the night's photograph; this is only the little that is left of the moon under it.
+			Look.GroundLux = 0.12f;
 			Look.Colour = FLinearColor(0.60f, 0.71f, 0.95f);
 			Look.bDisc = false;
 		}
 		else
 		{
-			// The moon (WorldBuilder.MoonDirection, 17 degrees up, bearing 144) at 0.9 lux on the ground with the exposure
-			// at EV100 1: the moonlit land as the Godot version's night (measured: at 1 lux and EV 0 the plain, the mountains
-			// and the sky read 2.5 to 3 stops over it, at 0.2 lux 2.6 to 3.8 under; 0.45 at EV 0 matched), and the lamps a
-			// stop under where EV 0 put them, where the road 5 to 15 m ahead came out white. Its colour is the Godot
-			// version's MoonLight, the eye's night tint.
+			// The moon (WorldBuilder.MoonDirection, bearing 144, as high as in the night's photograph) at 1.2 lux on the ground, some four times a real full
+			// moon: the land can be seen beside the lamps, whose road the exposure is set for. Its colour is the eye's night tint.
 			Look.bLevelSun = false;
 			Look.Towards = FVector(-0.557, 0.293, -0.777);
-			Look.GroundLux = 0.9f;
+			Look.GroundLux = 1.2f;
+			Look.AirLight = FLinearColor(0.10f, 0.12f, 0.16f);
 			Look.Colour = FLinearColor(0.70f, 0.80f, 1.f);
 			Look.SourceAngle = 0.52f;
 			Look.CloudOffset = -0.11f;   // Godot's 0.30
 		}
-		Look.EvOffset = -13.f;   // EV100 1: middle grey at 0.25 cd/m2
+		Look.EvOffset = -14.f;   // EV100 0: middle grey at 0.125 cd/m2
 		// The moonlit Rayleigh sky read two stops over the Godot version's night photo at full strength, and its aerial
 		// perspective veiled the far mountains pale blue (the 0.64 bug Godot fixed with DeckDawn); at 0.3 it read 1.6 stops
 		// under it.
@@ -225,22 +276,52 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		// A whisper of flare: the lamps' glows, thousands of times the night's white, cast ghosts across the frame at 0.05.
 		Look.Flare = 0.01f;
 		Look.Grain = 0.2f;
-		// The rain's air at night (Godot's RainNightAir, 0.0012 a metre with its fog's anisotropy 0.2): twice the height
-		// fog's rain density, scattering about evenly. The beams go away from the seat and the chase camera, so only the
+		// The rain's air at night, scattering about evenly. The beams go away from the seat and the chase camera, so only the
 		// light a drop sends back shows them: at 0.7, the mist's forward scattering, the air took it on along the beams and
-		// the night rain looked like a clear night with a wet road.
+		// the night rain looked like a clear night with a wet road. (0.90: at 1.5 times the haze the beams hardly showed, at
+		// 4 they stood as cones, at 40 the picture was white.)
 		Look.bVolumetricFog = bRaining;
-		Look.AirExtinction = 2.f;
+		Look.AirExtinction = 3.f;   // times the rain's haze: 0.00027 a metre
 		Look.AirAnisotropy = 0.2f;
 		break;
 	default:
 		if (bOvercast)
 		{
-			// The day as 0.76 had it: the sun at an eighth, two and a half stops more exposure (rain: 2.8).
-			Look.SunShare = 0.12f;
-			Look.EvOffset = bRaining ? -2.8f : -2.4f;
+			Look.SunShare = 0.016f;
+			Look.EvOffset = bRaining ? -2.5f : -2.1f;
 		}
 		break;
+	}
+	return Look;
+}
+
+/**
+ * The same look over a level without the hour's photographed sky: the plain level a clean checkout builds (75 000 lux of sun). What the dome would light is the one
+ * directional light's work there, with the shares, the exposures and the fog it had until 0.90, and a puff of smoke stands in the grey sky's mean light.
+ */
+inline FGlpLook GlpLookWithoutDome(FGlpLook Look, EGlpHour Hour, int32 Weather)
+{
+	// By the hour (day, sunrise, dusk, night) and the weather (clear, grey, rain).
+	const int32 Row = Hour == EGlpHour::Sunrise ? 1 : Hour == EGlpHour::Dusk ? 2 : Hour == EGlpHour::Night ? 3 : 0;
+	static constexpr float Ev[4][3] = { { 0.f, -2.4f, -2.8f }, { -2.f, -4.1f, -4.4f }, { -3.4f, -3.8f, -4.f }, { -13.f, -13.f, -13.f } };
+	Look.EvOffset = Ev[Row][Weather == GLP_WEATHER_DRY ? 0 : Weather == GLP_WEATHER_RAIN ? 2 : 1];
+	Look.Haze = 0.f;
+	if (Weather != GLP_WEATHER_DRY)
+	{
+		Look.PlainFog = Weather == GLP_WEATHER_RAIN ? 4.5f : 2.5f;
+		Look.AirExtinction = 2.f;
+		Look.SourceAngle = 12.f;
+		Look.SunShare = Hour == EGlpHour::Sunrise ? 0.024f : Hour == EGlpHour::Dusk ? 0.012f : 0.12f;
+		Look.GroundLux = Hour == EGlpHour::Night ? 0.6f : 0.f;
+		Look.AirLight = Look.Colour * ((Look.GroundLux > 0.f ? Look.GroundLux : 75000.f * Look.SunShare) / UE_PI);
+	}
+	else if (Hour == EGlpHour::Dusk)
+	{
+		Look.SkyFactor = 1.f;   // that level's range is five times too near: the valley lies in its shadow, and the sky is its only light
+	}
+	else if (Hour == EGlpHour::Night)
+	{
+		Look.GroundLux = 0.9f;
 	}
 	return Look;
 }

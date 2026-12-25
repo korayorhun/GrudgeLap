@@ -1,0 +1,665 @@
+"""The road's look as code, once: COMMON is the mathematics (plain float and float3 arithmetic, which HLSL and OSL both read), ROAD_HLSL, SHOULDER_HLSL and
+PAINT_HLSL feed it inside Unreal's Custom nodes (road_materials.py), osl_*() inside the Cycles preview. So the preview shows what the engine draws, and one
+number changed here changes both.
+
+Coordinates, metres: x across the road, right positive, 0 at the centre line; s along it (UV0.y of all four meshes); d outward from the asphalt's edge (|x| - 5.5).
+Heights in millimetres. Bumps are slopes along x (or d) and s: the bent normal is up - x_axis * bump.x - s_axis * bump.y.
+
+The maps (road_maps.py, road_detail.py, road_gravel.py):
+  sections       2 arrays of 6, 1024 x 8192 for 11 x 88 m: colour + loose cover; roughness, height (-24 to 8 mm), tar (0.5 +- 3 cm), paint left
+  grain          2 textures for 2.35 x 2.35 m: albedo over its mean / 3 + height; slopes x and s (0.5 +- 0.5), roughness, occlusion
+  stones         2 arrays of 4 (loose a, loose b, packed, soil with straw), 4 x 4 m: albedo + height; slopes, roughness, occlusion
+  noise          4 independent tiling noises, mean 0.5, features of an eighth of the tile and finer
+"""
+
+SECTION, HALF_WIDTH, HEAP, STONE_TILE, GRAIN_TILE = 88.0, 5.5, 2.3, 4.0, 2.35
+
+COMMON = r"""
+float Even(float a, float b, float t)     // smoothstep that also takes a > b
+{
+    float k = saturate((t - a) / (b - a));
+    return k * k * (3.0 - 2.0 * k);
+}
+float Grey(float3 c)
+{
+    return c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+}
+
+// Which of the six sections lies at s, mirrored or not (mu), turned round or not (mv), and the place in it (0..1). Every six
+// sections all six come up, and a new round starts elsewhere, so that no two equal ones stand within 260 m of each other.
+void Section(float s, float seed, out float number, out float mu, out float mv, out float place)
+{
+    float n = floor(s / 88.0);
+    float f = s / 88.0 - n;
+    n = n + 5.0 * seed + 6.0;
+    float turn = floor(n / 6.0);
+    number = fmod(5.0 - (n - 6.0 * turn) + 2.0 * turn, 6.0);
+    mu = step(0.5, frac(n * 0.618034 + 0.13));
+    mv = step(0.5, frac(n * 0.754878 + 0.41));
+    place = lerp(f, 1.0 - f, mv);
+}
+
+// The aggregate's two copies: turned, sized and shifted differently.
+void GrainPlace(float x, float s, float which, out float a, out float b, out float c1, out float s1, out float size)
+{
+    float angle = lerp(0.35, -1.12, which);
+    c1 = cos(angle);
+    s1 = sin(angle);
+    size = lerp(2.35, 2.85, which);
+    a = (c1 * x - s1 * s) / size + 0.37 * which;
+    b = (s1 * x + c1 * s) / size + 0.61 * which;
+}
+
+// The gravel never repeats: along the road it lies in heaps a little over two metres long, each a cutting from one of two
+// scans, turned and shifted its own way. n: the heap; a, b: where in the scan; loose: which of the two.
+void Heap(float n, float side, float d, float s, out float a, out float b, out float c1, out float s1, out float loose)
+{
+    float m = n + side * 211.0;
+    float angle = frac(m * 0.754878 + 0.2) * 6.2831853;
+    c1 = cos(angle);
+    s1 = sin(angle);
+    float x = d - 1.3;
+    float y = s - n * 2.3;
+    a = (c1 * x - s1 * y) / 4.0 + frac(m * 0.569840 + 0.1);
+    b = (s1 * x + c1 * y) / 4.0 + frac(m * 0.381966 + 0.7);
+    loose = step(0.5, frac(m * 0.618034 + 0.35));
+}
+
+// What lies where on the shoulder. near and far: noises -1 to 1 with features of a hand's breadth to a metre, and of several metres.
+void Zones(float d, float near1, float near2, float far1, float far2, out float packed, out float soil, out float dust)
+{
+    float e = d + 0.26 * near1 + 0.10 * near2;
+    packed = 1.0 - Even(0.10, 0.62 + 0.45 * far1, e);
+    float wheel = exp(-(e - 0.95) * (e - 0.95) / 0.07) * Even(0.10, 0.75, far2);    // where cars pull off the road
+    packed = max(packed, 0.92 * wheel);
+    soil = Even(1.55 + 0.45 * far2, 2.45, e + 0.12 * near2);
+    dust = saturate(0.16 + 0.42 * packed + 0.22 * near2 + 0.20 * far1);
+}
+
+// The lower stones of one layer vanish under the higher ones of the other. want: 0 all a, 1 all b.
+float Over(float want, float ha, float hb)
+{
+    return Even(-0.09, 0.09, (want - 0.5) * 1.5 + 0.60 * (hb - ha));
+}
+
+// Colour over the stones: the country's dust on what lies flat, tones that drift along the road.
+float3 Weathered(float3 c, float height, float dust, float near2, float far1, float far2)
+{
+    float3 grey = float3(1.0, 1.0, 1.0) * Grey(c);
+    float3 face = lerp(c, grey * float3(1.14, 0.98, 0.84), 0.10 + 0.10 * far2);
+    float lies = saturate(dust * (1.15 - 0.55 * height));
+    face = lerp(face, float3(0.255, 0.150, 0.088) * (0.72 + 0.5 * Grey(c) / 0.10 * 0.5), lies * 0.55);
+    return face * float3(1.06, 1.03, 0.74) * (1.0 + 0.16 * far1 + 0.10 * near2);          // the owner's burnt orange: less of the red and the pink
+}
+
+// The asphalt of one point from its section's maps, sharper near the eye than their pixel of 11 mm: cracks and tar are cut
+// where the height and the distance to the band's edge say so, along the aggregate's own grain.
+// hand: the map's colour a hand's breadth round, fist: a fist's, without the pale blots of two to five centimetres that the map's stones become close to the eye (it was
+// photographed from the air): there the scan taken at the ground brings the stones. foot: the metres one pixel of the picture spans here.
+void Asphalt(float3 map, float3 fist, float3 hand, float rough01, float high01, float tar01, float slopeX, float slopeS,
+             float3 grain, float grainHigh, float grainX, float grainS, float grainRough, float grainOpen, float foot,
+             out float3 base, out float rough, out float bumpX, out float bumpS, out float open, out float seal, out float mm)
+{
+    float near = 1.0 - Even(0.003, 0.012, foot);
+    mm = -24.0 + 32.0 * high01;
+    float edge = 1.0 + 500.0 * foot;                                       // half the width of a cut, mm
+    float inTar = (tar01 - 0.5) * 60.0;                                    // mm inside the band
+    float inCrack = (-mm - 5.0) * 1.5;                                     // mm inside the crack
+    float ragged = (grainHigh - 0.5) * 7.0;
+    float sealSoft = Even(-7.0, 7.0, inTar);
+    float crackSoft = Even(-9.0, 9.0, inCrack);
+    seal = lerp(sealSoft, Even(-edge, edge, inTar + ragged), near);
+    float crack = lerp(crackSoft, Even(-edge, edge, inCrack + 0.5 * ragged), near) * (1.0 - 0.8 * seal);
+    float3 tar = float3(0.050, 0.047, 0.044) + 0.10 * hand;
+    float3 dark = float3(0.022, 0.019, 0.017);
+    float3 body = lerp(map, fist, near * 0.88 * (1.0 - max(sealSoft, crackSoft)));
+    base = body + ((seal - sealSoft) * (tar - hand) + (crack - crackSoft * (1.0 - 0.8 * seal)) * (dark - hand)) * near;
+    float bare = (1.0 - 0.80 * seal) * (1.0 - crack);
+    // The scans were lit by their own sky: neither pink nor pale; photographs of the valley's roads at noon show 90 to 140 of 255, this comes to about 130.
+    base = max(base, 0.010 * hand) * lerp(float3(1.0, 1.0, 1.0), grain, bare * lerp(0.58, 0.95, near)) * float3(0.505, 0.530, 0.534);
+    rough = saturate(rough01 + (grainRough - 0.5) * 0.35 * bare);
+    bumpX = slopeX * lerp(1.0, 0.8, seal) + grainX * (0.12 + 0.60 * bare);
+    bumpS = slopeS * lerp(1.0, 0.8, seal) + grainS * (0.12 + 0.60 * bare);
+    open = lerp(1.0, grainOpen, 0.7 * bare) * (1.0 - 0.75 * crack);
+}
+
+// Paint on the asphalt. across: 0..1 over the line, wide: its width in metres; left01: what the map says is left of it;
+// tone: the mesh's own shade of this dash; streak, blotch: noises -1 to 1. Returns how much of the point is painted.
+float Paint(float across, float wide, float left01, float tone, float yellow, float grainHigh, float streak, float blotch, float foot, out float3 colour)
+{
+    float rim = min(across, 1.0 - across) * wide * 1000.0;                 // mm from the line's edge
+    float left = left01 + 0.10 * (tone - 0.85) - 0.55 * (grainHigh - 0.52) + 0.07 * blotch;
+    left = left - 0.5 * Even(max(11.0 + 9.0 * streak, 3.0), 0.0, rim);
+    float soft = 0.05 + 6.0 * foot;
+    float whole = Even(0.46 - soft, 0.46 + soft, left);
+    float3 white = float3(0.640, 0.620, 0.575);
+    float3 gold = float3(0.520, 0.300, 0.050);
+    colour = lerp(white, gold, yellow);
+    float worn = saturate(0.36 - 0.70 * (left01 - 0.72) + 0.20 * streak + 0.16 * blotch);
+    float3 greyed = lerp(float3(0.345, 0.332, 0.305), float3(0.330, 0.225, 0.095), yellow);
+    colour = lerp(colour, greyed, worn) * (0.80 + 0.24 * tone);
+    return whole;
+}
+
+// Rain: the pores fill and darken, a sheen, mirrors where the puddles stand. porous: 1 bare stone, 0 tar or paint.
+void Rain(float wetness, float puddle, float porous, inout float3 base, inout float rough, inout float bumpX, inout float bumpS)
+{
+    base = base * lerp(1.0, lerp(0.86, 0.50, porous), wetness);
+    rough = lerp(rough, lerp(0.22, 0.04, puddle), wetness);
+    float left = 1.0 - wetness * lerp(0.55, 1.0, puddle);
+    bumpX = bumpX * left;
+    bumpS = bumpS * left;
+}
+"""
+
+# ---- Unreal -----------------------------------------------------------------------------------------------
+
+STRUCT_HLSL = r"""struct FGlpRoad
+{
+    Texture2DArray Maps; SamplerState MapsSampler;
+    Texture2DArray Data; SamplerState DataSampler;
+    Texture2D Grain; SamplerState GrainSampler;
+    Texture2D GrainSurface; SamplerState GrainSurfaceSampler;
+    Texture2DArray Stones; SamplerState StonesSampler;
+    Texture2DArray StonesSurface; SamplerState StonesSurfaceSampler;
+    Texture2D Noise; SamplerState NoiseSampler;
+    float Seed;
+    float4 DecksA;
+    float4 DecksB;
+""" + COMMON + r"""
+    // One layer of the shoulder at one point: the heap it belongs to and, near the heap's end, the next one's stones among its own.
+    void Lay(float layer, float n, float f, float side, float2 at, float2 dx, float2 dy, out float4 colour, out float4 surface)
+    {
+        float4 c[2];
+        float4 t[2];
+        c[0] = c[1] = 0.0;
+        t[0] = t[1] = 0.0;
+        [unroll] for (int i = 0; i < 2; i++)
+        {
+            [branch] if (i == 0 ? f < 0.74 : f > 0.26)
+            {
+                float a, b, c1, s1, loose;
+                Heap(n + i, side, at.x, at.y, a, b, c1, s1, loose);
+                float slice = layer < 0.0 ? loose : layer;
+                float2 gx = float2(c1 * dx.x - s1 * dx.y, s1 * dx.x + c1 * dx.y) / 4.0;
+                float2 gy = float2(c1 * dy.x - s1 * dy.y, s1 * dy.x + c1 * dy.y) / 4.0;
+                c[i] = Stones.SampleGrad(StonesSampler, float3(a, b, slice), gx, gy);
+                float4 r = StonesSurface.SampleGrad(StonesSurfaceSampler, float3(a, b, slice), gx, gy);
+                float2 slope = r.xy * 2.0 - 1.0;
+                t[i] = float4(c1 * slope.x + s1 * slope.y, c1 * slope.y - s1 * slope.x, r.zw);
+            }
+        }
+        float w = f <= 0.26 ? 0.0 : f >= 0.74 ? 1.0 : Even(0.44, 0.56, f + 0.22 * (c[1].a - c[0].a));
+        colour = lerp(c[0], c[1], w);
+        surface = lerp(t[0], t[1], w);
+    }
+
+    // The shoulder d metres outside the asphalt's edge (negative: gravel lying on the asphalt). side: 1 right, -1 left.
+    void Shoulder(float d, float s, float side, float2 dx, float2 dy, out float3 base, out float rough, out float2 bump, out float open, out float height)
+    {
+        float2 at = float2(d, s);
+        float4 near = Noise.SampleGrad(NoiseSampler, (at + float2(0.0, 37.0 * side)) / 7.0, dx / 7.0, dy / 7.0) * 2.0 - 1.0;
+        float4 far = Noise.SampleGrad(NoiseSampler, (at + float2(0.0, 91.0 * side)) / 61.0, dx / 61.0, dy / 61.0) * 2.0 - 1.0;
+        float packed, soil, dust;
+        Zones(d, near.x * 2.0, near.y * 2.0, far.x * 2.0, far.y * 2.0, packed, soil, dust);
+        float l = s / 2.3 + 0.62 * near.z + 0.5;
+        float n = floor(l);
+        float f = l - n;
+        float4 c = 0.0;
+        float4 t = float4(0.0, 0.0, 0.9, 1.0);
+        [branch] if (packed < 0.93)
+        {
+            Lay(-1.0, n, f, side, at, dx, dy, c, t);
+        }
+        [branch] if (packed > 0.07)
+        {
+            float4 c2, t2;
+            Lay(2.0, n, f, side, at, dx, dy, c2, t2);
+            float k = packed >= 0.93 ? 1.0 : Over(packed, c.a, c2.a);
+            c = lerp(c, c2, k);
+            t = lerp(t, t2, k);
+        }
+        [branch] if (soil > 0.07)
+        {
+            float4 c3, t3;
+            Lay(3.0, n, f, side, at, dx, dy, c3, t3);
+            float k = Over(soil, c.a, c3.a);
+            c = lerp(c, c3, k);
+            t = lerp(t, t3, k);
+            dust *= 1.0 - k;
+        }
+        base = Weathered(c.rgb, c.a, dust, near.y * 2.0, far.x * 2.0, far.y * 2.0);
+        rough = t.z;
+        bump = t.xy;
+        open = t.w;
+        height = c.a;
+    }
+
+    // The asphalt x metres right of the centre line, with the gravel lying in its broken edge. paint: what is left of a line crossing here.
+    void Road(float x, float s, float2 dx, float2 dy, out float3 base, out float rough, out float2 bump, out float open, out float porous, out float mm, out float paint, out float grainHigh)
+    {
+        float number, mu, mv, place;
+        Section(s, Seed, number, mu, mv, place);
+        float2 turn = float2(1.0 - 2.0 * mu, 1.0 - 2.0 * mv);
+        // On bridges and ramps nothing crumbles into gravel: the maps' broken rim (their outer 30 cm) stays off the deck.
+        bool deck = (s > DecksA.x && s < DecksA.y) || (s > DecksA.z && s < DecksA.w) || (s > DecksB.x && s < DecksB.y) || (s > DecksB.z && s < DecksB.w);
+        // The maps wrap along the road; across it the last column is held, or the far edge's pixels cut a dark line into this one.
+        float2 uv = float2(clamp(turn.x * x * (deck ? 0.94 : 1.0) / 11.0 + 0.5, 0.0010, 0.9980), place);
+        float2 gx = dx * turn / float2(11.0, 88.0);
+        float2 gy = dy * turn / float2(11.0, 88.0);
+        float4 map = Maps.SampleGrad(MapsSampler, float3(uv, number), gx, gy);
+        float4 k = Data.SampleGrad(DataSampler, float3(uv, number), gx, gy);
+        float foot = sqrt(min(dot(dx, dx), dot(dy, dy)) * 0.5 + 0.5 * abs(dx.x * dy.y - dx.y * dy.x));
+        float2 slope = 0.0;
+        float3 hand = map.rgb;
+        float3 fist = map.rgb;
+        [branch] if (foot < 0.05)
+        {
+            // One texel is 10.74 mm; a step of the height's 32 mm range over it.
+            float hx = Data.SampleGrad(DataSampler, float3(uv + float2(1.0 / 1024.0, 0.0), number), gx, gy).g;
+            float hs = Data.SampleGrad(DataSampler, float3(uv + float2(0.0, 1.0 / 8192.0), number), gx, gy).g;
+            slope = float2(hx - k.g, hs - k.g) * turn * (32.0 / 10.742);
+            hand = Maps.SampleLevel(MapsSampler, float3(uv, number), 5.0).rgb;
+            fist = Maps.SampleLevel(MapsSampler, float3(uv, number), 2.8).rgb;
+        }
+        float4 which = Noise.SampleGrad(NoiseSampler, float2(x, s) / 5.3, dx / 5.3, dy / 5.3);
+        float4 g[2];
+        float4 r[2];
+        [unroll] for (int i = 0; i < 2; i++)
+        {
+            float a, b, c1, s1, size;
+            GrainPlace(x, s, i, a, b, c1, s1, size);
+            float2 hx = float2(c1 * dx.x - s1 * dx.y, s1 * dx.x + c1 * dx.y) / size;
+            float2 hy = float2(c1 * dy.x - s1 * dy.y, s1 * dy.x + c1 * dy.y) / size;
+            g[i] = Grain.SampleGrad(GrainSampler, float2(a, b), hx, hy);
+            float4 q = GrainSurface.SampleGrad(GrainSurfaceSampler, float2(a, b), hx, hy);
+            float2 e = q.xy * 2.0 - 1.0;
+            r[i] = float4(c1 * e.x + s1 * e.y, c1 * e.y - s1 * e.x, q.zw);
+        }
+        float w = Even(0.40, 0.60, which.x + 0.25 * (g[1].a - g[0].a));
+        float4 grain = lerp(g[0], g[1], w);
+        float4 surface = lerp(r[0], r[1], w);
+        grainHigh = grain.a;
+        float seal;
+        Asphalt(map.rgb, fist, hand, k.r, k.g, k.b, slope.x, slope.y, grain.rgb * 3.0, grain.a, surface.x, surface.y, surface.z, surface.w, foot,
+                base, rough, bump.x, bump.y, open, seal, mm);
+        porous = 1.0 - 0.9 * seal;
+        paint = k.a;
+        [branch] if (map.a > 0.35)
+        {
+            float3 c;
+            float2 b;
+            float q, o, h;
+            float side = x < 0.0 ? -1.0 : 1.0;
+            Shoulder(abs(x) - 5.5, s, side, dx * float2(side, 1.0), dy * float2(side, 1.0), c, q, b, o, h);
+            float lies = Even(-0.10 - 3.0 * foot, 0.10 + 3.0 * foot, map.a - 0.72 + 0.30 * (h - 0.5));
+            base = lerp(base, c, lies);
+            rough = lerp(rough, q, lies);
+            bump = lerp(bump, b * float2(side, 1.0), lies);
+            open = lerp(open, o, lies);
+            porous = lerp(porous, 1.0, lies);
+            paint *= 1.0 - lies;
+        }
+    }
+
+    // What the sections' maps say is left of a line at x metres from the centre line.
+    float Worn(float x, float s, float2 dx, float2 dy)
+    {
+        float number, mu, mv, place;
+        Section(s, Seed, number, mu, mv, place);
+        float2 turn = float2(1.0 - 2.0 * mu, 1.0 - 2.0 * mv);
+        return Data.SampleGrad(DataSampler, float3(turn.x * x / 11.0 + 0.5, place, number), dx * turn / float2(11.0, 88.0), dy * turn / float2(11.0, 88.0)).a;
+    }
+
+    // Unit vectors on the surface along the first and the second of the coordinates whose screen derivatives are dx and dy, whichever way the mesh is wound.
+    void Axes(float3 relative, float3 up, float2 dx, float2 dy, out float3 first, out float3 second)
+    {
+        float3 px = ddx(relative);
+        float3 py = ddy(relative);
+        float turn = dx.x * dy.y - dx.y * dy.x;
+        turn = turn < 0.0 ? -1.0 : 1.0;
+        first = (px * dy.y - py * dx.y) * turn;
+        second = (py * dx.x - px * dy.x) * turn;
+        first -= up * dot(first, up);
+        second -= up * dot(second, up);
+        first *= rsqrt(max(dot(first, first), 1e-12));
+        second *= rsqrt(max(dot(second, second), 1e-12));
+    }
+};
+FGlpRoad R;
+R.Maps = Maps; R.MapsSampler = MapsSampler;
+R.Data = Data; R.DataSampler = DataSampler;
+R.Grain = Grain; R.GrainSampler = GrainSampler;
+R.GrainSurface = GrainSurface; R.GrainSurfaceSampler = GrainSurfaceSampler;
+R.Stones = Stones; R.StonesSampler = StonesSampler;
+R.StonesSurface = StonesSurface; R.StonesSurfaceSampler = StonesSurfaceSampler;
+R.Noise = Noise; R.NoiseSampler = NoiseSampler;
+R.Seed = Seed;
+R.DecksA = DecksA;
+R.DecksB = DecksB;
+float3 up = normalize(Up);
+// The picture is drawn small and scaled up (DLSS). The engine's own texture reads take a sharper level for that; a read with derivatives of its own has to ask for it.
+float sharp = View.MaterialTextureDerivativeMultiply;
+"""
+
+FINISH_HLSL = r"""
+WorldNormal = normalize(up - (first * bump.x + second * bump.y) * Relief);
+Roughness = saturate(rough);
+Occlusion = saturate(open);
+return max(base, 0.0) * Tint.rgb;"""
+
+ROAD_HLSL = STRUCT_HLSL + r"""
+float2 at = float2((UV.x - 0.5) * 11.0, UV.y);
+float2 dx = ddx(at) * sharp;
+float2 dy = ddy(at) * sharp;
+float3 first, second;
+R.Axes(Relative, up, dx, dy, first, second);
+float3 base;
+float2 bump;
+float rough, open, porous, mm, paint, high;
+R.Road(at.x, at.y, dx, dy, base, rough, bump, open, porous, mm, paint, high);
+// Water stands where the world's puddle mask is high, in the hollows and the open cracks first, and never on the stones' tops.
+float2 ground = Position.xy / 900.0;
+float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.56 - 0.012 * clamp(mm, -6.0, 2.0) - 0.05 * (high - 0.5)) * 6.0);
+rough = max(rough, 0.80);   // a low sun ran along every smoother patch and tyre mark like spilled paint
+R.Rain(Wetness, puddle, porous, base, rough, bump.x, bump.y);
+""" + FINISH_HLSL
+
+SHOULDER_HLSL = STRUCT_HLSL + r"""
+float2 at = float2(UV.x * Width, UV.y);
+float2 dx = ddx(at) * sharp;
+float2 dy = ddy(at) * sharp;
+float3 first, second;
+R.Axes(Relative, up, dx, dy, first, second);
+// Outwards times onwards points up on the left of the road and down on its right (Unreal's axes are left-handed).
+float side = dot(cross(first, second), up) > 0.0 ? -1.0 : 1.0;
+float3 base;
+float2 bump;
+float rough, open, height;
+R.Shoulder(at.x, at.y, side, dx, dy, base, rough, bump, open, height);
+// Wet stones are deeper in colour, not only darker, and each mirrors another piece of the sky: from the road the shoulder keeps its burnt orange (it went grey
+// and pink under a sheet of mirrored cloud).
+base = pow(max(base, 0.0001), 1.0 + 0.22 * Wetness) * lerp(1.0, 0.82, Wetness);
+rough = lerp(rough, max(rough, 0.72), Wetness);
+bump *= 1.0 - 0.3 * Wetness;
+""" + FINISH_HLSL
+
+# The skid pad: the same asphalt, rolled in lanes of 10.4 m, a painted ring at 28.7 m, the black rings its visitors leave, and a rim that crumbles into gravel.
+PAD_HLSL = STRUCT_HLSL + r"""
+float2 q = Position.xy * 0.01 - Centre.xy;
+float2 qx = ddx(q) * sharp;
+float2 qy = ddy(q) * sharp;
+float lane = floor(q.y / 10.4);
+float2 at = float2((frac(q.y / 10.4) - 0.5) * 10.4, q.x + 400.0 + lane * 137.0);
+float3 first = normalize(float3(0.0, 1.0, 0.0) - up * up.y);
+float3 second = normalize(float3(1.0, 0.0, 0.0) - up * up.x);
+float3 base;
+float2 bump;
+float rough, open, porous, mm, paint, high;
+R.Road(at.x, at.y, qx.yx, qy.yx, base, rough, bump, open, porous, mm, paint, high);
+float foot = sqrt(min(dot(qx, qx), dot(qy, qy)) * 0.5 + 0.5 * abs(qx.x * qy.y - qx.y * qy.x));
+float r = length(q);
+float4 wear = Noise.SampleGrad(NoiseSampler, q / 3.1, qx / 3.1, qy / 3.1) * 4.0 - 2.0;
+float4 slow = Noise.SampleGrad(NoiseSampler, q / 23.0, qx / 23.0, qy / 23.0) * 2.0 - 1.0;
+// Donuts: pairs of tyre lines on circles of 5 to 22 m, each driven part of the way round, blackest where the tyre bit.
+float black = 0.0;
+[loop] for (int i = 0; i < 16; i++)
+{
+    float4 k = frac(float4(0.7548, 0.5698, 0.6180, 0.3819) * (i + 1.7) + float4(0.1, 0.4, 0.7, 0.3));
+    float2 c = (k.xy * 2.0 - 1.0) * 24.0;
+    float2 e = q - c;
+    float radius = 5.0 + 17.0 * k.z * k.z;
+    // A sliding car's circle is not round, but it has no kinks either: two slow waves on the turn.
+    float turn = atan2(e.y, e.x);
+    float off = length(e) + 0.35 * sin(2.0 * turn + 6.28 * k.x) + 0.20 * sin(3.0 * turn + 6.28 * k.y) - radius;
+    float around = frac(turn / 6.2831853 + k.w);
+    float reach = smoothstep(0.0, 0.08, around) * smoothstep(0.35 + 0.6 * k.y, 0.25 + 0.6 * k.y, around);
+    // A line is as wide as the tyre's tread; where a pixel is wider than that it pales instead of widening.
+    float soft = max(0.03, 1.5 * foot);
+    float wide = max(0.085, 0.5 * soft);
+    float2 lines = saturate((wide - abs(float2(off, off - 1.42 - 0.08 * sin(turn + 6.28 * k.z)))) / soft + 0.5) * (0.085 / wide);
+    black = max(black, (lines.x + 0.8 * lines.y) * reach * (0.45 + 0.4 * k.x + 0.25 * wear.x));
+}
+black = saturate(black) * (0.75 + 0.5 * high);
+base *= lerp(1.0, 0.30, black);
+rough = lerp(rough, 0.68, 0.6 * black);
+// The ring.
+float3 colour;
+float whole = R.Paint(saturate((r - 28.6) / 0.2), 0.2, saturate(0.62 + 0.10 * wear.y), 0.8, 0.0, high, wear.x * 0.5, wear.z * 0.5, foot, colour) * (abs(r - 28.7) < 0.1 ? 1.0 : 0.0);
+base = lerp(base, colour * (1.0 - 0.5 * black), whole);
+rough = lerp(rough, 0.72, whole);
+// The rim.
+float3 c3;
+float2 b3;
+float q3, o3, h3;
+R.Shoulder(max(r - 48.3, -0.4) + 0.35, atan2(q.y, q.x) * 48.3 + 700.0, 1.0, float2(dot(qx, q) / max(r, 1.0), dot(qx, float2(-q.y, q.x)) / max(r, 1.0)), float2(dot(qy, q) / max(r, 1.0), dot(qy, float2(-q.y, q.x)) / max(r, 1.0)), c3, q3, b3, o3, h3);
+float lies = smoothstep(0.35, 0.65, (r - 48.0) * 1.1 + 0.30 * wear.x + 0.45 * slow.z + 0.4 * (h3 - 0.5));
+base = lerp(base, c3, lies);
+rough = lerp(rough, q3, lies);
+bump *= 1.0 - lies;
+open = lerp(open, o3, lies);
+float2 ground = Position.xy / 900.0;
+float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.56 - 0.012 * clamp(mm, -6.0, 2.0) - 0.05 * (high - 0.5)) * 6.0) * (1.0 - lies);
+R.Rain(Wetness, puddle, porous * (1.0 - whole), base, rough, bump.x, bump.y);
+""" + FINISH_HLSL
+
+# The lines lie 12 mm over the road: what is drawn on them is looked up where the eye's ray meets the asphalt, so that a crack runs on under the paint.
+PAINT_HLSL = STRUCT_HLSL + r"""
+float2 local = float2(UV.x, UV.y);
+float side = 1.0;
+float3 first, second;
+R.Axes(Relative, up, ddx(local), ddy(local), first, second);
+// The centre line's u runs to the right; an edge line's runs outwards, so that it turns the axes over on the left.
+side = Edge > 0.5 ? (dot(cross(first, second), up) > 0.0 ? -1.0 : 1.0) : 1.0;
+float x = Edge > 0.5 ? side * (5.10 + 0.15 * UV.x) : (UV.x - 0.5) * 0.16;
+float2 at = float2(x, UV.y);
+float3 lateral = first * side;
+float3 eye = normalize(Relative);
+float down = max(-dot(eye, up), 0.03);
+at += float2(dot(eye, lateral), dot(eye, second)) * (min(0.012 / down, 0.15));
+float2 dx = ddx(at) * sharp;
+float2 dy = ddy(at) * sharp;
+float3 base;
+float2 bump;
+float rough, open, porous, mm, paint, high;
+R.Road(at.x, at.y, dx, dy, base, rough, bump, open, porous, mm, paint, high);
+// The map's line is as wide as the mesh's, so at its rims the map already tells of the bare asphalt beside it (nothing worn there): both rims of a worn line stood as thin
+// dotted threads. The wear is read two centimetres and a half inside them.
+paint = R.Worn(Edge > 0.5 ? side * clamp(abs(at.x), 5.125, 5.225) : clamp(at.x, -0.055, 0.055), at.y, dx, dy);
+float4 wear = Noise.SampleGrad(NoiseSampler, at / float2(0.5, 3.0), dx / float2(0.5, 3.0), dy / float2(0.5, 3.0)) * 4.0 - 2.0;
+float foot = sqrt(min(dot(dx, dx), dot(dy, dy)) * 0.5 + 0.5 * abs(dx.x * dy.y - dx.y * dy.x));
+float3 colour;
+float tone = max(Vertex.r, Vertex.g) / 0.87;
+float whole = R.Paint(UV.x, Edge > 0.5 ? 0.15 : 0.16, paint, tone, 1.0 - Edge, high, wear.x, wear.y, foot, colour);
+base = lerp(base, colour, whole);
+rough = lerp(max(rough, 0.80), 0.76, whole);
+bump *= lerp(1.0, 0.55, whole);
+open = lerp(open, 1.0, 0.6 * whole);
+porous *= 1.0 - whole;
+Whole = whole;
+float2 ground = Position.xy / 900.0;
+float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.56 - 0.012 * clamp(mm, -6.0, 2.0)) * 6.0);
+R.Rain(Wetness, puddle, porous, base, rough, bump.x, bump.y);
+first = lateral;
+""" + FINISH_HLSL
+
+# ---- Cycles (OSL) -----------------------------------------------------------------------------------------
+
+OSL_HEAD = """#include "stdosl.h"
+#define float3 color
+#define lerp(a, b, t) mix(a, b, t)
+#define saturate(x) clamp(x, 0.0, 1.0)
+#define frac(x) ((x) - floor(x))
+#define out output
+#define inout output
+""" + COMMON
+
+# Cycles' OSL cannot read pictures on the graphics card; its Image Texture nodes can. So one script says where to read (…_places), the nodes read, and a
+# second script does the rest (…_look). Blender's pictures count v upwards from the bottom row.
+OSL_PLACES = OSL_HEAD + r"""
+// Kind: 0 road, 1 shoulder, 2 centre line, 3 edge line. T: the mesh's UV0; Side: 1 right, -1 left.
+shader road_places(point T = 0, float Kind = 0, float Side = 1, float Wide = 2.6, point Cam = 0, vector Lateral = vector(1, 0, 0), vector Onward = vector(0, 1, 0), float Seed = 0,
+    output point Map = 0, output point MapX = 0, output point MapS = 0, output point G0 = 0, output point G1 = 0, output point Mix = 0,
+    output point Near = 0, output point Far = 0, output point Wear = 0, output float X = 0, output float S = 0)
+{
+    X = (T[0] - 0.5) * 11.0;
+    S = T[1];
+    if (Kind == 1.0) X = Side * (5.5 + T[0] * Wide);
+    if (Kind == 2.0) X = (T[0] - 0.5) * 0.16;
+    if (Kind == 3.0) X = Side * (5.10 + 0.15 * T[0]);
+    if (Kind >= 2.0)
+    {
+        vector eye = normalize(P - Cam);
+        float reach = min(0.012 / max(-dot(eye, N), 0.03), 0.15);
+        X = X + dot(eye, Lateral) * reach;
+        S = S + dot(eye, Onward) * reach;
+    }
+    float d = abs(X) - 5.5;
+    float side = X < 0.0 ? -1.0 : 1.0;
+    float number, mu, mv, place;
+    Section(S, Seed, number, mu, mv, place);
+    float across = clamp((1.0 - 2.0 * mu) * X / 11.0 + 0.5, 0.0005, 0.9995);
+    Map = point((number + across) / 6.0, 1.0 - clamp(place, 0.0001, 0.9999), 0.0);
+    MapX = Map + vector(1.0 / 6144.0, 0.0, 0.0);
+    MapS = Map - vector(0.0, 1.0 / 8192.0, 0.0);
+    float a, b, c1, s1, size;
+    GrainPlace(X, S, 0.0, a, b, c1, s1, size);
+    G0 = point(a, -b, 0.0);
+    GrainPlace(X, S, 1.0, a, b, c1, s1, size);
+    G1 = point(a, -b, 0.0);
+    Mix = point(X / 5.3, -S / 5.3, 0.0);
+    Near = point(d / 7.0, -(S + 37.0 * side) / 7.0, 0.0);
+    Far = point(d / 61.0, -(S + 91.0 * side) / 61.0, 0.0);
+    Wear = point(X / 0.5, -S / 3.0, 0.0);
+}
+"""
+
+OSL_HEAPS = OSL_HEAD + r"""
+point Atlas(float a, float b, float slice)
+{
+    float col = fmod(slice, 2.0);
+    float row = floor(slice / 2.0);
+    float fa = clamp(frac(a), 0.0002, 0.9998);
+    float fb = clamp(frac(b), 0.0002, 0.9998);
+    return point((col + fa) / 2.0, 1.0 - (row + fb) / 2.0, 0.0);
+}
+shader road_heaps(float X = 0, float S = 0, color Near = 0.5,
+    output point L0 = 0, output point L1 = 0, output point P0 = 0, output point P1 = 0, output point E0 = 0, output point E1 = 0)
+{
+    float d = abs(X) - 5.5;
+    float side = X < 0.0 ? -1.0 : 1.0;
+    float n = floor(S / 2.3 + 0.62 * (Near[2] * 2.0 - 1.0) + 0.5);
+    float a, b, c1, s1, loose;
+    Heap(n, side, d, S, a, b, c1, s1, loose);
+    L0 = Atlas(a, b, loose); P0 = Atlas(a, b, 2.0); E0 = Atlas(a, b, 3.0);
+    Heap(n + 1.0, side, d, S, a, b, c1, s1, loose);
+    L1 = Atlas(a, b, loose); P1 = Atlas(a, b, 2.0); E1 = Atlas(a, b, 3.0);
+}
+"""
+
+OSL_LOOK = OSL_HEAD + r"""
+void Turned(color t, float c1, float s1, output float x, output float s)
+{
+    float a = t[0] * 2.0 - 1.0;
+    float b = t[1] * 2.0 - 1.0;
+    x = c1 * a + s1 * b;
+    s = c1 * b - s1 * a;
+}
+
+// Two heaps of one layer, blended as Lay does.
+void Blend(float n, float f, float side, float d, float s, color c0, float h0, color t0, float o0, color c1, float h1, color t1, float o1,
+    output color c, output float h, output float x, output float y, output float rough, output float open)
+{
+    float a, b, ca, sa, loose;
+    float x0, y0, x1, y1;
+    Heap(n, side, d, s, a, b, ca, sa, loose);
+    Turned(t0, ca, sa, x0, y0);
+    Heap(n + 1.0, side, d, s, a, b, ca, sa, loose);
+    Turned(t1, ca, sa, x1, y1);
+    float w = f <= 0.26 ? 0.0 : (f >= 0.74 ? 1.0 : Even(0.44, 0.56, f + 0.22 * (h1 - h0)));
+    c = lerp(c0, c1, w); h = lerp(h0, h1, w); x = lerp(x0, x1, w); y = lerp(y0, y1, w);
+    rough = lerp(t0[2], t1[2], w); open = lerp(o0, o1, w);
+}
+
+shader road_look(point T = 0, float Kind = 0, float X = 0, float S = 0, float Seed = 0, float Pixel = 0.001, point Cam = 0, float Wetness = 0, float Relief = 1, float Puddle = 0,
+    vector Lateral = vector(1, 0, 0), vector Onward = vector(0, 1, 0), color Vertex = 1, color Tint = 1,
+    color MapC = 0, float MapA = 0, color HandC = 0, color DataC = 0, float DataA = 0, color DataX = 0, color DataS = 0,
+    color G0C = 0, float G0A = 0, color G0T = 0, float G0O = 1, color G1C = 0, float G1A = 0, color G1T = 0, float G1O = 1,
+    color MixC = 0.5, color NearC = 0.5, color FarC = 0.5, color WearC = 0.5,
+    color L0C = 0, float L0A = 0, color L0T = 0, float L0O = 1, color L1C = 0, float L1A = 0, color L1T = 0, float L1O = 1,
+    color P0C = 0, float P0A = 0, color P0T = 0, float P0O = 1, color P1C = 0, float P1A = 0, color P1T = 0, float P1O = 1,
+    color E0C = 0, float E0A = 0, color E0T = 0, float E0O = 1, color E1C = 0, float E1A = 0, color E1T = 0, float E1O = 1,
+    output color Base = 0, output float Roughness = 1, output normal Bent = N, output float Open = 1)
+{
+    float side = X < 0.0 ? -1.0 : 1.0;
+    float d = abs(X) - 5.5;
+    float foot = distance(P, Cam) * Pixel * sqrt(0.5 + 0.5 / max(dot(normalize(Cam - P), N), 0.02));    // as the HLSL works it out
+    // the shoulder
+    float n1 = (NearC[0] * 2.0 - 1.0) * 2.0;
+    float n2 = (NearC[1] * 2.0 - 1.0) * 2.0;
+    float f1 = (FarC[0] * 2.0 - 1.0) * 2.0;
+    float f2 = (FarC[1] * 2.0 - 1.0) * 2.0;
+    float packed, soil, dust;
+    Zones(d, n1, n2, f1, f2, packed, soil, dust);
+    float l = S / 2.3 + 0.62 * (NearC[2] * 2.0 - 1.0) + 0.5;
+    float n = floor(l);
+    float f = l - n;
+    color c; float h; float bx; float bs; float q; float o;
+    Blend(n, f, side, d, S, L0C, L0A, L0T, L0O, L1C, L1A, L1T, L1O, c, h, bx, bs, q, o);
+    color c2; float h2; float x2; float s2; float q2; float o2;
+    Blend(n, f, side, d, S, P0C, P0A, P0T, P0O, P1C, P1A, P1T, P1O, c2, h2, x2, s2, q2, o2);
+    float k = packed >= 0.93 ? 1.0 : (packed <= 0.07 ? 0.0 : Over(packed, h, h2));
+    c = lerp(c, c2, k); h = lerp(h, h2, k); bx = lerp(bx, x2, k); bs = lerp(bs, s2, k); q = lerp(q, q2, k); o = lerp(o, o2, k);
+    Blend(n, f, side, d, S, E0C, E0A, E0T, E0O, E1C, E1A, E1T, E1O, c2, h2, x2, s2, q2, o2);
+    k = soil <= 0.07 ? 0.0 : Over(soil, h, h2);
+    c = lerp(c, c2, k); h = lerp(h, h2, k); bx = lerp(bx, x2, k); bs = lerp(bs, s2, k); q = lerp(q, q2, k); o = lerp(o, o2, k);
+    dust = dust * (1.0 - k);
+    c = Weathered(c, h, dust, n2, f1, f2);
+    color base = c; float rough = q; float bumpX = bx * side; float bumpS = bs; float open = o; float porous = 1.0; float mm = 0.0; float paint = 0.0; float high = 0.5;
+    if (Kind != 1.0)
+    {
+        float number, mu, mv, place;
+        Section(S, Seed, number, mu, mv, place);
+        float tx = 1.0 - 2.0 * mu;
+        float ts = 1.0 - 2.0 * mv;
+        float slopeX = (DataX[1] - DataC[1]) * tx * (32.0 / 10.742);
+        float slopeS = (DataS[1] - DataC[1]) * ts * (32.0 / 10.742);
+        float a, b, ca, sa, size, x0, y0, x1, y1;
+        GrainPlace(X, S, 0.0, a, b, ca, sa, size);
+        Turned(G0T, ca, sa, x0, y0);
+        GrainPlace(X, S, 1.0, a, b, ca, sa, size);
+        Turned(G1T, ca, sa, x1, y1);
+        float w = Even(0.40, 0.60, MixC[0] + 0.25 * (G1A - G0A));
+        high = lerp(G0A, G1A, w);
+        float seal;
+        Asphalt(MapC, MapC, HandC, DataC[0], DataC[1], DataC[2], slopeX, slopeS, lerp(G0C, G1C, w) * 3.0, high, lerp(x0, x1, w), lerp(y0, y1, w), lerp(G0T[2], G1T[2], w), lerp(G0O, G1O, w), foot,
+                base, rough, bumpX, bumpS, open, seal, mm);
+        porous = 1.0 - 0.9 * seal;
+        paint = DataA;
+        float lies = MapA > 0.35 ? Even(-0.10 - 3.0 * foot, 0.10 + 3.0 * foot, MapA - 0.72 + 0.30 * (h - 0.5)) : 0.0;
+        base = lerp(base, c, lies); rough = lerp(rough, q, lies); bumpX = lerp(bumpX, bx * side, lies); bumpS = lerp(bumpS, bs, lies); open = lerp(open, o, lies);
+        porous = lerp(porous, 1.0, lies);
+        paint = paint * (1.0 - lies);
+        if (Kind >= 2.0)
+        {
+            color line_colour;
+            float edge_line = Kind == 3.0 ? 1.0 : 0.0;
+            float tone = max(Vertex[0], Vertex[1]) / 0.87;
+            float whole = Paint(T[0], edge_line > 0.5 ? 0.15 : 0.16, paint, tone, 1.0 - edge_line, high, WearC[0] * 4.0 - 2.0, WearC[1] * 4.0 - 2.0, foot, line_colour);
+            base = lerp(base, line_colour, whole);
+            rough = lerp(rough, 0.72, whole);
+            bumpX = bumpX * lerp(1.0, 0.55, whole);
+            bumpS = bumpS * lerp(1.0, 0.55, whole);
+            open = lerp(open, 1.0, 0.6 * whole);
+            porous = porous * (1.0 - whole);
+        }
+    }
+    Rain(Kind == 1.0 ? Wetness * 0.8 : Wetness, Kind == 1.0 ? 0.0 : Puddle, porous, base, rough, bumpX, bumpS);
+    Base = max(base, color(0.0)) * Tint;
+    Roughness = saturate(rough);
+    Open = saturate(open);
+    vector L = normalize(Lateral - N * dot(Lateral, N));
+    vector O = normalize(Onward - N * dot(Onward, N));
+    Bent = normalize(N - (L * bumpX + O * bumpS) * Relief);
+}
+"""

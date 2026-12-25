@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Writes the circuit as plain numbers for the scripts that build the world's ground, plants and road dressing
+       (unreal/Scripts/world): the road frames, the props and the ground's height on grids. No game engine involved. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>GrudgeLap.WorldData</RootNamespace>
+    <AssemblyName>worlddata</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\physics\GrudgeLap.Physics.csproj" />
+  </ItemGroup>
+
+</Project>

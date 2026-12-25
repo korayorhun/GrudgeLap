@@ -130,6 +130,28 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 			View->Dials = Part->GetRootComponent();
 			View->DialsRest = Part->GetRootComponent()->GetRelativeTransform();
 		}
+		for (const FName& Name : Part->Tags)
+		{
+			FString Gauge, Scale;
+			if (!Name.ToString().Split(TEXT("="), &Gauge, &Scale) || !Gauge.RemoveFromStart(TEXT("GLP.Needle.")))
+			{
+				continue;
+			}
+			FNeedle Needle{ Part->GetRootComponent(), Part->GetRootComponent()->GetRelativeTransform(), Gauge };
+			TArray<FString> Marks;
+			Scale.ParseIntoArray(Marks, TEXT(","));
+			for (const FString& Mark : Marks)
+			{
+				if (FString Value, Degrees; Mark.Split(TEXT(":"), &Value, &Degrees))
+				{
+					Needle.Scale.Add(FVector2f(FCString::Atof(*Value), FCString::Atof(*Degrees)));
+				}
+			}
+			if (Needle.Scale.Num() > 1)
+			{
+				View->Needles.Add(MoveTemp(Needle));
+			}
+		}
 		TArray<UStaticMeshComponent*> PartMeshes;
 		Part->GetComponents<UStaticMeshComponent>(PartMeshes);
 		for (UStaticMeshComponent* Mesh : PartMeshes)
@@ -372,11 +394,14 @@ void FGlpCarView::ApplyTail()
 	{
 		GlpLamps::SetGlowLuminance(Glow.Get(), TailRed, GlpLamps::DiscLuminance(Candela, TailLensCm));
 	}
-	if (USpotLightComponent* Pool = TailPool.Get())
+	for (const TWeakObjectPtr<USpotLightComponent>& Pool : TailPools)
 	{
-		// The tail lamps' red on the road behind, as the Godot version's TailGlow spot (0.66): 3 cd, four times that
-		// braking. At 10 cd, the first value, the road behind came out a saturated red three times the Godot version's.
-		Pool->SetIntensity(bBraking ? 12.f : 3.f);
+		// The tail lamps' red on the road behind: 0.9 cd a lamp, four times that braking. (Until 0.81 one spot of 3 cd; at 10 cd,
+		// the first value, the road behind came out a saturated red.)
+		if (USpotLightComponent* Light = Pool.Get())
+		{
+			Light->SetIntensity(bBraking ? 3.6f : 0.9f);
+		}
 	}
 }
 
@@ -509,15 +534,20 @@ void FGlpCarView::BuildLamps(const FGlpLampAssets& Assets, bool bPlayer, const F
 				Beams.Add(Beam);
 			}
 		}
-		// The tail lamps' red on the road behind (the Godot version's TailGlow, 0.66): a spot from the rear centre 0.75 m up,
-		// 25 cm behind the body, aimed back and 20 degrees down; an omni light lit the cabin red through the rear window.
-		const FVector Pool(0.5 * (LampRest[2].X + LampRest[3].X), Body.Max.Y + 25.0, Ground + 75.0);
-		// A soft-edged cone: from 30 degrees out it fades to its 70 degree rim, where a 60 degree inner cone drew a hard oval.
-		TailPool = GlpLamps::Spot(Root, Frame, FTransform(FRotator(-20.f, 90.f, 0.f), Pool), 3.f, FLinearColor::FromSRGBColor(FColor(255, 20, 10)),
-			30.f, 70.f, 600.f, false, nullptr);
-		if (USpotLightComponent* Light = TailPool.Get())
+		// The tail lamps' red on the road behind: a wide soft spot at each lamp, just behind the body, aimed back and a little down, so
+		// that the red begins under the bumper and thins out over the next metres (0.90; aimed half down it lay there as two round
+		// spots). Until then one spot in the middle laid a red patch with a hard front edge on the road a metre behind the car. An omni
+		// light lit the cabin red through the rear window.
+		for (int32 i = 2; i < 4; ++i)
 		{
-			Light->SetVolumetricScatteringIntensity(0.5f);
+			const FVector At(LampRest[i].X, Body.Max.Y + 8.0, LampRest[i].Z);
+			if (USpotLightComponent* Light = GlpLamps::Spot(Root, Frame, FTransform(FRotator(-22.f, 90.f, 0.f), At), 0.9f, FLinearColor::FromSRGBColor(FColor(255, 20, 10)),
+				5.f, 80.f, 700.f, false, nullptr))
+			{
+				Light->SetSourceRadius(6.f);
+				Light->SetVolumetricScatteringIntensity(0.5f);
+				TailPools.Add(Light);
+			}
 		}
 	}
 	else
@@ -550,9 +580,12 @@ void FGlpCarView::ShowLamps()
 			Light->SetVisibility(bBeams);
 		}
 	}
-	if (USpotLightComponent* Pool = TailPool.Get(); Pool && Pool->IsVisible() != bBeams)
+	for (const TWeakObjectPtr<USpotLightComponent>& Pool : TailPools)
 	{
-		Pool->SetVisibility(bBeams);
+		if (USpotLightComponent* Light = Pool.Get(); Light && Light->IsVisible() != bBeams)
+		{
+			Light->SetVisibility(bBeams);
+		}
 	}
 	for (const TArray<TWeakObjectPtr<UStaticMeshComponent>>* Glows : { &HeadGlows, &TailGlows })
 	{
@@ -732,6 +765,29 @@ void FGlpCarView::TurnSteeringWheel(float SteerAngle)
 	if (USceneComponent* Wheel = Steering.Get())
 	{
 		Wheel->SetRelativeRotation(FQuat(FVector::ZAxisVector, SteerAngle * SteeringRatio) * SteeringRest.GetRotation());
+	}
+}
+
+void FGlpCarView::TurnNeedles(TFunctionRef<float(const FString& Gauge)> Reading)
+{
+	for (const FNeedle& Needle : Needles)
+	{
+		USceneComponent* Part = Needle.Part.Get();
+		if (!Part)
+		{
+			continue;
+		}
+		const TArray<FVector2f>& Scale = Needle.Scale;
+		const float Value = FMath::Clamp(Reading(Needle.Gauge), Scale[0].X, Scale.Last().X);
+		int32 Mark = 1;
+		while (Mark < Scale.Num() - 1 && Value > Scale[Mark].X)
+		{
+			Mark++;
+		}
+		const float Share = (Value - Scale[Mark - 1].X) / FMath::Max(Scale[Mark].X - Scale[Mark - 1].X, 1e-6f);
+		const float Degrees = FMath::Lerp(Scale[Mark - 1].Y, Scale[Mark].Y, Share);
+		// The model's z, out of the face towards the driver, is Unreal's y after the import; a turn about it takes up (z) to the right (x).
+		Part->SetRelativeTransform(FTransform(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Degrees))) * Needle.Rest);
 	}
 }
 
@@ -924,6 +980,25 @@ void FGlpCarView::SetCockpit(const FGlpCockpit& Cockpit)
 	};
 	Place(Steering.Get(), SteeringRest, Cockpit.Wheel, Cockpit.WheelScale);
 	Place(Dials.Get(), DialsRest, Cockpit.Dials, Cockpit.DialsScale);
+}
+
+TArray<TPair<AActor*, FString>> FGlpCarView::FindWith(const TCHAR* Prefix) const
+{
+	TArray<TPair<AActor*, FString>> Found;
+	for (const TWeakObjectPtr<AActor>& Actor : Owned)
+	{
+		if (AActor* A = Actor.Get())
+		{
+			for (const FName& Name : A->Tags)
+			{
+				if (FString Text = Name.ToString(); Text.RemoveFromStart(Prefix))
+				{
+					Found.Emplace(A, Text);
+				}
+			}
+		}
+	}
+	return Found;
 }
 
 AActor* FGlpCarView::Find(const TCHAR* Tag) const

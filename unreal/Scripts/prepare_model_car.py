@@ -44,6 +44,8 @@ sys.path.append(site.getusersitepackages())
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import car_blockers  # noqa: E402
+import car_mirrors  # noqa: E402
 from prepare_car_model import COMPONENTS, SPECS, TYPES, find_node, load, mesh_bounds, merge, save, world_matrices  # noqa: E402
 
 # The prepared models a car is drawn with, its own first (CarView.ModelKeys): another car's model is fitted to this
@@ -134,7 +136,7 @@ class Builder:
                 "NORMAL": self._accessor(np.asarray(normals, dtype=np.float32), "VEC3", 5126, 34962),
                 "TEXCOORD_0": self._accessor(np.asarray(uvs, dtype=np.float32), "VEC2", 5126, 34962),
             },
-            "indices": self._accessor(np.asarray(indices, dtype=np.uint16), "SCALAR", 5123, 34963),
+            "indices": self._accessor(np.asarray(indices, dtype=np.uint16), "SCALAR", 5123, 34963) if len(positions) < 65536 else self._accessor(np.asarray(indices, dtype=np.uint32), "SCALAR", 5125, 34963),
             "material": material,
         }
         self.doc.setdefault("meshes", []).append({"name": name, "primitives": [primitive]})
@@ -231,7 +233,8 @@ def correct_material(material):
     and its grey painted wheels. The game's own GLP_ materials are left to build_scene.py."""
     spec_gloss_to_metal_rough(material)
     name = (material.get("name") or "").lower()
-    if name.startswith("glp_"):
+    # C_ (0.90): the surfaces of a cabin made again for this version (Import/Cars, world/cabin_<car>.py), right as they are.
+    if name.startswith(("glp_", "c_")):
         return
     pbr = material.setdefault("pbrMetallicRoughness", {})
     metallic = pbr.get("metallicFactor", 1.0)
@@ -280,6 +283,13 @@ def correct_material(material):
             pbr["metallicFactor"] = 0.0
         if pbr.get("metallicFactor", 1.0) < 0.2:
             pbr["roughnessFactor"] = max(pbr.get("roughnessFactor", 1.0), 0.8)
+
+
+# What a photograph of the car says of a material the model has wrong, by model key and material name (0.90): base colour (linear), metallic, roughness.
+REAL_FINISH = {
+    # The Testarossa's five-spoke wheels are painted silver; the model's mid grey came out nearly black under the arches.
+    ("flat12", "weels"): ((0.44, 0.445, 0.45), 0.55, 0.36),
+}
 
 
 def glassy(material):
@@ -1024,10 +1034,16 @@ def main():
     doc["nodes"][root]["children"] = []
     for material in model.get("materials", []):
         correct_material(material)
+        if (key, material.get("name")) in REAL_FINISH:
+            base, metallic, roughness = REAL_FINISH[key, material["name"]]
+            material["pbrMetallicRoughness"] = {"baseColorFactor": [*base, 1.0], "metallicFactor": metallic, "roughnessFactor": roughness}
         if material.get("name") in MISSED_PAINT.get(key, ()):
             print(f"{car}: {material['name']} is the model's paint (MISSED_PAINT)")
             material["name"] = "GLP_Paint"
     special = {"Wheel0", "Wheel1", "Wheel2", "Wheel3", "Steering", "Eye", "Dials", "Mirror", "MirrorHung"}
+    # The gauges' needles and the live pictures of a cabin made again (0.90): nodes of their own, which the game turns and draws.
+    gauges = {name: c for name, c in top.items() if name.startswith(("Needle_", "Live_"))}
+    special |= set(gauges)
     body_nodes = [i for name, c in top.items() if name not in special for i in mesh_nodes(model, c)]
     # The brake lamps' material's parts that are no tail lamp get materials of their own before the model's are merged
     # (0.77); the body's bake sorts their triangles out.
@@ -1068,6 +1084,9 @@ def main():
                     target.add(len(model["meshes"]) - 1, matrix)
                     model["meshes"].pop()
         count["turned"] = count.get("turned", 0) + opaque.turned + glass.turned
+        if label == "Body" or label.startswith("Cabin_"):
+            for bucket in opaque.buckets.values():
+                solid_body.append(np.vstack(bucket["position"])[np.concatenate(bucket["indices"]).astype(np.int64).reshape(-1, 3)])
         if eye is not None:
             count["inner panes"] = glass.drop_inner_panes(eye)
             cowl["point"] = glass.cowl(eye)
@@ -1080,10 +1099,42 @@ def main():
         return nodes
 
     children = []
+    solid_body = []   # every opaque triangle of the body and its cabin, for car_blockers
 
     # The body, its cabin and whatever else hangs on it (arch liners, the plate), baked in the car's frame.
-    body = baked("Body", [(i, worlds[i]) for i in body_nodes], worlds[top["Eye"]][:3, 3] if "Eye" in top else None, brake)
+    # A cabin made again (0.90) hangs in parts under the model's node, Cabin_Dash, Cabin_Door_L and so on: each stays a mesh of its own, so that Lumen's cards
+    # and its ray-traced stand-in fit the dashboard, not the whole car's box.
+    cabin = {name: [i for i in mesh_nodes(model, c)] for name, c in top.items() if name.startswith("Cabin_")}
+    inside = {i for nodes in cabin.values() for i in nodes}
+    body = baked("Body", [(i, worlds[i]) for i in body_nodes if i not in inside], worlds[top["Eye"]][:3, 3] if "Eye" in top else None, brake)
+    for name, nodes in sorted(cabin.items()):
+        body += baked(name, [(i, worlds[i]) for i in nodes])
+    # What the model leaves open is closed with dark sheets (0.90).
+    sheets, share, _ = car_blockers.find(np.concatenate(solid_body), [worlds[top[f"Wheel{w}"]][:3, 3] for w in range(4)], worlds[top["Eye"]][:3, 3] if "Eye" in top else np.array([0.0, 0.6, 0.0]))
+    closed = car_blockers.mesh(sheets)
+    if closed is not None:
+        position, normal, triangles = closed
+        body.append(b.node("Mdl_Blockers", None, b.mesh("Mdl_Blockers", position, normal, position[:, [0, 2]], triangles.reshape(-1, 1).astype(np.uint32), b.material("GLP_Dark", (0.012, 0.012, 0.012), 0.0, 0.95))))
+    print(f"{car}: open {100 * share['floor']:.1f} % of the floor, {100 * share['radiator']:.1f} % of the bay behind the nose; {', '.join(f'{len(q)} {name}' for name, q in sheets.items())} strips close it")
     children.append(b.node("ModelBody", None, None, body))
+    # The outer mirrors' glass over the model's own: from the seat the game shows the road behind in it (0.90).
+    if "Eye" in top:
+        faces, worn = [], []
+        for i in body_nodes:
+            if i in inside:
+                continue
+            for primitive in model["meshes"][model["nodes"][i]["mesh"]]["primitives"]:
+                position = read_accessor(model, model_blob, primitive["attributes"]["POSITION"]) @ worlds[i][:3, :3].T + worlds[i][:3, 3]
+                index = read_accessor(model, model_blob, primitive["indices"]).astype(np.int64).ravel() if "indices" in primitive else np.arange(len(position))
+                index = index[: len(index) // 3 * 3].reshape(-1, 3)
+                faces.append(position[index])
+                worn += [model["materials"][primitive["material"]].get("name", "") if "material" in primitive else ""] * len(index)
+        silver = None
+        for side, position, normal, uv, index in car_mirrors.find(np.concatenate(faces), np.array(worn), key, worlds[top["Eye"]][:3, 3]):
+            silver = b.material("GLP_WingGlass", linear([0.86, 0.87, 0.88]), 1.0, 0.03) if silver is None else silver
+            name = "WingGlassL" if side < 0 else "WingGlassR"
+            children.append(b.node(name, None, b.mesh(name, position, normal, uv, index.reshape(-1, 1), silver)))
+            print(f"{car}: outer mirror {name[-1]}, {1000 * np.ptp(uv[:, 0]):.0f} x {1000 * np.ptp(uv[:, 1]):.0f} mm")
 
     # The wheels on their hubs, each spinning in a Spin node of its own; another car's model is fitted to these tyres.
     spec = SPECS.get(car)
@@ -1124,6 +1175,10 @@ def main():
         face = b.material("GLP_DialsFace", (0.035, 0.035, 0.04), 0.0, 0.85)
         children.append(b.node("Dials", orthonormal(frame), b.quad("DialsFace", width, width * PANEL[1] / PANEL[0], face)))
 
+    for name, c in gauges.items():
+        frame = orthonormal(worlds[c])
+        children.append(b.node(name, frame, None, baked(name, [(i, np.linalg.inv(frame) @ worlds[i]) for i in mesh_nodes(model, c)])))
+
     # The rear-view mirror's glass on the prepared node (the game's housing and stalk too where it hangs its own).
     mirror_key = "Mirror" if "Mirror" in top else "MirrorHung" if "MirrorHung" in top else None
     if mirror_key is not None:
@@ -1131,7 +1186,15 @@ def main():
         sx, sy = float(np.linalg.norm(frame[:3, 0])), float(np.linalg.norm(frame[:3, 1]))
         glass_w, glass_h = (sx, sy) if abs(sx - 1.0) > 0.001 and sx > 0.01 and sy > 0.005 else MIRROR_GLASS
         dark = b.material("GLP_MirrorGlass", (0.02, 0.02, 0.022), 0.0, 0.35)
-        parts = [b.node("MirrorGlass", translation(0.0, 0.0, MIRROR_OFFSET), b.quad("MirrorGlass", glass_w, glass_h, dark))]
+        own = mesh_nodes(model, top[mirror_key]) if mirror_key == "Mirror" else []
+        if own:
+            # A mirror made again (0.90) brings its glass in its own outline, with texture coordinates 0 to 1 across it.
+            pane = Merger(model, model_blob)
+            for i in own:
+                pane.add(model["nodes"][i]["mesh"], np.linalg.inv(orthonormal(frame)) @ worlds[i])
+            parts = [b.node("MirrorGlass", translation(0.0, 0.0, MIRROR_OFFSET), pane.build(b, "MirrorGlass", offsets["materials"]))]
+        else:
+            parts = [b.node("MirrorGlass", translation(0.0, 0.0, MIRROR_OFFSET), b.quad("MirrorGlass", glass_w, glass_h, dark))]
         if mirror_key == "MirrorHung":
             housing = b.material("GLP_MirrorHousing", (0.03, 0.03, 0.032), 0.0, 0.55)
             parts.insert(0, b.node("MirrorStalk", translation(0.0, 0.045, -0.01), b.box("MirrorStalk", (0.016, 0.07, 0.016), housing)))

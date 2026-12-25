@@ -1,0 +1,130 @@
+// The ground of the plain (dress.py ground_material): five scanned soils laid by the plan of the country, their borders bent by noise and cut by the
+// scans' own heights, and from afar the colour of the plants that stand on it. Everything is read from the world position in metres (x east, y south).
+//
+// Inputs: Position (cm), Up (the vertex normal), Distance (cm from the eye), PlanA (wet, sage, bare, shade), PlanB (ploughed, stubble, ruts and yards,
+// creek margin), PlanC (what the road's shoulder has spilled over the soil), PlanFar and PlanOuter (colour from afar, on the plan and over the hills), Noise (four independent tiling noises), Colours (five scans,
+// alpha height), Surfaces (their normal xy, roughness, occlusion), Wetness.
+// Outputs: base colour; WorldNormal, Roughness, Occlusion.
+struct FGlpGround
+{
+    Texture2DArray Colour;
+    SamplerState ColourSampler;
+    Texture2DArray Surface;
+    SamplerState SurfaceSampler;
+
+    // One scan without its repeat: two copies shifted by a step of the noise and blended where the step changes (after I. Quilez's texture repetition).
+    void Sample(int layer, float2 m, float2 dx, float2 dy, float step, out float4 colour, out float4 surface)
+    {
+        const float size[5] = {2.5, 1.6, 3.0, 1.8, 3.0};   // metres a tile spans
+        float2 uv = m / size[layer];
+        dx /= size[layer];
+        dy /= size[layer];
+        float l = step * 9.0;
+        float f = frac(l);
+        float2 a = sin(float2(3.0, 7.0) * floor(l)) * 5.0;
+        float2 b = sin(float2(3.0, 7.0) * (floor(l) + 1.0)) * 5.0;
+        float4 ca = Colour.SampleGrad(ColourSampler, float3(uv + a, layer), dx, dy);
+        float4 cb = Colour.SampleGrad(ColourSampler, float3(uv + b, layer), dx, dy);
+        float t = smoothstep(0.25, 0.75, f + 0.25 * (cb.a - ca.a));
+        colour = lerp(ca, cb, t);
+        float4 sa = Surface.SampleGrad(SurfaceSampler, float3(uv + a, layer), dx, dy);
+        float4 sb = Surface.SampleGrad(SurfaceSampler, float3(uv + b, layer), dx, dy);
+        surface = lerp(sa, sb, t);
+    }
+};
+FGlpGround G;
+G.Colour = Colours;
+G.ColourSampler = ColoursSampler;
+G.Surface = Surfaces;
+G.SurfaceSampler = SurfacesSampler;
+
+float2 m = Position.xy * 0.01;
+// The picture is drawn small and scaled up (DLSS): these reads ask for the sharper level that the engine gives its own.
+float2 dx = ddx(m) * View.MaterialTextureDerivativeMultiply;
+float2 dy = ddy(m) * View.MaterialTextureDerivativeMultiply;
+float metres = Distance * 0.01;
+
+float4 broad = Noise.SampleGrad(NoiseSampler, m / 211.0, dx / 211.0, dy / 211.0);
+float4 mid = Noise.SampleGrad(NoiseSampler, m / 31.0, dx / 31.0, dy / 31.0);
+float4 fine = Noise.SampleGrad(NoiseSampler, m / 4.3, dx / 4.3, dy / 4.3);
+
+// The plan's cells are a metre wide: their borders are bent before they are read.
+float2 bent = m + (mid.rg - 0.5) * 5.0 + (fine.rg - 0.5) * 1.6;
+float2 plan = (bent + 1100.5) / 2201.0;
+float2 pdx = dx / 2201.0;
+float2 pdy = dy / 2201.0;
+float inside = 1.0 - smoothstep(1050.0, 1096.0, max(abs(m.x), abs(m.y)) + 30.0 * (mid.b - 0.5));
+float4 outer = PlanOuter.SampleGrad(PlanOuterSampler, (bent + 3072.0) / 6144.0, dx / 6144.0, dy / 6144.0);
+float4 a = lerp(float4(0.36, 0.5, 0.12, outer.a), PlanA.SampleGrad(PlanASampler, plan, pdx, pdy), inside);
+float4 b = PlanB.SampleGrad(PlanBSampler, plan, pdx, pdy) * inside;
+float4 afar = lerp(float4(outer.rgb, 1.0), PlanFar.SampleGrad(PlanFarSampler, plan, pdx, pdy), inside);
+
+float3 far = afar.rgb * (1.0 + 0.55 * (broad.g - 0.5) + 0.5 * (mid.a - 0.5) + 0.35 * (fine.b - 0.5) * saturate(1.0 - metres / 400.0));
+float near = 1.0 - smoothstep(70.0, 330.0, metres);
+
+float3 colour = far;
+float3 bump = float3(0.0, 0.0, 0.0);
+float roughness = 0.95;
+float occlusion = 1.0;
+[branch] if (near > 0.002)
+{
+    float dry = 1.0 - smoothstep(0.30, 0.55, a.r + 0.5 * (fine.b - 0.5));
+    float weights[5];
+    weights[0] = 0.30 + 0.90 * (1.0 - dry);
+    weights[1] = 0.95 * dry + 0.55 * saturate(a.b) + 0.5 * b.a;
+    weights[2] = 1.7 * smoothstep(0.12, 0.65, a.a + 0.4 * (fine.g - 0.5));
+    weights[3] = 2.6 * b.r;
+    // Beside the road the strip's gravel lies in the soil, less of it with every step.
+    float spill = PlanC.SampleGrad(PlanCSampler, plan, pdx, pdy).r * inside;
+    spill = smoothstep(0.16, 0.86, spill + 0.65 * (fine.a - 0.5) + 0.35 * (mid.a - 0.5)) * smoothstep(0.0, 0.10, spill);
+    weights[4] = max(2.4 * smoothstep(0.22, 0.80, b.b + 0.3 * (fine.a - 0.5)), 2.2 * spill);
+    int first = 0;
+    int second = 1;
+    if (weights[1] > weights[0]) { first = 1; second = 0; }
+    for (int i = 2; i < 5; i++)
+    {
+        if (weights[i] > weights[first]) { second = first; first = i; }
+        else if (weights[i] > weights[second]) { second = i; }
+    }
+    float4 c1, s1;
+    float4 c2 = 0.0;
+    float4 s2 = float4(0.5, 0.5, 0.9, 1.0);
+    G.Sample(first, m, dx, dy, mid.b, c1, s1);
+    float gap = weights[first] - weights[second];
+    [branch] if (gap < 0.75)
+    {
+        G.Sample(second, m, dx, dy, mid.r, c2, s2);
+    }
+    // The second soil lies in the first one's hollows, and in none of them once the plan is sure of the first.
+    float t = smoothstep(-0.12, 0.12, 0.55 * (c2.a - c1.a) - gap * 0.62 + 0.03);
+    t = gap < 0.75 ? t : 0.0;
+    float4 c = lerp(c1, c2, t);
+    float4 s = lerp(s1, s2, t);
+    // The country's own colour over the scans: strawy where dry, green where wet, in patches of all sizes.
+    float3 patches = 1.0 + 0.40 * (mid.a - 0.5) + 0.45 * (fine.b - 0.5) + 0.35 * (broad.g - 0.5);
+    // Close by the soil is soil; its plants' colour belongs to it only where they cannot be told apart from it.
+    float3 tint = lerp(float3(1.0, 1.0, 1.0), far / max(dot(far, float3(0.33, 0.34, 0.33)), 0.01) * 0.98, lerp(0.10, 0.40, smoothstep(15.0, 140.0, metres)));
+    float3 soil = c.rgb * patches * tint;
+    // The strip's burnt orange, dusted over the greyer soil.
+    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(1.42, 0.90, 0.50) * patches, 0.85 * spill);
+    // Under standing grass and brush little light reaches the soil between the stems.
+    float cover = afar.a * (1.0 - saturate(b.b)) * (1.0 - spill) * inside;
+    soil *= lerp(1.0, 0.72, cover);
+    soil *= lerp(1.0, float3(0.55, 0.50, 0.46), b.a);   // the creek's margin is damp
+    float2 n = (s.rg * 2.0 - 1.0) * 1.25;
+    colour = lerp(far, soil, near);
+    bump = float3(n, 0.0) * near;
+    roughness = lerp(0.95, lerp(max(s.b, 0.62), 0.5, 0.5 * b.a), near);
+    occlusion = lerp(1.0, s.a, near);
+    colour *= lerp(1.0, s.a, 0.5 * near);
+}
+
+float wet = Wetness * (0.6 + 0.4 * saturate(1.0 - fine.b));
+colour *= lerp(1.0, 0.58, wet);
+roughness = lerp(roughness, 0.38, wet * 0.8);
+
+float3 up = normalize(Up);
+WorldNormal = normalize(up + bump - up * dot(bump, up));
+Roughness = roughness;
+Occlusion = occlusion;
+return max(colour, 0.0);

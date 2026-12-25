@@ -14,6 +14,19 @@
  */
 namespace GlpSpace
 {
+	/** The numbers of a coordinate written out in a switch, a list of views or an actor's tag: "x,y,z". */
+	inline TArray<double> Numbers(const FString& Text)
+	{
+		TArray<FString> Parts;
+		Text.ParseIntoArray(Parts, TEXT(","));
+		TArray<double> Values;
+		for (const FString& Part : Parts)
+		{
+			Values.Add(FCString::Atod(*Part));
+		}
+		return Values;
+	}
+
 	inline FVector SimToUnreal(const float V[3], double Scale = 100.0)
 	{
 		return FVector(V[0], -V[2], V[1]) * Scale;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/StaticArray.h"
 #include "GlpLook.h"
 
 /**
@@ -87,6 +88,17 @@ namespace GlpWindscreen
 	 * several times a second.
 	 */
 	bool Hazy(const FVector3f& SunInView, float Share, bool bWasHazy);
+
+	/** A wiper on the pane: its pivot (metres right of the car's middle and up the glass from its lower edge), how far it reaches and the angle it sweeps up to, radians. */
+	struct FBlade
+	{
+		FVector2f Pivot = FVector2f::ZeroVector;
+		float Reach = 0.f;
+		float Top = 1.62f;
+	};
+
+	/** A catalogue car's wipers, the driver's first: a pair, but for the Testarossa's single one from the middle. No reach, no wiper. */
+	TStaticArray<FBlade, 2> Blades(int32 Catalogue);
 
 	/** The glass's own checks (-GlpSelfTest): the wipers' clock and the rules above. Returns how many were made. */
 	int32 SelfTest(TArray<FString>& Failures);
