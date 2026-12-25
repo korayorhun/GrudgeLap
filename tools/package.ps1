@@ -8,10 +8,17 @@
 #   README.md, LICENSE, THIRD_PARTY.md, CREDITS-car-models.txt
 # Then it starts the packaged game once, hidden and silent, and checks that it reaches the road.
 # The level is not built here: it is the one on disk (unreal\Scripts\build.cmd), as it was last looked at.
-# Usage: .\tools\package.ps1 [-SkipTests] [-SkipSmoke] [-Engine C:\UE\5.8]
+# Usage: .\tools\package.ps1 [-SkipTests] [-SkipSmoke] [-EditorAsBuilt] [-GameAsBuilt] [-Engine C:\UE\5.8]
+# -EditorAsBuilt: the editor's module is not built here, it stands as it is (0.90: after an update of Visual Studio the engine's build tool wants to build the
+# whole editor again for one changed file, hours of work; the module can be compiled and linked alone, and the cook only loads it).
+# -GameAsBuilt: the same for the game's own executable. A release made in a second copy of the project, while the work goes on in the first, takes the
+# executable (unreal\Binaries\Win64\GrudgeLapUE.exe and .target) from there: the game has its own build of the engine, and in a new folder that is all of the
+# engine again, over an hour.
 param(
     [switch]$SkipTests,
     [switch]$SkipSmoke,
+    [switch]$EditorAsBuilt,
+    [switch]$GameAsBuilt,
     [string]$Engine = $(if ($env:UE_ROOT) { $env:UE_ROOT } else { 'C:\UE\5.8' })
 )
 $ErrorActionPreference = 'Stop'
@@ -48,9 +55,29 @@ $archive = Join-Path $root 'build\unreal-archive'
 $log = Join-Path $root 'build\package.log'
 # The cook runs in the editor with the game's module as the editor has it: built here first, so that the classes the
 # cook writes are the ones the game reads (the packaging itself builds only the game, -nocompileeditor).
-$editorLog = Join-Path $root 'build\package-editor.log'
-& (Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat') GrudgeLapUEEditor Win64 Development "-Project=$project" -WaitMutex *> $editorLog
-if ($LASTEXITCODE -ne 0) { throw "the editor's module did not build: see $editorLog" }
+# What the module and the executable are compiled from: a file here newer than a binary taken as built means that the binary is not this version's.
+$compiled = @(Get-ChildItem (Join-Path $root 'unreal\Source') -Recurse -Include *.cpp, *.h, *.cs) +
+    @(Get-ChildItem (Join-Path $root 'physics.native\include'), (Join-Path $root 'update.native\include') -Recurse -Filter *.h) + @(Get-Item $project)
+function Assert-AsBuilt([string]$Binary, [string]$Name) {
+    if (-not (Test-Path $Binary)) { throw "$Name is not built: $Binary" }
+    $newer = @($compiled | Where-Object { $_.LastWriteTime -gt (Get-Item $Binary).LastWriteTime })
+    if ($newer.Count -gt 0) { throw "$Name is older than $($newer[0].Name): build it first" }
+}
+if ($EditorAsBuilt) {
+    Assert-AsBuilt (Join-Path $root 'unreal\Binaries\Win64\UnrealEditor-GrudgeLapUE.dll') "the editor's module"
+} else {
+    $editorLog = Join-Path $root 'build\package-editor.log'
+    & (Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat') GrudgeLapUEEditor Win64 Development "-Project=$project" -WaitMutex *> $editorLog
+    if ($LASTEXITCODE -ne 0) { throw "the editor's module did not build: see $editorLog" }
+}
+$build = '-build'
+if ($GameAsBuilt) {
+    $binaries = Join-Path $root 'unreal\Binaries\Win64'
+    Assert-AsBuilt (Join-Path $binaries 'GrudgeLapUE.exe') "the game's executable"
+    # The build would have put today's native libraries beside it.
+    Copy-Item (Join-Path $root 'artifacts\physics-native\GrudgeLap.Physics.Native.dll'), (Join-Path $root 'artifacts\update-native\GrudgeLap.Update.Native.dll') $binaries -Force
+    $build = '-skipbuild'
+}
 # The Visual C++ runtime beside the game. The engine's launcher (GrudgeLap.exe) starts the game only where it finds
 # the runtime the engine was built with or a newer one: beside the game's executable, or installed in Windows. A
 # computer that has an older one (most have: 14.50 is Visual Studio 2026's) would get a message box and no game, and
@@ -65,13 +92,34 @@ if (Test-Path $appLocal) { Remove-Item $appLocal -Recurse -Force }
 New-Item -ItemType Directory -Force $runtimeStage | Out-Null
 Copy-Item (Join-Path $runtimeSource '*.dll') $runtimeStage
 
+# What has not changed since the last package is taken from it as it is, already compressed: the compressor's best level needs half an hour for the
+# whole country, and from one version to the next most of it stays the same. The engine compares every chunk's hash; a chunk that has changed is
+# compressed again. Kept in build\reference, taken only from a package that was finished (the mark is written at this script's end). The engine does not
+# look how a chunk was compressed, so the mark names the settings: after a change of them nothing of the old package is taken. Deleting build\reference
+# and build\unreal-archive costs time and nothing else.
+$packing = (Select-String -Path (Join-Path $root 'unreal\Config\DefaultGame.ini') -Pattern '^(bCompressed|Package\w*Compression\w*)=' | ForEach-Object { $_.Line.Trim() }) -join '; '
+$reference = Join-Path $root 'build\reference'
+$mark = Join-Path $archive 'finished.txt'
+$lastPaks = Join-Path $archive 'Windows\GrudgeLapUE\Content\Paks'
+$packedAs = { param($file) if (Test-Path $file) { "$(Get-Content $file -Raw)".Trim() } else { '' } }
+if (((& $packedAs $mark) -eq $packing) -and (Test-Path (Join-Path $lastPaks 'global.utoc'))) {
+    if (Test-Path $reference) { Remove-Item $reference -Recurse -Force }
+    New-Item -ItemType Directory -Force $reference | Out-Null
+    Move-Item -Path (Join-Path $lastPaks '*.utoc'), (Join-Path $lastPaks '*.ucas') -Destination $reference
+    Set-Content (Join-Path $reference 'packing.txt') $packing
+} elseif ((Test-Path $reference) -and ((& $packedAs (Join-Path $reference 'packing.txt')) -ne $packing)) {
+    Remove-Item $reference -Recurse -Force
+}
+$reuse = @()
+if (Test-Path (Join-Path $reference 'global.utoc')) { $reuse = @("-ReferenceContainerGlobalFileName=$(Join-Path $reference 'global.utoc')") }
+
 # The archive folder is emptied first: the engine's archive step only adds and overwrites, so a file that an earlier
 # version had and this one has not (a plugin's library, a pak under another name) would stay in it, be copied into
 # the folder that ships and be loaded by the engine there.
 if (Test-Path $archive) { Remove-Item $archive -Recurse -Force }
 
 Write-Host "packaging (the log: $log)"
-& $uat BuildCookRun "-project=$project" -noP4 -platform=Win64 -clientconfig=Development -build -cook -stage -pak -archive "-archivedirectory=$archive" "-applocaldirectory=$appLocal" -unattended -nocompileeditor *> $log
+& $uat BuildCookRun "-project=$project" -noP4 -platform=Win64 -clientconfig=Development $build -cook -stage -pak -archive "-archivedirectory=$archive" "-applocaldirectory=$appLocal" @reuse -unattended -nocompileeditor *> $log
 if ($LASTEXITCODE -ne 0) { throw "packaging failed: see $log" }
 # A material whose shaders did not compile is cooked all the same, and the game draws the engine's default material
 # in its place; nothing fails. The editor compiles only the shaders it draws with, the cook every shader a material
@@ -87,13 +135,13 @@ if ($uncompiled.Count -gt 0) {
 # ---- the folder that ships ----------------------------------------------------------------------------------
 # Without the debug symbols (2.6 GB), the build's manifests, any Saved folder of a run, the DLSS plugin's
 # development libraries (150 MB that the engine stages with a Development build as debug files: the plugin loads them
-# only when it is told to, and NVIDIA's are for development machines, not for players), and the engine's extras (a
-# viewer for GPU dumps with the scripts that open it: a developer's tool that a Development build brings along).
+# only when it is told to, and NVIDIA's are for development machines, not for players), Vulkan's checker for developers (the game runs on
+# DirectX 12), and the engine's extras (a viewer for GPU dumps with the scripts that open it: a developer's tool that a Development build brings along).
 $stage = Join-Path $root 'build\unreal'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $dlssDevelopment = Join-Path $archive 'Windows\GrudgeLapUE\Plugins\DLSS\Binaries\ThirdParty\Win64\Development'
 $engineExtras = Join-Path $archive 'Windows\Engine\Extras'
-robocopy (Join-Path $archive 'Windows') $stage /E /XF *.pdb Manifest_*.txt /XD Saved $dlssDevelopment $engineExtras /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy (Join-Path $archive 'Windows') $stage /E /XF *.pdb Manifest_*.txt VkLayer_* /XD Saved $dlssDevelopment $engineExtras /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "copying the packaged game failed (robocopy $LASTEXITCODE)" }
 Rename-Item (Join-Path $stage 'GrudgeLapUE.exe') 'GrudgeLap.exe'
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY.md') $stage
@@ -170,3 +218,5 @@ if (-not $SkipSmoke) {
 }
 $size = (Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("packaged: {0}  ({1:N0} MB)" -f $stage, ($size / 1MB))
+# This package was finished: the next one may take its unchanged chunks (see $reference above).
+Set-Content $mark $packing

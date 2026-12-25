@@ -29,7 +29,18 @@
 ; The megabytes the game takes on disk: tools\release.ps1 passes what it packaged (/DMyAppDiskMB=...), and a build
 ; without it (a test build) takes this figure. PrepareToInstall asks for that much room before anything is removed.
 #ifndef MyAppDiskMB
-  #define MyAppDiskMB 1600
+  #define MyAppDiskMB 3000
+#endif
+; GitHub takes at most 2 GiB for one file of a release, and the game's data are more (0.90). The engine then writes them in two files, and tools\release.ps1 names the
+; second one here: MyDataName in the game, MyDataFile in the release, MyDataBytes, MyDataSha (SHA-256). This installer carries everything else. The second file it takes
+; from its own folder, where the game's updater (or a player who fetched both by hand) puts it, or fetches it itself; either way before it changes anything.
+#ifdef MyDataFile
+  #ifndef MyDataUrl
+    #define MyDataUrl MyAppURL + "/releases/download/v" + MyAppVersion + "/" + MyDataFile
+  #endif
+  #define NotData ",\GrudgeLapUE\Content\Paks\" + MyDataName
+#else
+  #define NotData ""
 #endif
 
 [Setup]
@@ -52,7 +63,7 @@ OutputBaseFilename=GrudgeLap-Setup-{#MyAppVersion}
 SetupIconFile=..\game\assets\GrudgeLap.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-; The cooked content is 0.9 GB and the game's executable 0.35 GB: four block threads keep the compile to minutes.
+; The cooked content is some 2 GB and the game's executable 0.35 GB: four block threads keep the compile to minutes.
 ; Each needs some 700 MB for the 64 MB dictionary, more than the 32-bit compiler's address space holds together: the
 ; compressor runs in its own 64-bit process (without it ISCC stops with "Out of memory").
 Compression=lzma2/ultra64
@@ -78,11 +89,17 @@ english.RunNow=Start GrudgeLap now
 english.Uninstall=Uninstall
 ; Under 110 characters with its numbers: the game shows the line whole at its next start (it reads it from this log).
 english.NoRoom=GrudgeLap needs %1 MB free on this drive and has %2 MB. Nothing was changed: make room and update again.
+english.DataTitle=Fetching the rest of the game
+english.DataText=The game's data come in two files; the second one is fetched from GitHub now.
+english.NoData=GrudgeLap's second file could not be fetched from GitHub. Nothing was changed: try again later.
 english.OtherGame=This folder holds another game's files (an "Engine" folder that is not GrudgeLap's). Choose a folder of its own for GrudgeLap.
 turkish.DesktopTask=Masaüstü kısayolu oluştur
 turkish.RunNow=GrudgeLap'i şimdi başlat
 turkish.Uninstall=Kaldır
 turkish.NoRoom=GrudgeLap bu sürücüde %1 MB boş alan istiyor, %2 MB var. Hiçbir şey değişmedi: yer açıp yeniden deneyin.
+turkish.DataTitle=Oyunun kalanı indiriliyor
+turkish.DataText=Oyunun verisi iki dosya halinde gelir; ikincisi şimdi GitHub'dan indiriliyor.
+turkish.NoData=GrudgeLap'in ikinci dosyası GitHub'dan indirilemedi. Hiçbir şey değişmedi: sonra yeniden deneyin.
 turkish.OtherGame=Bu klasörde başka bir oyunun dosyaları var (GrudgeLap'e ait olmayan bir "Engine" klasörü). GrudgeLap için ayrı bir klasör seçin.
 
 [Tasks]
@@ -104,7 +121,10 @@ Type: filesandordirs; Name: "{app}\GrudgeLapUE\Plugins"
 [Files]
 ; The whole packaged game, the launcher and the notices in its root included.
 ; Not what a run of the game left in the folder it was packaged from (its logs, the engine's own settings).
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\GrudgeLapUE\Saved\*,\Engine\Saved\*,*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\GrudgeLapUE\Saved\*,\Engine\Saved\*,*.pdb{#NotData}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef MyDataFile
+Source: "{code:DataPath}"; DestDir: "{app}\GrudgeLapUE\Content\Paks"; DestName: "{#MyDataName}"; ExternalSize: {#MyDataBytes}; Flags: external ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -237,12 +257,82 @@ begin
   end;
 end;
 
+#ifdef MyDataFile
+// The game's second data file: where it lies once it is known to be this version's.
+var
+  DataAt: String;
+  DataPage: TDownloadWizardPage;
+
+function DataPath(Param: String): String;
+begin
+  Result := DataAt;
+  if Result = '' then
+    Result := ExpandConstant('{tmp}\{#MyDataFile}');
+end;
+
+procedure InitializeWizard;
+begin
+  DataPage := CreateDownloadPage(CustomMessage('DataTitle'), CustomMessage('DataText'), nil);
+  DataPage.ShowBaseNameInsteadOfUrl := True;
+end;
+
+function DataBeside: Boolean;
+var
+  Beside: String;
+begin
+  Beside := ExpandConstant('{src}\{#MyDataFile}');
+  Result := False;
+  if not FileExists(Beside) then Exit;
+  try
+    Result := CompareText(GetSHA256OfFile(Beside), '{#MyDataSha}') = 0;
+  except
+    Log('Could not read ' + Beside + ': ' + GetExceptionMessage);
+  end;
+  if Result then
+    DataAt := Beside;
+  Log(Beside + ': ' + IntToStr(Ord(Result)) + ' (1: the second file of this version, taken from here)');
+end;
+
+// Fetches the second file, up to three times: seven hundred megabytes over a line at home do not always come through at the first go.
+function FetchData: Boolean;
+var
+  Attempt: Integer;
+begin
+  Result := False;
+  // An update runs without the wizard (/SILENT), which shows itself only when it copies files: this would be minutes without a sign of life.
+  if WizardSilent and (Pos('/VERYSILENT', Uppercase(GetCmdTail)) = 0) then
+    WizardForm.Show;
+  DataPage.Clear;
+  DataPage.Add('{#MyDataUrl}', '{#MyDataFile}', '{#MyDataSha}');
+  DataPage.Show;
+  try
+    for Attempt := 1 to 3 do
+    begin
+      if Result or DataPage.AbortedByUser then Break;
+      try
+        DataPage.Download;
+        DataAt := ExpandConstant('{tmp}\{#MyDataFile}');
+        Result := True;
+      except
+        Log(Format('The second file, attempt %d: %s', [Attempt, GetExceptionMessage]));
+        if Attempt < 3 then Sleep(3000);
+      end;
+    end;
+  finally
+    DataPage.Hide;
+  end;
+end;
+#endif
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode, Waited: Integer;
   App: String;
   FreeMB, TotalMB: Cardinal;
   Room, Freed, Need: Extended;
+#ifdef MyDataFile
+  Temp: String;
+#endif
 begin
   // Before anything is removed or replaced.
   HadUnrealCopy;
@@ -256,6 +346,26 @@ begin
   if HadUnrealCopy then
     Freed := Freed + FolderMB(App + '\Engine');
   Need := {#MyAppDiskMB} + 64 - Freed;
+#ifdef MyDataFile
+  if not DataBeside then
+  begin
+    // The second file passes through the temporary folder: on the game's own drive that is room for it twice until Setup ends, and on any drive room for it now,
+    // while the version in place is still there.
+    Temp := ExpandConstant('{tmp}');
+    if CompareText(ExtractFileDrive(Temp), ExtractFileDrive(App)) = 0 then
+    begin
+      Need := Need + {#MyDataBytes} / 1048576.0;
+      if Need < {#MyDataBytes} / 1048576.0 + 64 then
+        Need := {#MyDataBytes} / 1048576.0 + 64;
+    end
+    else if GetSpaceOnDisk(Temp, True, FreeMB, TotalMB) and (FreeMB < {#MyDataBytes} / 1048576.0 + 64) then
+    begin
+      Log('Not enough room for the second file in ' + Temp + ': nothing was changed');
+      Result := FmtMessage(CustomMessage('NoRoom'), [IntToStr(Round({#MyDataBytes} / 1048576.0 + 64)), IntToStr(FreeMB)]);
+      Exit;
+    end;
+  end;
+#endif
   if GetSpaceOnDisk(App, True, FreeMB, TotalMB) then
   begin
     Room := FreeMB;
@@ -268,6 +378,14 @@ begin
       Exit;
     end;
   end;
+#ifdef MyDataFile
+  if (DataAt = '') and not FetchData then
+  begin
+    Log('Without the second file nothing is changed');
+    Result := CustomMessage('NoData');
+    Exit;
+  end;
+#endif
   Waited := 0;
   // Started by the game: it is on its way out (saving, letting go of its lock; its executable stays held for a second
   // or two after its process ends), so it is waited for rather than killed. A copy still there after a minute, or any
