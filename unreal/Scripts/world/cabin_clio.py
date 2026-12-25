@@ -131,7 +131,12 @@ def border():
     P = out[:, None] * (1 - w) + inn[:, None] * w
     z = (base(P[..., 0].ravel(), P[..., 1].ravel()) @ k).reshape(P.shape[:2])
     g = strip(np.concatenate([P, z[..., None] - 0.0030], -1), mat="C_Dark")
-    return facing(g, (0, 0, -1))
+    # Under the glass's lower corners and its foot a curtain of the same black: the car's paint and the sun showed through the gap between the pillar's foot, the dash's end and the glass.
+    edge = np.concatenate([P[:, 0], z[:, :1] - 0.0030], 1)
+    edge = edge[edge[:, 1] > 0.520]
+    low = np.interp(edge[:, 1], [0.520, 0.570, 0.610, 0.645], [0.300, 0.282, 0.262, 0.205])
+    hang = strip(np.stack([edge * (1, 1, 1 - q) + np.c_[np.zeros((len(edge), 2)), low * q] for q in np.linspace(0, 1, 6)], 1), mat="C_Dark")
+    return facing(g, (0, 0, -1)) + facing(hang, (0, -1, 0))
 
 
 def lower():
@@ -386,7 +391,7 @@ def door():
     net_at = find(0.365, -0.165)
     net = circle(0.0830, 72) + net_at
     pocket = shape([(0.210, -0.120), (0.150, -0.215), (-0.500, -0.225), (-0.510, -0.110), (0.050, -0.080)], 0.030)
-    holes = [Hole(cloth, 0.004, 0.0030), Hole(hold, 0.004, 0.0015), Hole(arm, 0.004, 0.0015), Hole(net, 0.003, 0.0015), Hole(pocket, 0.030, 0.0060, floor="C_Tunnel", wall="C_LightFine")]
+    holes = [Hole(cloth, 0.009, 0.0030, floor="C_Dark"), Hole(hold, 0.017, 0.0015, floor="C_Dark"), Hole(arm, 0.009, 0.0015, floor="C_Dark"), Hole(net, 0.009, 0.0015, floor="C_Dark"), Hole(pocket, 0.030, 0.0060, floor="C_Tunnel", wall="C_LightFine")]
     made = panel(s.lifted(wave(0.0006, 0.2, 41)), rect(e0, 0.001, e1, s.V - 0.001, 0.004), holes, 0.0030, 0.008, 0.013, mat="C_Light")
     made += panel(s.lifted(pad(cloth, 0.0032, 0.014), wave(0.0008, 0.12, 42)), offset(cloth, -0.0008), (), 0.0030, 0.006, 0.012, mat="C_Insert")
     # The handle: a dark dish with a silver lever.
@@ -410,9 +415,12 @@ def door():
     ys = np.arange(-0.59, 0.265, 0.02)
     p = np.stack([np.interp(ys, [-0.60, -0.42, -0.27, 0.28], [-0.728, -0.7330, -0.7385, -0.7410]) + 0.004, ys, [BELT(y) + 0.0070 for y in ys]], 1)
     made += seal(p, (0.25, 0, 1), 0.0045, 0.010)
-    # The panel in the window's front corner, where the outer mirror sits.
-    sail = loft([[(-0.692 + 0.377 * (z - 0.292), y, z) for z in np.linspace(0.226, top_, 5)] for y, top_ in ((0.262, 0.4400), (0.330, 0.3850), (0.400, 0.3270), (0.470, 0.2680), (0.500, 0.2440))], 0, 0.010, (0, 0, 0.35)).lifted(wave(0.0004, 0.1, 44))
-    made += panel(sail, sail.whole(0.001, 0.004), (), 0.0025, 0.010, 0.010, mat="C_LightFine")
+    # The panel in the window's front corner, where the outer mirror sits: 2 mm over the face of the old model's own box there, its edges bent back round it, its upper one under the pillar's trim. (It stood
+    # 5 to 10 mm proud of that box and 25 mm over its rear edge, with a black gap to the pillar: a loose board.)
+    face = lambda y, z: -0.6915 + 0.382 * (z - 0.300) - 0.038 * (y - 0.290)
+    sail = loft([[(face(y, z), y - lean * 0.157 * (z - 0.260), z) for z in np.linspace(0.226, top_, 6)]
+                 for y, top_, lean in ((0.2895, 0.4560, 1.0), (0.330, 0.4210, 0.8), (0.380, 0.3760, 0.6), (0.430, 0.3340, 0.4), (0.480, 0.2900, 0.2), (0.520, 0.2540, 0.0))], 0, 0.010, (0, 0, 0.35)).lifted(wave(0.0004, 0.1, 44))
+    made += panel(sail, sail.whole(0.001, 0.003), (), 0.0030, 0.014, 0.010, mat="C_LightFine")
     return made
 
 
@@ -424,7 +432,8 @@ WX, WZ = [-0.458, -0.468, -0.480, -0.497, -0.512, -0.527, -0.543, -0.559, -0.575
 
 
 def post():
-    """The old trim stands 32 to 46 mm into the cabin over the line from the windscreen to the side window; this one follows it 7 mm further in."""
+    """The old trim stands 32 to 46 mm into the cabin over the line from the windscreen to the side window; this one follows it 7 mm further in. Its foot runs on down into the joint between the dash's end
+    and the door: cut off above it, it ended there in the air."""
     rows = []
     for y in np.arange(0.585, -0.090, -0.0475):
         gx, gz = float(np.interp(y, WY, WX)), float(np.interp(y, WY, WZ))
@@ -441,7 +450,10 @@ def post():
         ridge = at(float(np.interp(y, [0.015, 0.205, 0.395, 0.585], [0.060, 0.068, 0.084, 0.092])), float(np.interp(y, [-0.08, -0.050, -0.012, 0.03, 0.205, 0.395, 0.585], [0.012, 0.018, 0.032, 0.036, 0.046, 0.051, 0.055])))
         a, b, c = at(0.014, 0.022), at(wide - 0.006, 0.016), at(wide + 0.004, 0.004)
         rows.append([(gx + lip, y, g - 0.0045), (a[0], y, a[1]), (ridge[0], y, ridge[1]), (b[0], y, b[1]), (c[0], y, c[1])])
-    return pillar(rows, "C_LightFine", [np.array(r[4]) for r in rows if r[4][1] < 0.265], radii=(0, 0.012, 0.030, 0.008, 0), toward=(-0.1, -0.3, 0.3))
+    first = np.array(rows[0])
+    for y, sink, out in ((0.606, 0.014, 0.001), (0.626, 0.042, 0.004), (0.643, 0.082, 0.009), (0.655, 0.125, 0.015)):
+        rows.insert(0, [tuple(q) for q in np.c_[first[:, 0] - out, np.full(5, y), first[:, 2] - sink]])
+    return pillar(rows, "C_LightFine", [np.array(r[4]) for r in rows if r[4][1] < 0.310], radii=(0, 0.012, 0.030, 0.008, 0), toward=(-0.1, -0.3, 0.3))
 
 
 def roof():

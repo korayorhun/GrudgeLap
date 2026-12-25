@@ -27,7 +27,8 @@ ROWS = {
 }
 # Whole shoots as the far trees show them: needles shade one another, so a shoot is darker than a needle. The factors are measured (near and far tree drawn
 # from the same distance, conifer_patch.py), with a gloss of 0.10 for far shoots against 0.35 for needles: large triangles would shine where needles hide one another.
-SHOOT = {"lodgepole": (0.642, 0.572, 0.750), "spruce": (0.485, 0.460, 0.508), "fir": (0.436, 0.435, 0.365), "aspen": (1.32, 1.11, 1.55)}
+# (0.91: the lodgepole's kept more of its red and blue than of its green, and the woods on the hills stood in grey and cream streaks.)
+SHOOT = {"lodgepole": (0.545, 0.572, 0.52), "spruce": (0.485, 0.460, 0.508), "fir": (0.436, 0.435, 0.365), "aspen": (1.32, 1.11, 1.55)}
 for _k, _f in SHOOT.items():
     ROWS[_k + "_far"] = tuple((p, tuple(c * f for c, f in zip(rgb, _f))) for p, rgb in ROWS[_k + ("_leaf" if _k == "aspen" else "_needle")])
 NAMES = list(ROWS)

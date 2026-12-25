@@ -18,9 +18,12 @@ film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
 // The car's frame has its origin at the centre of gravity, 45 cm over the road; a wheel's turns with it, so its dust lies evenly.
 float low = Turns > 0.5 ? 0.62 : saturate(1.0 - (Local.z + 45.0) / 62.0);
 float lies = saturate(Dust * (low * low * (0.65 + 0.40 * film.x) + 0.03 * film.x + (0.05 + 0.4 * low) * film.y));
+lies *= 1.0 - 0.80 * Wet;
 Metallic = Metal * (1.0 - lies);
 Roughness = clamp(lerp(Rough * lerp(0.84, 1.18, film.x), 0.88, lies), 0.05, 1.0);
-return lerp(Colour.rgb * Vertex, float3(0.27, 0.225, 0.175), lies * 0.7);"""
+// Under rain plastic and rubber drink the light and shine.
+Roughness = lerp(Roughness, min(Roughness, 0.24 + 0.10 * film.x), 0.9 * Wet);
+return lerp(Colour.rgb * Vertex, float3(0.27, 0.225, 0.175), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
 
 TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
 SEAL = re.compile(r"seal", re.IGNORECASE)
@@ -40,7 +43,7 @@ def trim_material():
     film = scene.number_map("Cars", "film", os.path.join(SOURCES, "Cars", "film.png"))
     made = ue.custom(m, TRIM_HLSL, {"Local": local, "Normal": facing, "Film": ue.texture_object(m, film, "linear", -900, 300), "Colour": ue.vector(m, "Colour", (0.04, 0.04, 0.04, 1.0), -900, 500), "Vertex": scene.linear_vertex_colour(m, -900, 1000),
                                     "Metal": ue.scalar(m, "Metal", 0.0, -900, 650), "Rough": ue.scalar(m, "Rough", 0.6, -900, 730), "Dust": ue.scalar(m, "Dust", 0.6, -900, 810),
-                                    "Turns": ue.scalar(m, "Turns", 0.0, -900, 890)}, {"Metallic": 1, "Roughness": 1}, description="Trim")
+                                    "Turns": ue.scalar(m, "Turns", 0.0, -900, 890), "Wet": scene.car_wet(m, -900, 980)}, {"Metallic": 1, "Roughness": 1}, description="Trim")
     return ue.finish(m, usages=("nanite",), base=(made, "return"), metallic=(made, "Metallic"), roughness=(made, "Roughness"), specular=0.5)
 
 

@@ -397,12 +397,12 @@ class Section:
 
     def build(self):
         rng = self.rng
-        # the joint between the two lanes' paving, wandering beside the line, sealed for most of its way
-        ys, xs = self.along(rng.choice((-1, 1)) * 0.10, 0, 88, wander=0.09, cell=9.0, to=0.0)
+        # the joint between the two lanes' paving, nearly straight beside the line, sealed here and there
+        ys, xs = self.along(rng.choice((-1, 1)) * 0.10, 0, 88, wander=0.03, cell=9.0, to=0.0)
         self.joint = (xs * PX - HALF).astype(np.float32)
         hold = 1.0 - ends(1.5)[:, 0][ys.astype(int)]
         self.draw(ys, xs, 4.0, (False, False))
-        self.pour(ys, xs, 0.050, skip=rng.uniform(0.10, 0.35), old=True, hold=hold)
+        self.pour(ys, xs, 0.042, skip=rng.uniform(0.45, 0.80), old=True, hold=hold)
         for _ in range(int(rng.integers(2, 5))):
             self.branch(ys[1000:-1000], xs[1000:-1000], 2.0, (0.2, 0.8))
         # thermal cracks across the road
@@ -527,18 +527,18 @@ class Section:
             wheel = sum(np.exp(-((ax - w - 0.06 * along["wander"] * fade) / 0.27) ** 2) for w in WHEELS)
             wheel = np.clip(wheel * (1.0 + 0.30 * fade * np.where(x_m[None, :] < 0, along["left"], along["right"])), 0, 1.5)
             streak = n["streak"][rows]
-            bleed = n["bleed_a"][rows] + 0.55 * n["bleed_b"][rows] + 0.25 * n["bleed_c"][rows]
-            bleed = smoothstep(1.25, 1.85, bleed + 0.55 * wheel - 0.15) * fade * np.clip(wheel, 0, 1)
+            bleed = n["bleed_a"][rows] + 0.55 * n["bleed_b"][rows] + 0.60 * n["bleed_c"][rows]
+            bleed = smoothstep(1.55, 1.68, bleed + 0.55 * wheel - 0.15) * fade * np.clip(wheel, 0, 1)
             oil = lane * (0.75 + 0.35 * fade * along["oil"])
             shade = self.shade[rows] * tone ** 0.75
             shade *= 1.0 - 0.115 * wheel + 0.028 * streak * np.clip(wheel + 0.25, 0, 1) - 0.065 * oil
             shade *= 1.0 + fade * (0.045 * n["tone_a"][rows] + 0.03 * n["tone_b"][rows])
             shade *= lerp(1.0, lean, fade)
-            shade *= lerp(1.0, 0.80, bleed)
+            shade *= lerp(1.0, 0.88, bleed)
             # bitumen worked up out of the centre joint: a dark, ragged streak beside the line, here and there
             off = (x_m[None, :] - self.joint[rows][:, None]) / 0.10
-            worked = np.exp(-off * off) * smoothstep(-0.2, 1.3, along["joint"] * fade + 0.2) * (0.55 + 0.45 * smoothstep(-0.8, 0.9, n["joint"][rows]))
-            shade *= 1.0 - 0.42 * worked
+            worked = smoothstep(0.42, 0.72, np.exp(-off * off) + 0.22 * n["crumbs"][rows]) * smoothstep(0.2, 1.3, along["joint"] * fade + 0.1) * (0.55 + 0.45 * smoothstep(-0.8, 0.9, n["joint"][rows]))
+            shade *= 1.0 - 0.30 * worked
             # the cracks: dirt beside them, the paler broken lips, the dark inside
             shade *= 1.0 - 0.10 * beside
             shade *= 1.0 + 0.22 * lips_f * smoothstep(-0.4, 1.2, n["lips"][rows]) * (1.0 - new * 0.5)

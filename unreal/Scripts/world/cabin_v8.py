@@ -13,6 +13,7 @@ car = start("v8")
 car.drop(node=r"^Object_(14|16|8|6|10|4|12)$")
 
 car.material("C_Suede", "alcantara", 0.031, fuzz=0.38)
+car.material("C_Nap", "alcantara", 0.062, fuzz=0.55)                            # the roof's and the pillars': the same charcoal in the photographs, but in the dash's 0.031 they were a black hole over the picture
 car.material("C_Hide", "leather_fine", 0.031, rough=1.05)
 car.material("C_Grey", "leather_fine", (0.330, 0.325, 0.312))
 car.material("C_Wheel", "leather_wheel", 0.030)
@@ -424,7 +425,7 @@ def pillars():
     sa, we = even_out(y, sa), even_out(y, we)
     skin, door, glass_ = pillar_trim(y, sa, we, 0.024, 0.010, 0.022)
     skin = skin.lifted(wave(0.0005, 0.16, 6))
-    trim = skin.sheet(0.012, "C_Suede")
+    trim = skin.sheet(0.012, "C_Nap")
     rubber = pipe(spline(door + (0.004, 0, 0.0005), 0.012), 0.0062, 10, mat="C_Rubber")
     dark = shade(skin, 0.0015)
     car.add("Cabin_Roof", trim + mirrored(trim) + rubber + mirrored(rubber), 0.018)
@@ -440,8 +441,8 @@ HEAD = np.array([(0.0, 0.470), (0.10, 0.466), (0.20, 0.458), (0.30, 0.448), (0.4
 def roof():
     lining_ = roof_lining(car, 0.480, -0.46, 0.34)
     o = rect(0.002, 0.002, lining_.U - 0.002, lining_.V - 0.002, 0.004)
-    car.add("Cabin_Roof", panel(lining_.lifted(wave(0.0006, 0.2, 12)), o, (), 0.0015, 0.004, 0.02, mat="C_Suede"), 0.028)
-    slim_header(car, HEAD)
+    car.add("Cabin_Roof", panel(lining_.lifted(wave(0.0006, 0.2, 12)), o, (), 0.0015, 0.004, 0.02, mat="C_Nap"), 0.028)
+    slim_header(car, HEAD, mat="C_Nap")
 
 
 def base_border():
@@ -504,9 +505,18 @@ def tub():
     cage = []
     for y, z, lift in ((1.02, -0.02, 0), (0.955, -0.18, 0), (0.915, -0.330, 1), (0.860, -0.425, 1), (0.70, -0.448, 1), (0.30, -0.450, 1), (-0.16, -0.445, 1), (-0.235, -0.40, 0.8), (-0.285, -0.20, 0), (-0.330, 0.08, 0), (-0.375, 0.225, 0), (-0.60, 0.262, 0)):
         side = -0.300 if lift else z
-        cage.append([(x, y, max(z, side) if abs(x) > 0.71 else z) for x in (-0.785, -0.712, -0.690, 0.690, 0.712, 0.785)])
+        w = float(np.interp(-y, (0.330, 0.375, 0.480, 0.600), (0.785, 0.668, 0.612, 0.560)))      # behind the door the shelf ends at the small window's foot: outside it lies the car's shoulder
+        wide = (0.785, 0.712, 0.690) if w > 0.78 else (w, w - 0.012, w - 0.024)
+        cage.append([(x, y, max(z, side) if abs(x) > 0.71 else z) for x in [-k for k in wide] + list(wide[::-1])])
     skin = loft(cage, [0, 0.02, 0.05, 0.05, 0.02, 0], 0.02, (0, 0.3, 0.3), 5)
     car.add("Cabin_Floor", skin.lifted(wave(0.0014, 0.22, 3)).sheet(0.045, "C_Carpet"), 0.06)
+    rows = []                                                                 # beside the shelf, under the shoulder: a dark ledge, or the road shows between shelf and window
+    for y in np.linspace(-0.360, -0.620, 10):
+        w, z = float(np.interp(-y, (0.330, 0.375, 0.480, 0.600), (0.785, 0.668, 0.612, 0.560))), float(np.interp(-y, (0.330, 0.375, 0.600), (0.08, 0.225, 0.262)))
+        rows.append([(w - 0.030, y, z - 0.010), (w + 0.020, y, z - 0.016), (0.780, y, z - 0.070)])
+    ledge = strip(np.array(rows, float), mat="C_Trim")
+    ledge = ledge + ledge.flip().move(0, 0, -0.0010)
+    car.add("Cabin_Cover", ledge + ledge.mirror(0), 0.12)
     for s in (-1, 1):                                                         # mats with a bound edge
         o = rounded([(-0.205, -0.27), (0.195, -0.27), (0.205, 0.15), (0.150, 0.24), (-0.190, 0.24)], [0.05, 0.05, 0.04, 0.06, 0.05])
         P = Plane(frame((s * 0.385, 0.545, -0.4395), (0, 0, 1), (0, 1, 0)), [wave(0.0012, 0.15, 9)])
@@ -707,4 +717,5 @@ if only is None:
         log(f"  {n} in the picture at {look(car, p)}")
     car.slice(x=X, name="new_x", low=(0.35, -0.15), high=(1.45, 0.55))
     car.slice(x=0.0, name="new_0", low=(0.35, -0.25), high=(1.45, 0.55))
-car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")
+keep_in(car)
+car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.45}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")

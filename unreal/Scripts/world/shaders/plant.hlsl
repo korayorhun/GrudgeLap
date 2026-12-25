@@ -13,7 +13,7 @@ float4 mid = Noise.SampleLevel(NoiseSampler, m / 31.0, 2.0);
 float4 broad = Noise.SampleLevel(NoiseSampler, m / 211.0, 2.0);
 float wetGround = lerp(0.36, Plan.SampleLevel(PlanSampler, plan, 1.0).r, inside);
 // July: even the damp ground's grass has begun to turn (a photograph of the park road's verge: red and green equal, blue a third of them).
-float shift = Dryness * (0.80 - 0.60 * wetGround + 0.8 * (mid.r - 0.5)) + 0.16 * (Chance - 0.5) + 0.10 * (Vertex.x - 0.5);
+float shift = Dryness * (0.80 - 0.60 * wetGround + 1.2 * (mid.r - 0.5)) + 0.16 * (Chance - 0.5) + 0.10 * (Vertex.x - 0.5);
 float3 tone = Palette.SampleLevel(PaletteSampler, float2(clamp(Tone.x + shift, 0.008, 0.992), Tone.y), 0.0).rgb;
 // No two blades and no two stands reflect alike.
 float share = 1.0 + 0.30 * (Vertex.x - 0.5) + 0.24 * (Chance - 0.5) + 0.35 * (mid.g - 0.5) + 0.30 * (broad.r - 0.5);

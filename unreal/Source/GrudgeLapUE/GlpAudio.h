@@ -4,24 +4,24 @@
 
 #include "CoreMinimal.h"
 #include "Components/SynthComponent.h"
-#include "grudgelap_physics.h"
+#include "GlpCarNoise.h"
+#include "GlpStructures.h"
+#include "GlpWorldSound.h"
 #include "GlpAudio.generated.h"
 
 /**
- * The car's sound, as the Godot version makes it (EngineAudio, SampledEngine, TyreAudio): the engine rebuilt
- * firing pulse by firing pulse from recordings by the simulation core's DLL (glp_engine_*, the repository's
- * audio/GranularEngine, the same voice Godot plays); the tyres' rolling roar, squeal, howl, skid and gravel loops
- * faded from the speed and the wheels' slip; the V8's overrun pops; the crash recordings; the train's steam loop,
- * mixed in by its distance (the Godot version places it in the world, with Doppler, as it does the drones'
- * engines, which this mix leaves out); and the procedural layers on top (wind, bump thumps, the shifter's clunk,
- * bleeps, the moo, the sign, the cabinet's chime, starter and jingles). Like the original it drives without music.
+ * All that is heard, mixed here in stereo at the engine recordings' 44.1 kHz. The car's sound is made as the Godot
+ * version makes it (EngineAudio, SampledEngine, TyreAudio): the engine rebuilt firing pulse by firing pulse from
+ * recordings by the simulation core's DLL (glp_engine_*, the repository's audio/GranularEngine), the tyres' loops, the
+ * noises no recording carries (GlpCarNoise) and what decks and the roadside answer (GlpStructures). About it lies the
+ * world (GlpWorldSound), on top the procedural layers: thumps, the shifter's clunk, bleeps, the sign, chime, starter, jingles.
  *
- * The recordings are the repository's game/assets/audio, staged beside the binaries by the build (see
- * GrudgeLapUE.Build.cs). Everything is mixed here, mono at the engine recordings' 44.1 kHz (the 22.05 kHz loops
- * are stepped through at their own rate); the engine's mixer resamples to the device. Update runs on the game
- * thread and hands the frame's levels to the audio thread, which owns all the mixing state and the engine voice.
- *
- * For automated checks: -GlpAudioDump=<file.wav> records the mix, -GlpMute keeps the speakers silent meanwhile.
+ * The recordings are the repository's game/assets/audio, staged beside the binaries by the build (GrudgeLapUE.Build.cs).
+ * The loops of 22.05 kHz are stepped through at their own rate, and the engine's mixer resamples the result to the
+ * device. Update runs on the game thread and hands the frame's figures to the audio thread, which owns all the mixing
+ * state and the engine's voice.
+ * For automated checks: -GlpAudioDump=<file.wav> records the mix and, in a .csv beside it, what it was made of; -GlpMute
+ * keeps the speakers silent meanwhile; -GlpAudioOnly=<layers> leaves the others out (GlpSound::Wanted).
  */
 UCLASS()
 class UGlpAudio : public USynthComponent
@@ -43,14 +43,17 @@ public:
 	 */
 	void SetHush(bool bQuiet) { bHush.store(bQuiet, std::memory_order_relaxed); }
 
-	/**
-	 * Takes the frame's simulation state. TrainDistance is the distance in metres from the car to the nearest
-	 * car of the running train (a large value when it does not run); bInterior hears the engine from the driver's seat.
-	 */
-	void Update(const glp_state& State, float TrainDistance, bool bInterior, float DeltaSeconds);
+	/** Takes the frame: the simulation's state and what else decides how it is heard. */
+	void Update(const glp_state& State, const FGlpSoundScene& Scene, float DeltaSeconds);
 
-	/** Whether the train's locomotive is the steam engine of the plain level; the diesel of the photographed country (0.90) is heard by its wheels. */
-	void SetSteamTrain(bool bSteamTrain) { bSteamTrainRuns = bSteamTrain; }
+	/** Whether the train's locomotive is the steam engine of the plain level or the photographed country's diesel (0.90). */
+	void SetSteamTrain(bool bSteamTrain) { World.SetSteam(bSteamTrain); }
+
+	/** The marker posts beside the road, which only the picture has: they throw the car's noise back. Taken with the next session. */
+	void SetPosts(TArray<FVector3f>&& Feet) { Posts = MoveTemp(Feet); }
+
+	/** The storm's next stroke of lightning, in how many seconds and where (FGlpWorldSound::NextStroke): the flash of the thunder that follows. */
+	bool NextStroke(FGlpStrike& Stroke, float& Seconds) const { return World.NextStroke(Stroke, Seconds); }
 
 protected:
 	virtual bool Init(int32& SampleRate) override;
@@ -58,12 +61,15 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	static constexpr int32 TyreLoops = 5;   // road, squeal, howl, skid, gravel
+	static constexpr int32 TyreLoops = FGlpCarNoise::Loops;   // road, squeal, howl, skid, gravel, a wet road's water
 
 	struct FClip
 	{
-		TArray<float> Samples;
+		TArray<float> Samples;   // the channels interleaved: two in the replay's music, one in all else
+		int32 Channels = 1;
 		float Rate = 22050.f;
+
+		int32 Frames() const { return Samples.Num() / Channels; }
 	};
 
 	/**
@@ -76,7 +82,6 @@ private:
 		TArray<FClip> Tyres;
 		TArray<FClip> Pops;
 		TArray<FClip> Crashes;   // crash/crash*.wav
-		FClip Steam;             // train/steam.wav, looped
 		FClip Music;             // the instant replay's tune: the player's replay.wav (MusicFolder), else music/replay.wav
 		~FClips();
 	};
@@ -116,12 +121,9 @@ private:
 		float Load = 0.f;
 		bool bRunning = false;
 		bool bInterior = false;
-		float TyreGain[TyreLoops] = {};
-		float TyrePitch[TyreLoops] = { 1.f, 1.f, 1.f, 1.f, 1.f };
-		float Wind = 0.f;
-		float Rain = 0.f;   // how hard it rains, 0 to 1 (the credit's weather)
-		float TrainLevel = 0.f;
-		bool bSteamTrain = true;
+		FGlpCarNoise::FFrame Car;
+		float Echo = 0.f;      // FGlpStructures::FFound's
+		float EchoGap = 8.f;
 		float Thump = 0.f;
 		bool bCrash = false;    // the burst of noise, when no crash recording is loaded
 		bool bClunk = false;
@@ -131,9 +133,7 @@ private:
 		bool bBleep = false;
 		bool bStarter = false;
 		bool bChime = false;
-		bool bMoo = false;
 		bool bClang = false;
-		float MooPitch = 1.f;
 		EJingle Jingle = EJingle::None;
 		int32 Pop = INDEX_NONE;   // a pop to fire now: clip index
 		float PopPitch = 1.f;
@@ -145,6 +145,7 @@ private:
 	struct FVoice
 	{
 		double Position = 0.0;
+		double Beside = 0.0;   // a second reader half the loop on: what the two differ in is the sound's width
 		float Gain = 0.f;
 	};
 
@@ -157,8 +158,8 @@ private:
 		int32 Bank = 0;   // 0 the pops, 1 the crash recordings
 	};
 
-	static bool LoadClip(const FString& File, FClip& Clip);
-	/** An Ogg Vorbis file (the player's replay tune as the Godot version keeps it), mixed down to one channel. */
+	static bool LoadClip(const FString& File, FClip& Clip, int32 MostChannels = 1);
+	/** An Ogg Vorbis file (the player's replay tune as the Godot version keeps it), its first two channels. */
 	static bool LoadOggClip(const FString& File, FClip& Clip);
 	static FString AudioDirectory();
 
@@ -178,12 +179,10 @@ private:
 	float ChimeSample();
 	float StarterSample(float Noise);
 	float Road(float Noise);
-	float RainHiss(float Noise);
-	float Moo();
 	float Clang(float Noise);
 	float Clunk(float Noise);
-	float TrainClack(float Noise);
 	static float Loop(const FClip& Clip, double& Position, float Step);
+	void Limit(float* Mix, int32 Frames);
 
 	// Game thread.
 	TSharedPtr<const FClips, ESPMode::ThreadSafe> GameClips;
@@ -192,27 +191,37 @@ private:
 	float Rpm = 950.f;
 	float Load = 0.f;
 	float LastLoad = 0.f;
-	float Wind = 0.f;
-	float TrainLevel = 0.f;
-	float TyreRolling = 0.f;
-	float TyreLateral = 0.f;
-	float TyreLongitudinal = 0.f;
-	float TyreGrass = 0.f;
 	float LastCompression[4] = {};
+	bool bWheelsKnown = false;
+	TArray<FVector3f> Posts;
+	FGlpStructures Structures;
+	glp_session HeardSession = 0;
+	bool bWorldHanded = false;
 	TArray<float> PopsPending;   // seconds until each scheduled pop
 	int32 LastPop = INDEX_NONE;
 	int32 LastGear = 0;
 	int32 LastPhase = GLP_PHASE_SELECT_TRANSMISSION;
 	bool bChimePending = false;
+	FString Traced;   // the .csv beside the dump
+
+	// Each has a part for either thread, which share nothing.
+	FGlpCarNoise CarNoise;
+	FGlpWorldSound World;
 
 	// Audio thread.
 	TSharedPtr<const FClips, ESPMode::ThreadSafe> Clips;
 	FFrame Current;
 	TArray<float> EngineBuffer;
+	FGlpDeckEcho DeckEcho;
 	FVoice TyreVoices[TyreLoops];
 	TArray<FOneShot> OneShots;
 	FRandomStream Random{ 7 };
-	float Limiter = 0.f;
+	// The limiter: the mix waits a millisecond and a half in it, so that the gain is down before the peak that needs it.
+	static constexpr int32 LookAhead = 64;
+	float Waiting[2 * LookAhead] = {};
+	float Gains[LookAhead];
+	float Loudest = 0.f;
+	int32 Held = 0, LookAt = 0;
 	float Crash = 0.f, Bleep = 0.f, BleepPhase = 0.f;
 	const TArray<FJingleNote>* SongNotes = nullptr;
 	double SongTime = 0.0;
@@ -220,15 +229,9 @@ private:
 	TArray<FJingleVoice> SongVoices;
 	float ChimeLevel = 0.f, ChimePhase = 0.f;
 	float Starter = 0.f, StarterPhase = 0.f, StarterLp = 0.f;
-	float MooLevel = 0.f, MooPhase = 0.f, MooPitch = 1.f;
 	float ClangLevel = 0.f, ClangPhase = 0.f, ClangPhase2 = 0.f;
-	float TrainClock = 0.f;
 	float ClunkLevel = 0.f, ClunkPhase = 0.f, ClunkLp = 0.f;
-	FVoice SteamVoice;
-	bool bSteam = false;   // the steam loop is loaded and wanted: it stands in for the synthesised clack
-	bool bSteamTrainRuns = true;
-	float WindLp = 0.f, Thump = 0.f, ThumpPhase = 0.f;
-	float RainLp = 0.f, RainLp2 = 0.f;
+	float Thump = 0.f, ThumpPhase = 0.f;
 	double MusicPosition = 0.0;
 	float MusicFade = 0.f;
 	bool bMusicOn = false;
@@ -239,5 +242,8 @@ private:
 	std::atomic<bool> bHush{ false };   // game thread to audio thread
 	float HushGain = 1.f;               // audio thread
 	FCriticalSection DumpLock;
-	TArray<int16> Dump;
+	TArray<int16> Dump;                 // left and right interleaved
+	std::atomic<int32> Dumped{ 0 };     // frames of it, for the .csv's clock
+	double SpentAll = 0.0, SpentMost = 0.0;   // s in OnGenerateAudio
+	int32 Blocks = 0, BlockFrames = 0, SlowBlocks = 0, SlowestBlock = 0;
 };

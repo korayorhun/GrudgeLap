@@ -98,6 +98,10 @@ TArray<FGlpStill> GlpStills::Load(const FString& File)
 			{
 				Still.Settle = FCString::Atof(*Value);
 			}
+			else if (Key == TEXT("exec"))
+			{
+				Value.Replace(TEXT(":"), TEXT(" ")).ParseIntoArray(Still.Commands, TEXT(";"));
+			}
 			else
 			{
 				UE_LOG(LogGlpStills, Warning, TEXT("\"%s\" is not understood"), *Word);

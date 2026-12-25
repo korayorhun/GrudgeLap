@@ -51,7 +51,7 @@ kaynak.
 
 | ![the chase view](docs/images/ue-chase.jpg) | ![the film view](docs/images/ue-film.jpg) |
 |---|---|
-| ![rain](docs/images/ue-rain.jpg) | ![night](docs/images/ue-night.jpg) |
+| ![a thunderstorm at dusk](docs/images/ue-rain.jpg) | ![night](docs/images/ue-night.jpg) |
 | ![the showroom](docs/images/ue-showroom.jpg) | ![in a colour of one's own](docs/images/ue-paint.jpg) |
 
 The name, track and sounds are our own. The ideas come from a game we loved; nothing from it is copied. The cars are

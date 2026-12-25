@@ -274,6 +274,118 @@ def look(car, p, pitch=4.09, fov=50.0):
     return round(960 + f * d[0] / ahead), round(540 - f * up / ahead), round(float(np.linalg.norm(d)), 3)
 
 
+def lip(outline, z=0.0, wide=0.0022, high=0.0009, mat="C_Vent"):
+    """A fine frame along the edge of an inset in a Field's mesh: such an edge is only as straight as the voxels are small, and looked torn."""
+    q = evenly(np.asarray(outline, float), 0.0030, True)
+    k = np.radians(np.arange(0, 360, 36))
+    return sweep(np.c_[q, np.full(len(q), z)], np.stack([wide * np.cos(k), high * np.sin(k)], 1), up=(0, 0, 1), closed=True, mat=mat)
+
+
+def bake_without_thread(self, made, reach, samples, windows=0.0):
+    """The library's _bake(), but the thread takes no light from the leather it lies on: a skin's few points that happened to lie under a stitch turned black, and light leather had dark blots along its
+    seams. The thread takes the value of the leather under it."""
+    from mathutils.kdtree import KDTree
+    held = {}
+    for n, m in made.items():
+        t = np.isin(m["M"], [i for i, name in enumerate(m["names"]) if name == "C_Thread"])
+        if t.any() and not t.all():
+            held[n] = m["T"], m["M"], t
+            m["T"], m["M"] = m["T"][~t], m["M"][~t]
+    library_bake(self, made, reach, samples, windows)
+    for n, (T, M, t) in held.items():
+        m = made[n]
+        m["T"], m["M"] = T, M
+        skin, thread = np.unique(T[~t]), np.unique(T[t])
+        kd = KDTree(len(skin))
+        for i in skin:
+            kd.insert(Vector(m["P"][i]), int(i))
+        kd.balance()
+        m["O"][thread] = m["O"][[kd.find(Vector(p))[1] for p in m["P"][thread]]]
+
+
+library_bake = Cabin._bake
+Cabin._bake = bake_without_thread
+
+
+def outer_skin(car, step=0.008, x=0.96, y=(-0.80, 1.20), z=(-0.42, 0.62)):
+    """The old body's outer skin as points and normals (n, 3): the first front faces that rays from outside meet (above, both sides, ahead, behind), panes included. What lies deeper than its
+    surroundings (the bottom of a shut line, a slot) is left out: things there are meant to be seen."""
+    tri = car.shell.tri
+    tree = BVHTree.FromPolygons(tri.reshape(-1, 3).tolist(), np.arange(len(tri) * 3).reshape(-1, 3).tolist())
+    face = unit(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]))
+    xs, ys, zs = np.arange(-x, x, step), np.arange(*y, step), np.arange(*z, step)
+    P, N = [], []
+    for d, a, b, at in (((0, 0, -1), xs, ys, lambda u, v: (u, v, 0.0)), ((1, 0, -0.25), ys, zs, lambda u, v: (-0.6, u, v)), ((-1, 0, -0.25), ys, zs, lambda u, v: (0.6, u, v)),
+                        ((0, -1, -0.35), xs, zs, lambda u, v: (u, 0.6, v)), ((0, 1, -0.35), xs, zs, lambda u, v: (u, -0.6, v))):
+        d = unit(np.array(d, float))
+        far, who = np.full((len(a), len(b)), np.nan), np.zeros((len(a), len(b)), int)
+        for i, u in enumerate(a):
+            for j, v in enumerate(b):
+                o, gone = np.array(at(u, v)) - 3 * d, 0.0
+                for _ in range(8):
+                    hit = tree.ray_cast(Vector(o), Vector(d))
+                    if hit[0] is None:
+                        break
+                    gone += hit[3]
+                    if face[hit[2]] @ d < 0:
+                        far[i, j], who[i, j] = gone, hit[2]
+                        break
+                    o, gone = np.array(hit[0]) + d * 2e-5, gone + 2e-5
+        q = np.pad(far, 2, constant_values=np.nan)
+        around = np.stack([q[2 + i:q.shape[0] - 2 + i, 2 + j:q.shape[1] - 2 + j] for i in range(-2, 3) for j in range(-2, 3)])
+        with np.errstate(all="ignore"):
+            import warnings
+            warnings.simplefilter("ignore", RuntimeWarning)
+            mid = np.nanmedian(around, 0)
+        ok = ~np.isnan(far) & (far < mid + 0.004)
+        i, j = np.nonzero(ok)
+        P.append(np.array([at(a[k], b[m]) for k, m in zip(i, j)]) - 3 * d + far[ok][:, None] * d)
+        N.append(face[who[ok]])
+    return np.vstack(P), np.vstack(N), tree
+
+
+def keep_in(car, nodes=("Cabin_Roof", "Cabin_Shade", "Cabin_Cover", "Cabin_Floor", "Cabin_Dash"), gap=(0.0030, 0.0012), leave=("C_Rubber", "C_Thread"), reach=0.035, most=0.030):
+    """Nothing of the cabin may come through the old body's skin, or it lies on the roof as a dark scrap for everybody who looks at the car from outside: points beyond the skin, or nearer under it
+    than `gap` (skins, dark sheets), go back under it. Last call before finish()."""
+    from mathutils.kdtree import KDTree
+    P, N, tree = outer_skin(car)
+    kd = KDTree(len(P))
+    for i, p in enumerate(P):
+        kd.insert(Vector(p), i)
+    kd.balance()
+    lo, hi = P.min(0) - 0.05, P.max(0) + 0.05
+    for node in nodes:
+        entry = car.nodes.get(node)
+        if entry is None:
+            continue
+        g_ = gap[1] if node in ("Cabin_Shade", "Cabin_Cover") else gap[0]
+        n, worst, done = 0, 0.0, []
+        for geo in entry["geo"]:
+            free = np.zeros(len(geo.P), bool)
+            under = np.full(len(geo.P), g_)
+            under[geo.T[np.array([m == "C_Frit" for m in geo.names])[geo.M]].ravel()] = 0.0008     # printed on the pane itself, in two sheets that must not fall together
+            keep = np.array([m in leave for m in geo.names])[geo.M]
+            free[geo.T[~keep].ravel()] = True
+            Q = geo.P.copy()
+            for k in np.flatnonzero(free & ((Q > lo) & (Q < hi)).all(1)):
+                p = was = Q[k].copy()
+                for _ in range(3):
+                    _, i, far = kd.find(Vector(p))
+                    s = float((p - P[i]) @ N[i])
+                    if far > reach or s <= -under[k] or s > most:
+                        break
+                    if s > 0.0004 and tree.ray_cast(Vector(p + N[i] * 3e-4), Vector(N[i]), 1.2)[0] is not None:
+                        break                                                 # inside a window, over the belt: not come through
+                    p = p - N[i] * (s + under[k])
+                if p is not was:
+                    n, worst = n + 1, max(worst, float(np.linalg.norm(p - geo.P[k])))
+                    Q[k] = p
+            done.append(geo.like(P=Q))
+        entry["geo"] = done
+        if n:
+            log(f"{node}: {n} points put back under the body's skin (up to {worst * 1000:.1f} mm)")
+
+
 def cover_paint(car, mat="C_Trim", gap=0.004, low=(-0.88, -0.80, -0.56), high=(0.88, 1.02, 0.60), sources=((-0.36, 0.02, 0.35), (0.36, 0.02, 0.35), (0.0, 0.05, 0.20), (0.0, -0.18, 0.36), (0.0, 0.45, 0.33), (-0.36, 0.56, -0.20),
                 (0.36, 0.56, -0.20), (-0.36, 0.40, 0.25), (0.36, 0.40, 0.25)), rays=16000, wide=0.80):
     """Painted metal that can be seen from inside without looking through glass: the same triangles again, `gap` nearer, in a trim's colour. What the trims cover anyway lies behind them."""

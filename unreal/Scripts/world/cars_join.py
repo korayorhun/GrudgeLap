@@ -95,6 +95,49 @@ def drop(doc, blob, rules):
     return gone
 
 
+# Wheels that a model has set wrongly (settle_wheels). inward: metres towards the car's middle, front and rear, for tyres that stood three to five centimetres out of their
+# arches (negative: for wheels sunk deep into them); lock: degrees by which the front wheels were modelled turned: straight ahead they pointed to one side, and rolling they
+# wobbled; calipers: what hangs on the body beside the two front wheels, left and right, and turns back with them.
+WHEELS = {
+    "v8": dict(inward=(-0.008, -0.008), lock=20.0, calipers=("Object_21", "Object_33")),
+    "hothatch": dict(inward=(0.037, 0.044)),
+    "turbohatch": dict(inward=(0.056, 0.051)),
+    "458": dict(inward=(0.018, 0.024)),
+}
+
+
+def settle_wheels(key, doc):
+    said = WHEELS.get(key)
+    if not said:
+        return
+    worlds, parents = world_matrices(doc)
+    names = [n.get("name", "") for n in doc["nodes"]]
+    find = lambda name: next(i for i in worlds if names[i] == name)
+    moves = {}
+    for n in range(4):
+        hub = find(f"Wheel{n}")
+        at, turn = worlds[hub][:3, 3], np.eye(4)
+        if n < 2 and "lock" in said:
+            c, s = np.cos(np.radians(said["lock"])), np.sin(np.radians(said["lock"]))
+            turn[:3, :3] = [[c, 0, s], [0, 1, 0], [-s, 0, c]]
+            turn[:3, 3] = at - turn[:3, :3] @ at
+        slide = np.eye(4)
+        slide[0, 3] = -np.sign(at[0]) * said["inward"][n // 2]
+        moves[hub] = slide
+        for i in doc["nodes"][hub].get("children", []):
+            moves[i] = slide @ turn
+        if n < 2 and "calipers" in said:
+            moves[find(said["calipers"][n])] = slide @ turn
+    new = {i: move @ worlds[i] for i, move in moves.items()}
+    for i, world in new.items():
+        parent = parents.get(i)
+        above = np.eye(4) if parent is None else new.get(parent, worlds[parent])
+        for k in ("translation", "rotation", "scale", "matrix"):
+            doc["nodes"][i].pop(k, None)
+        doc["nodes"][i]["matrix"] = (np.linalg.inv(above) @ world).T.ravel().tolist()
+    print(f"{key}: wheels set {said}")
+
+
 def outside(key, doc, blob):
     """Import/Cars/outside/<key>.glb and .json (car_outside.py: number plates, exhausts, tyres): their rules drop the old parts ("wheels": true: on the wheels alone,
     "triangles": a part of exactly so many); a top node Wheel<n>_<what> hangs on that wheel, any other on the body."""
@@ -126,6 +169,7 @@ def join(key):
         sys.exit(f"{key}: top nodes with names the game does not know: {strange}")
     gone = drop(doc, blob, said.get("drop", []))
     outside(key, doc, blob)
+    settle_wheels(key, doc)
     model = next(i for i, n in enumerate(doc["nodes"]) if n.get("name") == "CarModel")
     replaced = {names[i] for i in tops}
     out = {n for n in ("Steering", "Eye") if n in replaced} | ({"Mirror", "MirrorHung"} if "Mirror" in replaced else set()) | ({"Dials"} if said.get("needles") else set())

@@ -4360,6 +4360,70 @@ grey and a thin rim lie on the picture itself, the gear between them, the warnin
 - The start is faster: the project names its thirty plugins instead of loading every one the engine switches on by itself.
 - The meters behind the picture: `-GlpStills=<list>` photographs a list of views in one hidden start (eye, target, field of view, hour, weather, car, orbit).
 
+### A voice for the country, weather that is weather, and the critics' first round (0.91.0)
+
+Two things at once: what 0.90.0 had left out (the world's sound, the thunderstorm, the last cabins), and a first round of repairs after six critics held 0.90.0's
+own pictures against photographs, each with a different eye (light, the player's view, land, road, cars, cabins), and a judge looked at their findings again.
+
+**Sound that has a place** (`GlpWorldSound`, `GlpCarNoise`, `GlpStructures`, `GlpSoundTools`; T8 to T11). The mix is stereo. Other cars, the train and the cows are heard
+from their own side, fainter with distance and duller with the air between, and change their pitch as they pass (Doppler from the true speeds). The traffic's engines are the same
+banks as the cars', rendered into files beforehand (`tools/make-traffic-engines.py`): asked for during the drive, the simulation's library held one block of the mix up for 3.4 s.
+Birds by day, frogs and insects at night, the rain on the roof and outside, the wiper's beat with the blade that is drawn, water under the tyres, the whine of the
+gears, the pump of the anti-lock brakes. Bridges give back an echo as long as the car is under them, a deck's joints knock. Thunder follows its lightning after the time the sound needs.
+Every level was set by measurement; nobody has listened to it by ear yet.
+
+**The thunderstorm** (`GlpStorm`, `sky_bolt.py`, `dress.py` `bolt`; T12). The storm's clock belongs to the sound, so that flash and thunder belong together. A stroke has two to five return strokes
+a twentieth of a second apart and a glow between them; the channel is broken up like the real one, with branches that only the first return stroke lights. For a third of a second it borrows the
+hour's directional light, which under a deck of rain is weak and throws no shadow anybody misses; a second shadowed light would want its own shadow maps. The deck lights up from
+within round the channel (the dome's `Flash`). The channel is a row of rods, at least a pixel and a half wide. It stayed invisible at first, for two reasons: a render state made anew keeps the
+bounds it finds, and those were still the resting rod's, five kilometres under the land; and the engine's `SmoothStep` gives nought everywhere when its edges fall, so that the cloud that should
+hide only the channel's top hid all of it. `-GlpStroke=<metres>,<degrees>,<s>` holds a stroke for a picture, and the log says how many pieces were laid.
+
+**Rain.** The haze under a rain deck is that of 12 km of sight instead of 43, so that the range is a grey outline and each row of trees paler than the last; the picture is half a stop
+brighter. Nine thousand thin threads in place of 4,800 needles. A drop on the windscreen is a small wide-angle lens: it shows the scene upside down, dark land above and sky below, never the
+car's own frame. Water stands where a road holds it: in the wheels' paths and before the shoulder, in hollows first, its shore broken by the stones (a mask that came
+again every nine metres had lain across the road like the rungs of a ladder); between the puddles the stones keep their relief under the film. The cars are wet too: beads on the coat, the
+dust washed down, rubber and plastic dark and shining.
+
+**Low sun, dusk, night.** The engine's own air was the wrong colour in front of a photographed sky (a sand-brown range at dusk, a black one at night). Those hours now take the height fog in the colour of the
+sky behind the range (`sky_photo.py range`: the photograph 5 to 10 degrees up where the mountains stand; the whole ring of the horizon held the glow round the sun and laid cream before them). At dusk the sun is a little weaker and less red, or the road was one sheet of sand. At night: a main beam that dips for oncoming cars and in the rain;
+asphalt and shoulder send a part of the beam back to the lamps, as rough stone does (0.003 cd per lux and m2 in a lobe of 9 degrees), so that the road ahead is the best-lit thing in the
+picture and not the grass; more moonlight; shadows lifted as by day. A summer noon has whites again (`Highlights`): clouds and fresh lines reach 240 of 255.
+
+**The road.** The two forks have true gores with their painted edges, bridges join their approaches without a step, no grass and no stones lie on a deck. The critics' word for the asphalt was
+brushed felt: close to the eye the map from the air gives way to the scan from the ground, and it did so only under 12 mm a pixel; from the camera behind the car it is 11. The change now lies between 12 and
+48 mm. The road's maps were also made again: they were older than their own script. The lane joint is straight and sealed only here and there, bitumen that has bled up ends along the stones. One
+gravel up to the asphalt's rim in place of a pale band. A deeper yellow. The shoulder is the owner's dark burnt orange again: in 0.90 it had come out paler and sandier than in 0.81 (173, 122, 80
+on the screen against 144, 85, 45).
+
+**The land.** The one gravel scan of the verge, the yards and the ruts leaned to one corner by some thirty degrees (the mean of its normal map): level ground took three times its share of a low
+sun from one side and almost none from the other, a cream wedge beside the road at dusk and a black strip at sunrise. The maps are centred now (`ground_maps.py`, `buildings_textures.py`). Beside the road the plan had asked for three quarters green grass where the valley has a third; straw and green now lie in drifts. Power lines run on into the distance. The
+sagebrush is lighter where the sun shines through it, barley stands in darker rows. A sign's face had the roughness of the paint it was scanned as (0.52), and
+with a low sun behind the player the word on it drowned in sheen; sheeting is beads under a clear, glossy film (0.16 now).
+
+**The cars.**
+
+- All ten cabins are made anew now; the 458, the Mercedes and the Golf R32 are the new ones.
+- What the chase view looks at (`car_outside.py`, `car_plates.py`, `car_lamps.py`, `car_rims.py`): number plates from the cars' own countries with made-up numbers, tail lamps with ribs, chambers and reflectors that light
+  with the brake, exhausts with a rolled lip and soot inside, tyre walls with ribs, brake discs behind the spokes. The Testarossa's and the BRZ's red lenses are wound towards the car's inside and
+  were not drawn from behind; the McLaren's lamp was wired to its side markers.
+- A driver sits at the wheel, seen from outside (`driver.py`).
+- Some cars had red patches where a model mixes meshes with and without vertex colours: the engine fills the gap with (1, 0, 0, 1). The preparation gives every surface of a mesh colours, or none.
+- Wheels (`cars_join.py`, `settle_wheels`): the McLaren's front wheels were modelled turned by 20 degrees, so that they pointed aside on the straight and wobbled as they rolled; the tyres of the 205, the
+  Golf and the 458 stood 1 to 5 cm out of their arches.
+- Straight through the wheel houses the sunlit road shone from the other side: a dark sheet in the car's middle closes them.
+
+**The view.** The camera behind the car no longer falls back with speed (12.9 m behind at 118 km/h became 8.5). The film view has a film camera's shutter: the road streaks, the car stays sharp. The motion blur's dots at moving
+edges are closed by the engine's second pass. The score stands under the clock and messages are small and white, so that signs and barns are seen. In the showroom the car stands clear of the gantry, and
+the side that lies in the shade gets a photographer's reflector.
+
+**Under the game.**
+
+- *A crash of the engine.* Twice in some hundreds of runs the picture's thread crashed waiting for the task that works out what is in whose view (`FSceneInstanceCullingQuery::GetResult`), on a
+  processor busy with other things. That work is done by the thread itself now (`r.SceneCulling.Async.*`).
+- *Leaving.* The game ends its process as soon as its settings and the driver's results are written; the engine's own end took seconds on a busy machine.
+- Stills take console commands (`exec=`), so that one start compares seven settings.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

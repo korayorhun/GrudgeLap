@@ -16,14 +16,14 @@ DEFINE_LOG_CATEGORY_STATIC(LogGlpAudio, Log, All);
 
 namespace
 {
-	// The engine voice renders at its recordings' rate; the loops and the synthesis (22.05 kHz in Godot) follow.
-	constexpr int32 MixRate = 44100;
+	using GlpSound::MixRate;
+	using GlpSound::Clamp01;
+	using GlpSound::OnePole;
 
-	// TyreAudio's loops, in the order of FFrame.TyreGain.
-	const TCHAR* TyreFiles[] = { TEXT("tyres/road.wav"), TEXT("tyres/squeal.wav"), TEXT("tyres/squeal_hard.wav"), TEXT("tyres/skid.wav"), TEXT("tyres/gravel.wav") };
+	// TyreAudio's loops, in the order of FGlpCarNoise::ELoop.
+	const TCHAR* TyreFiles[] = { TEXT("tyres/road.wav"), TEXT("tyres/squeal.wav"), TEXT("tyres/squeal_hard.wav"), TEXT("tyres/skid.wav"), TEXT("tyres/gravel.wav"), TEXT("traffic/spray.wav") };
 	const TCHAR* PopFiles[] = { TEXT("v8/pop1.wav"), TEXT("v8/pop2.wav"), TEXT("v8/pop3.wav"), TEXT("v8/pop4.wav"), TEXT("v8/pop5.wav"), TEXT("v8/crackle.wav") };
 	const TCHAR* CrashFiles[] = { TEXT("crash/crash1.wav"), TEXT("crash/crash2.wav"), TEXT("crash/crash3.wav") };
-	const TCHAR* SteamFile = TEXT("train/steam.wav");
 	// The replay's music plays alone (the engine is silent in the replay): -5 dB, as the Godot version's ReplayMusicDb;
 	// it fades out over a third of a second when the replay ends or is skipped.
 	constexpr float MusicGain = 0.56f;
@@ -34,32 +34,15 @@ namespace
 	constexpr float LoopVolume = 0.9f;
 	constexpr float PopLevel = 0.398f;
 	constexpr float CrashLevel = 0.891f;   // the crash takes' player at -1 dB
-	constexpr float SteamLevel = 0.5f;     // the steam loop when the train is on top of the car
 	constexpr float SynthVolume = 0.8f;
 	constexpr float SynthLevel = 0.501f;
 	constexpr float Ceiling = 0.944f;
 
-	// The wind's one-pole low-pass at the 450 Hz of Godot's (0.12 per sample at 22.05 kHz). The noise spreads over
-	// twice Godot's band here, so the filtered wind comes out 3 dB quieter: its level makes up for that.
-	const float WindFollow = 1.f - FMath::Exp(-UE_TWO_PI * 450.f / MixRate);
 	// The clunk's click: the one-pole at 1.5 kHz of Godot's (0.35 per sample at 22.05 kHz).
-	const float ClunkFollow = 1.f - FMath::Exp(-UE_TWO_PI * 1510.f / MixRate);
-	const float WindLevel = 2.6f * UE_SQRT_2;
+	const float ClunkFollow = OnePole(1510.f);
 
 	// The voices of the jingles (EngineAudio.Brass and the rest).
 	constexpr int32 Brass = 0, Lead = 1, Bass = 2, Hat = 3, Snare = 4;
-
-	float Clamp01(float Value)
-	{
-		return FMath::Clamp(Value, 0.f, 1.f);
-	}
-
-	/** Fast attack, slower release (TyreAudio.Follow). */
-	void Follow(float& Value, float Target, float DeltaSeconds, float Attack, float Release)
-	{
-		const float Rate = Target > Value ? Attack : Release;
-		Value += (Target - Value) * Clamp01(DeltaSeconds * Rate);
-	}
 
 	bool Event(const glp_state& State, int32 Event)
 	{
@@ -73,14 +56,18 @@ UGlpAudio::UGlpAudio(const FObjectInitializer& ObjectInitializer)
 	bAutoActivate = true;
 	bAllowSpatialization = false;
 	bIsUISound = false;
-	NumChannels = 1;
+	NumChannels = 2;
+	for (float& Gain : Gains)
+	{
+		Gain = 1.f;
+	}
 }
 
 bool UGlpAudio::Init(int32& SampleRate)
 {
 	// The engine's recordings are 44.1 kHz; the mixer resamples the result to the device's rate.
 	SampleRate = MixRate;
-	NumChannels = 1;
+	NumChannels = 2;
 	FParse::Value(FCommandLine::Get(), TEXT("GlpAudioDump="), DumpFile);
 	bMute = FParse::Param(FCommandLine::Get(), TEXT("GlpMute"));
 	return true;
@@ -93,7 +80,7 @@ void UGlpAudio::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		return;
 	}
-	// A plain RIFF file: 16-bit mono PCM at the mix rate.
+	// A plain RIFF file: 16-bit stereo PCM at the mix rate.
 	FScopeLock Lock(&DumpLock);
 	TArray<uint8> Bytes;
 	auto Put32 = [&Bytes](uint32 Value) { Bytes.Append(reinterpret_cast<const uint8*>(&Value), 4); };
@@ -104,17 +91,24 @@ void UGlpAudio::EndPlay(const EEndPlayReason::Type Reason)
 	Bytes.Append(reinterpret_cast<const uint8*>("WAVEfmt "), 8);
 	Put32(16);
 	Put16(1);
-	Put16(1);
-	Put32(MixRate);
-	Put32(MixRate * 2);
 	Put16(2);
+	Put32(MixRate);
+	Put32(MixRate * 4);
+	Put16(4);
 	Put16(16);
 	Bytes.Append(reinterpret_cast<const uint8*>("data"), 4);
 	Put32(DataBytes);
 	Bytes.Append(reinterpret_cast<const uint8*>(Dump.GetData()), DataBytes);
 	if (FFileHelper::SaveArrayToFile(Bytes, *DumpFile))
 	{
-		UE_LOG(LogGlpAudio, Log, TEXT("mix recorded: %s (%.1f s)"), *DumpFile, Dump.Num() / static_cast<float>(MixRate));
+		UE_LOG(LogGlpAudio, Log, TEXT("mix recorded: %s (%.1f s)"), *DumpFile, Dump.Num() / (2.f * MixRate));
+	}
+	FFileHelper::SaveStringToFile(Traced, *FPaths::ChangeExtension(DumpFile, TEXT("csv")));
+	if (Blocks > 0)
+	{
+		const double Block = static_cast<double>(BlockFrames) / MixRate;
+		UE_LOG(LogGlpAudio, Log, TEXT("mix: %d blocks of %d frames, %.0f us each (%.1f %% of their time), %d over a third of it, the longest %.0f us at %.1f s"), Blocks, BlockFrames,
+			SpentAll / Blocks * 1e6, SpentAll / Blocks / Block * 100.0, SlowBlocks, SpentMost * 1e6, SlowestBlock * Block);
 	}
 }
 
@@ -135,9 +129,9 @@ FString UGlpAudio::AudioDirectory()
 	return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT("game"), TEXT("assets"), TEXT("audio")));
 }
 
-bool UGlpAudio::LoadClip(const FString& File, FClip& Clip)
+bool UGlpAudio::LoadClip(const FString& File, FClip& Clip, int32 MostChannels)
 {
-	// A minimal RIFF reader for the repository's recordings: PCM 16-bit or float 32-bit, the first channel.
+	// A minimal RIFF reader for the repository's recordings: PCM 16-bit or float 32-bit, the first channel or two.
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *File, FILEREAD_Silent) || Bytes.Num() < 12 || FMemory::Memcmp(Bytes.GetData(), "RIFF", 4) != 0 || FMemory::Memcmp(Bytes.GetData() + 8, "WAVE", 4) != 0)
 	{
@@ -165,11 +159,12 @@ bool UGlpAudio::LoadClip(const FString& File, FClip& Clip)
 		else if (FMemory::Memcmp(Bytes.GetData() + At, "data", 4) == 0)
 		{
 			const int32 Stride = Channels * Bits / 8;
-			const int32 Frames = Stride > 0 ? Size / Stride : 0;
-			Clip.Samples.SetNumUninitialized(Frames);
-			for (int32 i = 0; i < Frames; i++)
+			Clip.Channels = FMath::Min(Channels, MostChannels);
+			const int32 Count = Stride > 0 ? Size / Stride * Clip.Channels : 0;
+			Clip.Samples.SetNumUninitialized(Count);
+			for (int32 i = 0; i < Count; i++)
 			{
-				const int32 Sample = Body + i * Stride;
+				const int32 Sample = Body + i / Clip.Channels * Stride + i % Clip.Channels * (Bits / 8);
 				if (Format == 1 && Bits == 16)
 				{
 					Clip.Samples[i] = static_cast<int16>(U16(Sample)) / 32768.f;
@@ -188,7 +183,7 @@ bool UGlpAudio::LoadClip(const FString& File, FClip& Clip)
 					return false;
 				}
 			}
-			return Clip.Samples.Num() > 1;
+			return Clip.Frames() > 1;
 		}
 		At = Body + Size + (Size & 1);
 	}
@@ -200,7 +195,7 @@ bool UGlpAudio::LoadOggClip(const FString& File, FClip& Clip)
 {
 	// The Godot version stores the tune the player chose as music/replay.ogg (0.70), whatever it was given; this version
 	// looked for replay.wav only and played its own tune instead (the engine review, 8 November 2026). The engine's own
-	// Vorbis decoder reads the file; the mix here is mono, so the channels are averaged rather than the first one kept.
+	// Vorbis decoder reads the file.
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *File, FILEREAD_Silent) || Bytes.Num() < 4 || FMemory::Memcmp(Bytes.GetData(), "OggS", 4) != 0)
 	{
@@ -222,15 +217,11 @@ bool UGlpAudio::LoadOggClip(const FString& File, FClip& Clip)
 	const int32 Frames = Pcm.Num() / (static_cast<int32>(sizeof(int16)) * Channels);
 	const int16* Samples = reinterpret_cast<const int16*>(Pcm.GetData());
 	Clip.Rate = static_cast<float>(Quality.SampleRate);
-	Clip.Samples.SetNumUninitialized(Frames);
-	for (int32 i = 0; i < Frames; i++)
+	Clip.Channels = FMath::Min(Channels, 2);
+	Clip.Samples.SetNumUninitialized(Frames * Clip.Channels);
+	for (int32 i = 0; i < Clip.Samples.Num(); i++)
 	{
-		float Sum = 0.f;
-		for (int32 c = 0; c < Channels; c++)
-		{
-			Sum += Samples[i * Channels + c];
-		}
-		Clip.Samples[i] = Sum / (32768.f * Channels);
+		Clip.Samples[i] = Samples[i / Clip.Channels * Channels + i % Clip.Channels] / 32768.f;
 	}
 	return Frames > 1;
 #else
@@ -258,26 +249,12 @@ void UGlpAudio::SetCar(int32 Style)
 	}
 	LoadedStyle = Style;
 	const FString Directory = AudioDirectory();
+	World.Load(Directory);
 	TSharedPtr<FClips, ESPMode::ThreadSafe> Loaded = MakeShared<FClips, ESPMode::ThreadSafe>();
-	// SampledEngine.Load: the grain banks of the car's engine, by its body style (CarStyle: the twelve, the V8, the
-	// hot hatch's four, the rally hatch's turbo four on the "turbohatch" recordings, the V6 hatch's six, the saloon's and
-	// the estate's fours, the fleet saloon's diesel four on the "diesel4" recordings; then the five of cars13 on their
-	// own banks since cars13 stage 2: the 458's flat-plane V8 on "v8flat", the Bravo HGT's five on "inline5" (cut as
-	// "five", renamed since --car=five names the Delta), the Bravo 1.6's sixteen-valve four on "four16v", the Leon
-	// Cupra's turbo four on "tsi4", the BRZ's boxer four on "boxer4"), with the cylinders that turn revs into firing
-	// pulses: EngineSpec.SoundFolder and Cylinders of physics/Vehicle/EngineModel.cs. Keep this table in step with the catalogue; it is not built or run here.
-	struct FEngineBank { const TCHAR* Folder; int32 Cylinders; };
-	static const FEngineBank EngineBanks[] = { { TEXT("flat12"), 12 }, { TEXT("v8"), 8 }, { TEXT("hothatch"), 4 }, { TEXT("turbohatch"), 4 }, { TEXT("v6"), 6 },
-		{ TEXT("saloon"), 4 }, { TEXT("estate"), 4 }, { TEXT("diesel4"), 4 },
-		{ TEXT("v8flat"), 8 }, { TEXT("inline5"), 5 }, { TEXT("four16v"), 4 }, { TEXT("tsi4"), 4 }, { TEXT("boxer4"), 4 },
-		// The Clio II 1.6 16V (0.33.0): the Bravo 1.6's sixteen-valve four banks until a recording of its K4M is found
-		// (EngineSpec.ClioSixteen); without this row the clamp gave it the BRZ's boxer.
-		{ TEXT("four16v"), 4 } };
-	const int32 Car = FMath::Clamp(Style, 0, (int32)UE_ARRAY_COUNT(EngineBanks) - 1);
-	const FEngineBank& Bank = EngineBanks[Car];
+	const int32 Car = FMath::Max(Style, 0);
 	if (const FGlpLibrary* Library = FGlpLibrary::Get())
 	{
-		const FString Banks = FPaths::Combine(Directory, Bank.Folder);
+		const FString Banks = FPaths::Combine(Directory, GlpSound::EngineFolder(Car));
 		// By the car, not the folder alone (glp_engine_create_for_car, cars13): a car playing another's banks, as the
 		// five of cars13 did until their own landed, is still voiced and trimmed as itself. CarStyle's values are the catalogue's indices (glp_car_spec.style, GlpGame).
 		Loaded->Engine = Library->EngineCreateForCar(TCHAR_TO_UTF8(*Banks), Car);
@@ -316,10 +293,8 @@ void UGlpAudio::SetCar(int32 Style)
 			Loaded->Crashes.Add(MoveTemp(Clip));
 		}
 	}
-	LoadClip(FPaths::Combine(Directory, SteamFile), Loaded->Steam);
 	// The instant replay's music (as the Godot version's EngineAudio): the player's own replay.wav first, from this
-	// version's music folder or the Godot version's (one file serves both), else the game's own tune. Only the first
-	// channel of a WAV file is read (PCM 16-bit or float), as for every recording here.
+	// version's music folder or the Godot version's (one file serves both), else the game's own tune.
 	// The Godot version keeps the player's tune as replay.ogg since 0.70 (replay.wav before), so both are looked for.
 	const FString GodotMusic = FPaths::Combine(FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")), TEXT("Godot"), TEXT("app_userdata"), TEXT("GrudgeLap"), TEXT("music"));
 	const FString Repository = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT(".."), TEXT("game"), TEXT("assets"), TEXT("audio"), TEXT("music"), TEXT("replay.wav")));
@@ -328,13 +303,13 @@ void UGlpAudio::SetCar(int32 Style)
 		FPaths::Combine(Directory, TEXT("music"), TEXT("replay.wav")), Repository })
 	{
 		const bool bOgg = File.EndsWith(TEXT(".ogg"));
-		if (IFileManager::Get().FileExists(*File) && (bOgg ? LoadOggClip(File, Loaded->Music) : LoadClip(File, Loaded->Music)))
+		if (IFileManager::Get().FileExists(*File) && (bOgg ? LoadOggClip(File, Loaded->Music) : LoadClip(File, Loaded->Music, 2)))
 		{
-			UE_LOG(LogGlpAudio, Log, TEXT("replay music: %s (%.1f s)"), *File, Loaded->Music.Samples.Num() / FMath::Max(Loaded->Music.Rate, 1.f));
+			UE_LOG(LogGlpAudio, Log, TEXT("replay music: %s (%.1f s)"), *File, Loaded->Music.Frames() / FMath::Max(Loaded->Music.Rate, 1.f));
 			break;
 		}
 	}
-	UE_LOG(LogGlpAudio, Log, TEXT("recordings from %s: engine %s, %d tyre loops, %d pops, %d crashes, steam %s"), *Directory, Loaded->Engine != 0 ? TEXT("loaded") : TEXT("missing"), Loaded->Tyres.Num(), Loaded->Pops.Num(), Loaded->Crashes.Num(), Loaded->Steam.Samples.Num() > 1 ? TEXT("loaded") : TEXT("missing"));
+	UE_LOG(LogGlpAudio, Log, TEXT("recordings from %s: engine %s, %d tyre loops, %d pops, %d crashes"), *Directory, Loaded->Engine != 0 ? TEXT("loaded") : TEXT("missing"), Loaded->Tyres.Num(), Loaded->Pops.Num(), Loaded->Crashes.Num());
 	GameClips = Loaded;
 	PopsPending.Reset();
 	SynthCommand([this, Loaded]()
@@ -349,11 +324,17 @@ void UGlpAudio::Chime()
 	bChimePending = true;
 }
 
-void UGlpAudio::Update(const glp_state& State, float TrainDistance, bool bInterior, float DeltaSeconds)
+void UGlpAudio::Update(const glp_state& State, const FGlpSoundScene& Scene, float DeltaSeconds)
 {
 	if (!GameClips || DeltaSeconds <= 0.f)
 	{
 		return;
+	}
+	if (Scene.Session != HeardSession && Scene.Library)
+	{
+		HeardSession = Scene.Session;
+		World.Begin(Scene);
+		Structures.Begin(*Scene.Library, Scene.Session, Posts);
 	}
 	FFrame Frame;
 	Frame.bChime = bChimePending;
@@ -378,47 +359,46 @@ void UGlpAudio::Update(const glp_state& State, float TrainDistance, bool bInteri
 	}
 	LastPhase = State.phase;
 
-	// EngineAudio.Update: the smoothed engine state the voice follows.
-	// The instant replay has no engine (EngineAudio): the simulation holds its last revs through it.
-	const bool bRunning = State.engine_running != 0 && State.phase != GLP_PHASE_REPLAY;
+	// EngineAudio.Update: the smoothed engine state the voice follows. The simulation holds the car's last revs, slips and
+	// speed through the instant replay and after the credit; only a car that is being driven is heard.
+	const bool bLive = State.phase == GLP_PHASE_START_ENGINE || State.phase == GLP_PHASE_DRIVING;
+	const bool bRunning = State.engine_running != 0 && bLive;
 	Rpm += (FMath::Max(State.rpm, 0.f) - Rpm) * Clamp01(DeltaSeconds * 12.f);
-	const float NewLoad = Clamp01(State.engine_torque / 500.f);
-	Load += (NewLoad - Load) * Clamp01(DeltaSeconds * 8.f);
+	// The load by the car's own torque: by the twelve's, a small engine at full throttle sounded as if it coasted.
+	const float NewLoad = Clamp01(State.engine_torque / (0.9f * FGlpCarNoise::Car(Scene.Car.style).Torque));
+	Load += (NewLoad - Load) * Clamp01(DeltaSeconds * 16.f);
 	Frame.Rpm = Rpm;
 	Frame.Load = Load;
 	Frame.bRunning = bRunning;
-	Frame.bInterior = bInterior;
+	Frame.bInterior = Scene.bInside;
 
 	Frame.bBleep = Event(State, GLP_EVENT_CHECKPOINT_PASSED) || Event(State, GLP_EVENT_LAP_COMPLETED);
 	Frame.bStarter = Event(State, GLP_EVENT_ENGINE_STARTED);
 	Frame.bClang = Event(State, GLP_EVENT_SIGN_HIT);
-	if (Event(State, GLP_EVENT_COW_HIT))
-	{
-		Frame.bMoo = true;
-		Frame.MooPitch = 0.9f + 0.2f * GameRandom.FRand();
-	}
-	// The train is heard when it runs within a couple of hundred metres.
-	TrainLevel += (Clamp01(1.f - TrainDistance / 260.f) - TrainLevel) * Clamp01(DeltaSeconds * 3.f);
-	Frame.TrainLevel = TrainLevel;
-	Frame.bSteamTrain = bSteamTrainRuns;
-
-	// Wind grows with speed and only matters above town speeds (the tyres' roar is a recording, below).
-	const float Speed = FMath::Abs(State.speed);
-	Wind += (FMath::Pow(Clamp01((Speed - 12.f) / 70.f), 2.f) - Wind) * Clamp01(DeltaSeconds * 3.f);
-	Frame.Wind = Wind;
-	Frame.Rain = State.weather == GLP_WEATHER_RAIN ? 1.f : 0.f;
 	// A sudden change of suspension travel is a bump: a low thump, louder for a harder hit.
 	float Jolt = 0.f;
 	for (int32 i = 0; i < 4; i++)
 	{
 		const float Compression = State.wheel_contact[i] ? State.wheel_compression[i] : 0.f;
-		Jolt = FMath::Max(Jolt, FMath::Abs(Compression - LastCompression[i]) / DeltaSeconds);
+		Jolt = FMath::Max(Jolt, bWheelsKnown ? FMath::Abs(Compression - LastCompression[i]) / DeltaSeconds : 0.f);
 		LastCompression[i] = Compression;
 	}
-	if (Jolt > 0.8f)
+	// A car that has just been put down on the road did not fall on it.
+	bWheelsKnown = bLive;
+	if (Jolt > 0.8f && bLive)
 	{
 		Frame.Thump = Clamp01((Jolt - 0.8f) / 2.5f);
 	}
+	// What the car goes under, over and past.
+	FGlpStructures::FFound Found;
+	Structures.Find(State, Scene.Car, Found);
+	Frame.Thump = FMath::Max(Frame.Thump, bLive ? Found.Joint : 0.f);
+	Frame.Echo = bLive ? Found.Echo : 0.f;
+	Frame.EchoGap = Found.Gap;
+	Frame.Car.Passing = Found.Passing;
+	Frame.Car.PassGap = Found.PassGap;
+	Frame.Car.PassSide = Found.PassSide;
+	CarNoise.Read(State, Scene.Car, bLive, Scene.bInside, DeltaSeconds, Frame.Car);
 
 	// Sport exhaust: lifting off at high revs sets off two to four pops over the next half second.
 	const FClips& Set = *GameClips;
@@ -431,6 +411,10 @@ void UGlpAudio::Update(const glp_state& State, float TrainDistance, bool bInteri
 			PopsPending.Add(At);
 			At += 0.08f + 0.16f * GameRandom.FRand();
 		}
+	}
+	if (!bRunning)
+	{
+		PopsPending.Reset();
 	}
 	for (int32 i = PopsPending.Num() - 1; i >= 0; i--)
 	{
@@ -471,6 +455,19 @@ void UGlpAudio::Update(const glp_state& State, float TrainDistance, bool bInteri
 		}
 		Frame.Thump = 1.f;
 	}
+	else if (Event(State, GLP_EVENT_KNOCKED))
+	{
+		// A knock the car survives (EngineAudio.Knock): a crash's recording higher and quieter the lighter it was, on a
+		// thump; a cow gives and leaves the thump alone.
+		const float Hard = Clamp01(State.knock_speed / 13.f);
+		Frame.Thump = FMath::Max(Frame.Thump, 0.35f + 0.65f * Hard);
+		if (State.knock_kind != GLP_KNOCK_COW && !Set.Crashes.IsEmpty())
+		{
+			Frame.CrashTake = GameRandom.RandRange(0, Set.Crashes.Num() - 1);
+			Frame.CrashPitch = FMath::Lerp(1.25f, 1.f, Hard);
+			Frame.CrashGain = GlpSound::FromDb(FMath::Lerp(-18.f, -3.f, Hard));
+		}
+	}
 	// The shifter: a clunk on every change of gear while the car is driven (the automatic's too).
 	if (State.gear != LastGear && State.phase == GLP_PHASE_DRIVING && bRunning)
 	{
@@ -478,49 +475,32 @@ void UGlpAudio::Update(const glp_state& State, float TrainDistance, bool bInteri
 	}
 	LastGear = State.gear;
 
-	// TyreAudio.Update: slip angles beyond about four degrees and slip ratios beyond fifteen percent are audible.
-	float Lateral = 0.f, Longitudinal = 0.f, OffRoad = 0.f;
-	int32 OnRoad = 0;
-	for (int32 i = 0; i < 4; i++)
+	FGlpWorldSound::FFrame About;
+	const bool bWorld = World.Update(State, Scene, Found.bCovered, DeltaSeconds, About);
+	if (!DumpFile.IsEmpty())
 	{
-		if (!State.wheel_contact[i])
+		if (Traced.IsEmpty())
 		{
-			continue;
+			Traced = FString::Printf(TEXT("time,phase,speed,rpm,load,inside,roll,squeal,howl,scrub,gravel,abs,echo,gap,passing,covered,thump,%s\n"), FGlpWorldSound::TraceHead());
 		}
-		if (State.wheel_surface[i] == GLP_SURFACE_ROAD)
-		{
-			OnRoad++;
-			Lateral = FMath::Max(Lateral, Clamp01((FMath::Abs(State.wheel_slip_angle[i]) - 0.07f) / 0.22f));
-			Longitudinal = FMath::Max(Longitudinal, Clamp01((FMath::Abs(State.wheel_slip_ratio[i]) - 0.15f) / 0.6f));
-		}
-		else
-		{
-			OffRoad = 1.f;
-		}
+		const FGlpCarNoise::FFrame& Car = Frame.Car;
+		Traced += FString::Printf(TEXT("%.3f,%d,%.1f,%.0f,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.1f,%.2f,%d,%.2f,%s\n"), Dumped.load(std::memory_order_relaxed) / static_cast<float>(MixRate), State.phase, State.speed, Rpm, Load,
+			Scene.bInside ? 1 : 0, Car.Level[0], Car.Level[1], Car.Level[2], Car.Level[3], Car.Level[4], Car.Abs, Frame.Echo, Frame.EchoGap, Car.Passing, Found.bCovered ? 1 : 0, Frame.Thump, *World.Trace(About));
 	}
-	const float SpeedFactor = Clamp01((Speed - 2.5f) / 8.f);
-	Follow(TyreLateral, Lateral * SpeedFactor, DeltaSeconds, 14.f, 5.f);
-	Follow(TyreLongitudinal, Longitudinal * SpeedFactor, DeltaSeconds, 20.f, 6.f);
-	Follow(TyreGrass, OffRoad * Clamp01(Speed / 6.f), DeltaSeconds, 6.f, 4.f);
-	Follow(TyreRolling, FMath::Pow(Clamp01((Speed - 1.f) / 45.f), 1.1f) * OnRoad / 4.f, DeltaSeconds, 4.f, 4.f);
-	// The tread's roar, its pitch rising with the speed (recorded at about motorway speed); the cornering loop,
-	// pitched up as the slide deepens; the howl joins at big angles; the screech follows the speed of the rubber
-	// over the road; gravel off the asphalt.
-	Frame.TyreGain[0] = LoopVolume * TyreRolling * 0.55f;
-	Frame.TyrePitch[0] = 0.75f + 0.5f * Clamp01(Speed / 50.f);
-	Frame.TyreGain[1] = LoopVolume * TyreLateral * (1.f - 0.5f * TyreLongitudinal);
-	Frame.TyrePitch[1] = 0.88f + 0.30f * TyreLateral;
-	Frame.TyreGain[2] = LoopVolume * Clamp01((TyreLateral - 0.45f) / 0.55f) * 0.9f;
-	Frame.TyrePitch[2] = 0.9f + 0.2f * TyreLateral;
-	Frame.TyreGain[3] = LoopVolume * TyreLongitudinal * 0.9f;
-	Frame.TyrePitch[3] = 0.8f + 0.5f * Clamp01(Speed / 40.f);
-	Frame.TyreGain[4] = LoopVolume * TyreGrass * (0.5f + 0.5f * Clamp01(Speed / 30.f));
-	Frame.TyrePitch[4] = 0.7f + 0.6f * Clamp01(Speed / 30.f);
 
 	// Without an audio device (-nosound) the synth never starts and queued commands would only pile up.
 	if (IsPlaying())
 	{
 		SynthCommand([this, Frame]() { Apply(Frame); });
+		if (bWorld)
+		{
+			if (!bWorldHanded)
+			{
+				bWorldHanded = true;
+				SynthCommand([this, Set = World.Recordings()]() { World.Take(Set); });
+			}
+			SynthCommand([this, About]() { World.Apply(About); });
+		}
 	}
 }
 
@@ -531,12 +511,9 @@ void UGlpAudio::Apply(const FFrame& Frame)
 	Current.Load = Frame.Load;
 	Current.bRunning = Frame.bRunning;
 	Current.bInterior = Frame.bInterior;
-	FMemory::Memcpy(Current.TyreGain, Frame.TyreGain, sizeof(Frame.TyreGain));
-	FMemory::Memcpy(Current.TyrePitch, Frame.TyrePitch, sizeof(Frame.TyrePitch));
-	Current.Wind = Frame.Wind;
-	Current.Rain = Frame.Rain;
-	Current.TrainLevel = Frame.TrainLevel;
-	Current.bSteamTrain = Frame.bSteamTrain;
+	Current.Car = Frame.Car;
+	Current.Echo = Frame.Echo;
+	Current.EchoGap = Frame.EchoGap;
 	if (Frame.Jingle != EJingle::None)
 	{
 		SongNotes = Frame.Jingle == EJingle::Fanfare ? &FanfareSong() : &GameOverSong();
@@ -586,12 +563,6 @@ void UGlpAudio::Apply(const FFrame& Frame)
 	{
 		ClangLevel = 1.f;
 	}
-	if (Frame.bMoo)
-	{
-		MooLevel = 1.f;
-		MooPhase = 0.f;
-		MooPitch = Frame.MooPitch;
-	}
 	if (Frame.Pop != INDEX_NONE)
 	{
 		// Up to four ring at once; a fifth cuts the oldest short.
@@ -624,41 +595,70 @@ float UGlpAudio::Loop(const FClip& Clip, double& Position, float Step)
 int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 {
 	const FClips* Set = Clips.Get();
-	if (!Set)
+	const int32 Frames = NumSamples / 2;
+	FMemory::Memzero(OutAudio, NumSamples * sizeof(float));
+	if (!Set || Frames <= 0)
 	{
-		FMemory::Memzero(OutAudio, NumSamples * sizeof(float));
 		return NumSamples;
 	}
+	const uint64 Began = FPlatformTime::Cycles64();
+	const GlpSound::FNoDenormals Quick;
 
 	// SampledEngine.Update: the DLL's voice renders the whole buffer, gliding from the previous buffer's revs.
-	EngineBuffer.SetNumUninitialized(NumSamples, EAllowShrinking::No);
+	EngineBuffer.SetNumUninitialized(Frames, EAllowShrinking::No);
+	float* Engine = EngineBuffer.GetData();
 	const FGlpLibrary* Library = FGlpLibrary::Get();
-	if (Set->Engine == 0 || !Library || Library->EngineRender(Set->Engine, EngineBuffer.GetData(), NumSamples, Current.Rpm, Current.Load, Current.bRunning ? 1 : 0, Current.bInterior ? 1 : 0, LoopVolume) != 0)
+	if (Set->Engine == 0 || !Library || !GlpSound::Wanted(GlpSound::ELayer::Engine)
+		|| Library->EngineRender(Set->Engine, Engine, Frames, Current.Rpm, Current.Load, Current.bRunning ? 1 : 0, Current.bInterior ? 1 : 0, LoopVolume) != 0)
 	{
-		FMemory::Memzero(EngineBuffer.GetData(), NumSamples * sizeof(float));
+		FMemory::Memzero(Engine, Frames * sizeof(float));
 	}
 
-	float TyreFrom[TyreLoops];
-	for (int32 v = 0; v < TyreLoops; v++)
+	// The car: its engine in the middle, its tyres about it. Two readers of one loop half its length apart share nothing,
+	// so what one adds to the left and takes from the right gives the four wheels their width.
+	const float Step = 1.f / Frames;
+	const bool bTyres = GlpSound::Wanted(GlpSound::ELayer::Tyres);
+	for (int32 i = 0; i < Frames; i++)
 	{
-		TyreFrom[v] = TyreVoices[v].Gain;
+		OutAudio[2 * i] = OutAudio[2 * i + 1] = Engine[i];
 	}
-	bSteam = Current.bSteamTrain && Set->Steam.Samples.Num() > 1;
-	const float SteamFrom = SteamVoice.Gain;
-	const float SteamTarget = FMath::Pow(Current.TrainLevel, 1.5f) * SteamLevel;
-	// The limiter's release: a peak above the ceiling is held down and let go over about 0.15 s.
-	const float Release = 1.f - FMath::Exp(-1.f / (0.15f * MixRate));
-	for (int32 i = 0; i < NumSamples; i++)
+	for (int32 v = 0; v < Set->Tyres.Num() && v < TyreLoops; v++)
 	{
-		const float T = static_cast<float>(i + 1) / NumSamples;
-		float Tyres = 0.f;
-		for (int32 v = 0; v < Set->Tyres.Num() && v < TyreLoops; v++)
+		FVoice& Voice = TyreVoices[v];
+		const FClip& Clip = Set->Tyres[v];
+		const float From = Voice.Gain, To = bTyres ? Current.Car.Level[v] * LoopVolume : 0.f;
+		Voice.Gain = To;
+		const float Pace = Current.Car.Pitch[v] * Clip.Rate / MixRate;
+		if (FMath::Max(From, To) < 1e-5f || Clip.Frames() < 2)
 		{
-			const float Gain = FMath::Lerp(TyreFrom[v], Current.TyreGain[v], T);
-			const FClip& Clip = Set->Tyres[v];
-			Tyres += Loop(Clip, TyreVoices[v].Position, Current.TyrePitch[v] * Clip.Rate / MixRate) * Gain;
+			continue;
 		}
+		if (Voice.Beside == 0.0)
+		{
+			Voice.Beside = Voice.Position + Clip.Frames() / 2;
+		}
+		// The roar, the gravel and the water come from all four wheels, a squeal mostly from the one that carries the car.
+		const float Wide = v == FGlpCarNoise::Roll || v == FGlpCarNoise::Gravel || v == FGlpCarNoise::Spray ? 0.55f : 0.3f, Middle = FMath::Sqrt(1.f - Wide * Wide);
+		for (int32 i = 0; i < Frames; i++)
+		{
+			const float Gain = FMath::Lerp(From, To, (i + 1) * Step);
+			const float Both = Loop(Clip, Voice.Position, Pace) * Middle * Gain, Apart = Loop(Clip, Voice.Beside, Pace) * Wide * Gain;
+			OutAudio[2 * i] += Both + Apart;
+			OutAudio[2 * i + 1] += Both - Apart;
+			Engine[i] += Both;
+		}
+	}
+	// The deck answers the engine and the tyres; the wind at the pillars and the gears do not reach it.
+	DeckEcho.Render(Engine, GlpSound::Wanted(GlpSound::ELayer::Echo) ? Current.Echo : 0.f, Current.EchoGap, Current.bInterior ? 0.6f : 1.f, OutAudio, Frames);
+	if (GlpSound::Wanted(GlpSound::ELayer::Noise))
+	{
+		CarNoise.Render(Current.Car, LoopVolume, OutAudio, Frames);
+	}
+	World.Render(OutAudio, Frames);
 
+	const bool bRest = GlpSound::Wanted(GlpSound::ELayer::Rest);
+	for (int32 i = 0; i < Frames; i++)
+	{
 		float Shots = 0.f;
 		for (int32 p = OneShots.Num() - 1; p >= 0; p--)
 		{
@@ -675,28 +675,26 @@ int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 			Shots += FMath::Lerp(Clip.Samples[Index], Clip.Samples[Index + 1], Fraction) * Shot.Gain * (Shot.Bank == 1 ? CrashLevel : PopLevel);
 			Shot.Position += Shot.Pitch * Clip.Rate / MixRate;
 		}
-		// The train's steam loop, as loud as the train is near.
-		float Steam = 0.f;
-		if (bSteam)
-		{
-			Steam = Loop(Set->Steam, SteamVoice.Position, Set->Steam.Rate / MixRate) * FMath::Lerp(SteamFrom, SteamTarget, T);
-		}
 
 		// The replay's music, from its start while the replay runs, then faded out.
-		float Music = 0.f;
-		const int32 MusicCount = Set->Music.Samples.Num();
-		if (MusicCount > 1 && (bMusicOn || MusicFade > 0.f))
+		float Music[2] = {};
+		const FClip& Tune = Set->Music;
+		if (Tune.Frames() > 1 && (bMusicOn || MusicFade > 0.f))
 		{
 			if (!bMusicOn)
 			{
 				MusicFade = FMath::Max(0.f, MusicFade - MusicRamp);
 			}
 			const int32 Index = static_cast<int32>(MusicPosition);
-			if (Index + 1 < MusicCount)
+			if (Index + 1 < Tune.Frames())
 			{
 				const float Fraction = static_cast<float>(MusicPosition - Index);
-				Music = FMath::Lerp(Set->Music.Samples[Index], Set->Music.Samples[Index + 1], Fraction) * MusicFade * MusicGain;
-				MusicPosition += Set->Music.Rate / MixRate;
+				for (int32 e = 0; e < 2; e++)
+				{
+					const int32 Channel = FMath::Min(e, Tune.Channels - 1);
+					Music[e] = FMath::Lerp(Tune.Samples[Index * Tune.Channels + Channel], Tune.Samples[(Index + 1) * Tune.Channels + Channel], Fraction) * MusicFade * MusicGain;
+				}
+				MusicPosition += Tune.Rate / MixRate;
 			}
 			else
 			{
@@ -704,13 +702,19 @@ int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 				MusicFade = 0.f;
 			}
 		}
-
-		// Godot's master-bus limiter: instant attack, so nothing passes the ceiling, instead of clipping.
-		const float Mix = EngineBuffer[i] + Tyres + Shots + Steam + Music + Synth() * SynthLevel;
-		const float Peak = FMath::Abs(Mix);
-		Limiter = Peak > Limiter ? Peak : Limiter + (Peak - Limiter) * Release;
-		OutAudio[i] = Limiter > Ceiling ? Mix * Ceiling / Limiter : Mix;
+		const float Middle = bRest ? Shots + Synth() * SynthLevel : 0.f;
+		OutAudio[2 * i] += Middle + Music[0];
+		OutAudio[2 * i + 1] += Middle + Music[1];
 	}
+	Limit(OutAudio, Frames);
+
+	const double Spent = FPlatformTime::ToSeconds64(FPlatformTime::Cycles64() - Began);
+	SpentAll += Spent;
+	SlowestBlock = Spent > SpentMost ? Blocks : SlowestBlock;
+	SpentMost = FMath::Max(SpentMost, Spent);
+	SlowBlocks += Spent * 3.0 * MixRate > Frames ? 1 : 0;
+	Blocks++;
+	BlockFrames = Frames;
 	if (!DumpFile.IsEmpty())
 	{
 		FScopeLock Lock(&DumpLock);
@@ -718,15 +722,17 @@ int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 		{
 			Dump.Add(static_cast<int16>(OutAudio[i] * 32767.f));
 		}
+		Dumped.store(Dump.Num() / 2, std::memory_order_relaxed);
 	}
 	// The Esc menu holds the game (SetHush): the mix is faded out and in, never cut, under the voices that go on beneath.
 	const float HushTarget = bHush.load(std::memory_order_relaxed) ? 0.f : 1.f;
 	if (HushGain != HushTarget || HushTarget == 0.f)
 	{
-		for (int32 i = 0; i < NumSamples; i++)
+		for (int32 i = 0; i < Frames; i++)
 		{
 			HushGain += (HushTarget - HushGain) * 0.004f;
-			OutAudio[i] *= HushGain;
+			OutAudio[2 * i] *= HushGain;
+			OutAudio[2 * i + 1] *= HushGain;
 		}
 		if (FMath::Abs(HushGain - HushTarget) < 1e-4f)
 		{
@@ -737,12 +743,48 @@ int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 	{
 		FMemory::Memzero(OutAudio, NumSamples * sizeof(float));
 	}
-	for (int32 v = 0; v < TyreLoops; v++)
-	{
-		TyreVoices[v].Gain = Current.TyreGain[v];
-	}
-	SteamVoice.Gain = SteamTarget;
 	return NumSamples;
+}
+
+void UGlpAudio::Limit(float* Mix, int32 Frames)
+{
+	// Godot's master-bus limiter held a peak down from its first sample on, which clips the wave's rise. Here the mix
+	// runs a moment behind: the gain a peak needs is held for as long and averaged over it, so that it has come down in a
+	// straight line when the peak leaves, and both sides move together, or the picture would lean away from every bang.
+	static const float Release = 1.f - FMath::Exp(-1.f / (0.15f * MixRate));
+	float Sum = 0.f;
+	for (const float Gain : Gains)
+	{
+		Sum += Gain;
+	}
+	for (int32 i = 0; i < Frames; i++)
+	{
+		const float Peak = FMath::Max(FMath::Abs(Mix[2 * i]), FMath::Abs(Mix[2 * i + 1]));
+		if (Peak >= Loudest)
+		{
+			Loudest = Peak;
+			Held = LookAhead;
+		}
+		else if (Held > 0)
+		{
+			Held--;
+		}
+		else
+		{
+			Loudest += (Peak - Loudest) * Release;
+		}
+		const float Gain = Loudest > Ceiling ? Ceiling / Loudest : 1.f;
+		Sum += Gain - Gains[LookAt];
+		Gains[LookAt] = Gain;
+		const float Now = FMath::Min(Sum / LookAhead, 1.f);
+		for (int32 e = 0; e < 2; e++)
+		{
+			const float Late = Waiting[2 * LookAt + e];
+			Waiting[2 * LookAt + e] = Mix[2 * i + e];
+			Mix[2 * i + e] = FMath::Clamp(Late * Now, -1.f, 1.f);
+		}
+		LookAt = (LookAt + 1) % LookAhead;
+	}
 }
 
 float UGlpAudio::Synth()
@@ -761,28 +803,13 @@ float UGlpAudio::Synth()
 		Sum += FMath::Sin(BleepPhase * UE_TWO_PI) * 0.25f * FMath::Min(1.f, Bleep * 6.f);
 		Bleep -= 1.f / MixRate;
 	}
-	Sum += Song() + ChimeSample() + StarterSample(Noise) + Moo() + Clang(Noise) + Clunk(Noise) + (bSteam ? 0.f : TrainClack(Noise)) + Road(Noise) + RainHiss(Noise);
+	Sum += Song() + ChimeSample() + StarterSample(Noise) + Clang(Noise) + Clunk(Noise) + Road(Noise);
 	return FMath::Tanh(Sum * SynthVolume);
-}
-
-float UGlpAudio::RainHiss(float Noise)
-{
-	// The rain on the car and the road (EngineAudio.RainHiss): noise through two one-pole low-passes, a steady hiss,
-	// half as loud through the glass.
-	if (Current.Rain <= 0.f)
-	{
-		return 0.f;
-	}
-	RainLp += (Noise - RainLp) * 0.3f;
-	RainLp2 += (RainLp - RainLp2) * 0.3f;
-	return RainLp2 * 1.8f * Current.Rain * (Current.bInterior ? 0.07f : 0.14f);
 }
 
 float UGlpAudio::Road(float Noise)
 {
-	// Wind (one-pole low-passed noise) and the bump thump (a 48 Hz burst).
-	WindLp += (Noise - WindLp) * WindFollow;
-	const float WindNoise = WindLp * WindLevel * Current.Wind * 0.22f;
+	// The bump's thump: a 48 Hz burst.
 	float Bump = 0.f;
 	if (Thump > 0.f)
 	{
@@ -794,27 +821,7 @@ float UGlpAudio::Road(float Noise)
 		Bump = FMath::Sin(ThumpPhase * UE_TWO_PI) * Thump * 0.55f + Noise * Thump * 0.08f;
 		Thump -= 1.f / (MixRate * 0.16f);
 	}
-	return WindNoise + Bump;
-}
-
-float UGlpAudio::Moo()
-{
-	// A cow: two formants on a pitch that sags, over about a second.
-	if (MooLevel <= 0.f)
-	{
-		return 0.f;
-	}
-	const float T = 1.f - MooLevel;
-	MooPhase += (140.f - 50.f * T) * MooPitch / MixRate;
-	if (MooPhase >= 1.f)
-	{
-		MooPhase -= 1.f;
-	}
-	const float P = MooPhase * UE_TWO_PI;
-	const float Envelope = FMath::Min(T * 8.f, 1.f) * FMath::Min(MooLevel * 3.f, 1.f);
-	const float Tone = FMath::Sin(P) * 0.6f + FMath::Sin(P * 2.f) * 0.35f + FMath::Sin(P * 3.f) * 0.2f + FMath::Sin(P * 5.f) * 0.1f;
-	MooLevel -= 1.f / (MixRate * 1.1f);
-	return FMath::Tanh(Tone * 1.4f) * 0.35f * Envelope;
+	return Bump;
 }
 
 float UGlpAudio::Clang(float Noise)
@@ -858,19 +865,6 @@ float UGlpAudio::Clunk(float Noise)
 	const float Click = ClunkLp * FMath::Exp(-T * 90.f) * 0.8f;
 	ClunkLevel -= 1.f / (MixRate * 0.09f);
 	return (Thud + Click) * 0.28f;
-}
-
-float UGlpAudio::TrainClack(float Noise)
-{
-	// Wheels over rail joints: noise bursts twice a second, as loud as the train is near.
-	if (Current.TrainLevel < 0.01f)
-	{
-		return 0.f;
-	}
-	TrainClock += 1.f / MixRate;
-	const float Phase = FMath::Fmod(TrainClock, 0.42f);
-	const float Burst = FMath::Exp(-Phase * 60.f) + (Phase > 0.11f ? 0.5f * FMath::Exp(-(Phase - 0.11f) * 60.f) : 0.f);
-	return Noise * Burst * 0.5f * Current.TrainLevel + Noise * 0.04f * Current.TrainLevel;
 }
 
 UGlpAudio::FJingleNote UGlpAudio::JingleNote(float Beat, float Beats, int32 Midi, int32 Voice, float Level, float Bpm)

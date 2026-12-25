@@ -120,8 +120,9 @@ def flat_map(g, right=(1, 0, 0), up=(0, 0, 1), turn=0.0):
     return g.like(UV=moved2(np.stack([g.P @ r, g.P @ u], 1), turn=turn))
 
 
-def smooth_box(g, turn=0.0, rounds=6):
-    """The box map, but the side a triangle belongs to is asked of its smoothed neighbourhood: fewer and straighter changes of side on lumpy parts."""
+def smooth_box(g, turn=0.0, rounds=6, least=0.0):
+    """The box map, but the side a triangle belongs to is asked of its smoothed neighbourhood: fewer and straighter changes of side on lumpy parts. least: a triangle that turns its edge to that
+    side (its own normal has less than this share of it) takes its own side: a narrow wall between two floors would wear streaks otherwise."""
     w = _weld(g.P, 1e-5)
     T = w[g.T]
     fn = np.cross(g.P[g.T[:, 1]] - g.P[g.T[:, 0]], g.P[g.T[:, 2]] - g.P[g.T[:, 0]])
@@ -132,6 +133,10 @@ def smooth_box(g, turn=0.0, rounds=6):
             np.add.at(vn, T[:, k], fn)
         fn = unit(vn[T].sum(1)) * np.linalg.norm(fn, axis=1, keepdims=True)
     axis = np.abs(unit(fn)).argmax(1)
+    if least > 0:
+        own = np.cross(g.P[g.T[:, 1]] - g.P[g.T[:, 0]], g.P[g.T[:, 2]] - g.P[g.T[:, 0]])
+        edge = np.abs(unit(own))[np.arange(len(own)), axis] < least
+        axis[edge], fn[edge] = np.abs(own[edge]).argmax(1), own[edge]
     s = np.sign(fn[np.arange(len(fn)), axis])
     def f(P, N, M):
         x, y, z = P[..., 0], P[..., 1], P[..., 2]

@@ -1,5 +1,5 @@
 """The estate's cabin (Renault 12 with the first dashboard: three round instruments in tubes, a ribbed pad, a bright strip): the old model's shapes, which are good, with surfaces, plus what it lacks
-(dials, needles, chrome rings, switches, heater levers, mirror, visors, the darkness behind the grille). Black dash, light perforated lining, tan vinyl on doors and seats, painted window frames.
+(dials, needles, chrome rings, switches, heater levers, mirror, visors, the darkness behind the grille). Black dash, light perforated lining, tan vinyl on doors and seats, black window frames.
 
 blender --background --factory-startup --python cabin_estate.py [-- quick]     (quick: no occlusion)"""
 import os
@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_lib import *  # noqa: E402,F403
-from cabin_old import Old, flat_map, outer, parts_by, said, smooth_box, thin, two_sided  # noqa: E402
+from cabin_old import Old, flat_map, outer, parts_by, pick, said, smooth_box, thin, two_sided  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("estate")
@@ -45,6 +45,7 @@ car.drop(node="^Object_(19|46)$", material="GLP_Lining", low=(-1, -1.6, 0.19), h
 
 # The seat: 6 cm further back than the old model's, so that the windscreen's upper edge and the whole of the dials stand in one picture.
 car.seat(eye=(-0.37, -0.36, 0.45), fov=52, drop=0.4)
+car.looks["GLP_Paint"] = {"albedo": np.array([0.00412655, 0.0732203, 0.295691]), "rough": 0.0, "metal": 0.228346, "extras": {"surface": "plain"}}   # the body's own paint, as in the old model: the game gives it the colour that the player picks
 car.looks["GLP_WingGlass"] = {"albedo": np.array([0.80, 0.81, 0.82]), "rough": 0.03, "metal": 1.0, "extras": {"surface": "plain"}}   # car_mirrors.py finds the wing mirror's glass by this name
 
 TAN, TAN2 = (0.330, 0.190, 0.096), (0.300, 0.168, 0.082)
@@ -59,7 +60,7 @@ car.material("C_Seat", "vinyl", TAN, rough=0.95)
 car.material("C_Card", "vinyl", TAN2, rough=1.0)
 car.material("C_Lining", "lining_vinyl", (0.60, 0.56, 0.48))
 car.material("C_Visor", "vinyl", (0.56, 0.52, 0.44))
-car.material("C_Paint", "gloss_black", (0.0060, 0.0740, 0.2950), rough=1.5)
+car.material("C_Frame", "gloss_black", 0.031, rough=1.5)                                            # the window frames from inside: black, because the player may paint the car in any colour
 car.material("C_Carpet", "carpet", (0.070, 0.047, 0.032))
 car.material("C_White", "plastic_fine", (0.62, 0.60, 0.53), rough=0.8, bump=0.2)
 car.material("C_Gloss", "gloss_black", 0.030)
@@ -85,13 +86,14 @@ def take(*numbers, mat, tris=None, shift=0.0, turn=0.0, where=None):
 
 # --- the dashboard: grille, pad and roll, bright strip ------------------------------------------------------------------------------------------------------------------------
 def dash():
-    pad_, roll = parts_by(take(103, mat="C_Pad", tris=75500), lambda M, N: M[:, 2] > 0.1495)
+    pad_, roll = parts_by(take(103, mat="C_Pad", tris=74000), lambda M, N: M[:, 2] > 0.1495)
+    pad_ = pad_.map(lambda P: np.stack([P[:, 0].clip(-0.631, 0.631), P[:, 1], P[:, 2]], 1))             # the shelf's right end stood 9 mm in the door
     car.add("Cabin_Dash", pad_ + roll.of("C_Roll").shift_uv(0.11, 0.05))
     car.add("Cabin_Dash", take(99, mat="C_Grille", tris=52000))
     car.add("Cabin_Dash", two_sided(take(107, mat="C_Shroud", shift=1)), 0.035)
     # Behind the grille's slots and under the pad: darkness.
     for a, b in (((0.474, 0.236), (0.482, 0.311)), ((0.360, 0.247), (0.474, 0.240))):
-        x = np.linspace(-0.632, 0.634, 30)
+        x = np.linspace(-0.632, 0.634 if a[1] < 0.24 else 0.600, 30)                                       # its right end shone beside the dash
         car.add("Cabin_Dash", strip([np.stack([x, 0 * x + p[0], 0 * x + p[1]], 1) for p in (a, b)], mat="C_Dark").flip().aged(0, 0), 0.05)
         car.add("Cabin_Dash", strip([np.stack([x, 0 * x + p[0] + 0.001, 0 * x + p[1] - 0.001], 1) for p in (a, b)], mat="C_Dark").aged(0, 0), 0.05)
     # The strip: the old one's outline; openings for the levers, the lighter and three switches.
@@ -106,7 +108,7 @@ def dash():
     made = panel(skin, o, holes, 0.0004, 0.003, 0.012, mat="C_Alu")
     # Two thin black lines run round the strip, as printed on the real one.
     inner = offset(evenly(o, 0.012, True), -0.0052)
-    car.add("Cabin_Dash", made + things + ribbon(inner, 0.0009, True).tint(0.02).at(S) if len(inner) else made + things)
+    car.add("Cabin_Dash", made + things + ribbon(inner, 0.0009, True).tint(0.02).move(z=0.0005).at(S) if len(inner) else made + things)
 
 
 def loop3(c):
@@ -175,7 +177,7 @@ def dials():
     d.icon("oil", x, 0.0265, 0.0050, "#d8553f").icon("beam", x + 0.0262, -0.0180, 0.0044, "#5b84d8").icon("lamp", x - 0.0262, -0.0180, 0.0044, "#59a767")
     d.words("0", x - 0.0165, -0.0300, 0.0022, CREAM, font).words("1", x + 0.0165, -0.0300, 0.0022, CREAM, font)
     d.done(lit=0.85)
-    ring = lathe(bent([(0.0452, -0.001), (0.0452, 0.0026), (0.0438, 0.0042), (0.0420, 0.0030), (0.0408, 0.0004)], 0.0009, 4), 128, mat="C_Chrome")
+    ring = lathe(bent([(0.0442, -0.001), (0.0442, 0.0026), (0.0432, 0.0042), (0.0418, 0.0030), (0.0407, 0.0004)], 0.0009, 4), 128, mat="C_Chrome")
     car.add("Cabin_Dash", Geo.join([d.face(circle(0.0420, 96, k * APART, 0)) + ring.move(x=k * APART) for k in (-1, 0, 1)]).at(D), 0.02)
     cap = lathe(bent([(0.0162, 0.0004), (0.0162, 0.0050), (0.0140, 0.0060), (0.0, 0.0062)], 0.0010, 4), 72, mat="C_Small").aged(0.3, 0)
     car.add("Cabin_Dash", cap.at(shifted(D, APART, 0)))
@@ -273,12 +275,22 @@ def doors():
         top = lambda c, n: outer(parts_by(old.part(c), lambda M, N: M[:, 2] > 0.168)[0], n, 0.002)
         wall = lambda x, *yz: shut_off([[(x, y, z) for y, z in ((yz[0], yz[2]), (yz[1], yz[2]))], [(x, y, z) for y, z in ((yz[0], yz[3]), (yz[1], yz[3]))]], (x, 0, 0))
         car.add(side, top(card, 700) + top(rear, 300), 0.2)
-        car.add(side, wall(0.676 if side[-1] == "R" else -0.676, -0.46, 0.55, -0.31, 0.213) + wall(0.712 if side[-1] == "R" else -0.712, 0.32, 0.64, -0.40, -0.18), 0.3)
+        car.add(side, wall(0.676 if side[-1] == "R" else -0.676, -0.46, 0.55, -0.31, 0.213) + wall(0.712 if side[-1] == "R" else -0.712, 0.32, 0.64, -0.285, -0.18), 0.3)
         car.add(side, take(*arms, mat="C_Pad", tris=9000, shift=5), 0.02)
         car.add(side, take(*handles, mat="C_Chrome", tris=3600), 0.02)
         car.add(side, take(*knobs, mat="C_Small", tris=3000), 0.02)
         car.add(side, take(*cranks, mat="C_Chrome", tris=4000) + take(*dots, mat="C_Small"), 0.02)
-        car.add(side, take(*frames, mat="C_Paint") + take(*posts, mat="C_Paint"), 0.03)
+        # The window frames and the middle post: what looks out wears the car's paint and joins its body, what looks in is black.
+        out = 1 if side[-1] == "R" else -1
+        skin, inner = parts_by(take(*frames, mat="C_Frame") + take(*posts, mat="C_Frame"), lambda M, N: N[:, 0] * out > 0.25)
+        # Some of them are the body's own outside too (the post, the rear door's shoulder under its window): a painted copy on the other side, half a millimetre further out.
+        A = inner.P[inner.T]
+        N = unit(np.cross(A[:, 1] - A[:, 0], A[:, 2] - A[:, 0]))
+        bare = np.array([n[0] * out < -0.15 and car.shell.ray(m - n * 0.003, -n, "all", True) is None for m, n in zip(A.mean(1), N)])
+        back = pick(inner, bare).flip().map(lambda P: P + (0.0005 * out, 0, 0))
+        log(f"  {side}: {len(skin.T)} triangles of the frames look out, {bare.sum()} more are bare outside")
+        car.add("Body_Frame" + side[-2:], (skin + back).of("GLP_Paint").aged(0, 0), 0.5)
+        car.add(side, inner, 0.03)
 
 
 # --- seats, console, floor ---------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -300,8 +312,14 @@ def middle():
     car.add("Cabin_Floor", take(146, mat="C_Carpet"), 0.06)
     car.add("Cabin_Floor", take(147, mat="C_Carpet", shift=2), 0.08)
     # Under the bonnet's rear edge, down to the toe board: the old model has no bulkhead there, and the sun came in through the bonnet's joint.
-    x = np.linspace(-0.70, 0.70, 8)
-    rows = lambda low: [np.stack([x, 0 * x + y, 0 * x + z - low], 1) for y, z in ((0.4800, 0.226), (0.950, 0.226), (0.950, -0.014))]
+    x = np.linspace(-0.70, 0.70, 29)
+
+    def under(y):
+        """A row under the bonnet; at the sides 15 mm under the wings' skin, which falls away there (level, the sheet stood out of both wings)."""
+        hits = [[car.shell.ray((a + da, y + db, 0.95), (0, 0, -1), "paint", True) if abs(a) > 0.57 else None for da in (-0.008, 0, 0.008) for db in (-0.008, 0.008)] for a in x]
+        return np.stack([x, 0 * x + y, [min(0.226, max((h[1][2] for h in near if h is not None), default=0.241) - 0.015) for near in hits]], 1)
+    top = [under(y) for y in np.linspace(0.480, 0.950, 9)]
+    rows = lambda low: [r - (0, 0, low) for r in [*top, np.stack([x, 0 * x + 0.950, 0 * x - 0.014], 1)]]
     car.add("Cabin_Floor", shut_off(rows(0), (0, 0.6, 1)) + shut_off(rows(0.002), (0, -0.6, -1)), 0.25)
     car.add("Cabin_Floor", take(110, 114, 119, mat="C_Rubber", tris=9000) + take(112, 116, 120, mat="C_Steel", tris=3000), 0.02)
 

@@ -635,7 +635,7 @@ def floor():
     skin = loft(cage, [0, 0.03, 0.035, 0.03, 0.03, 0.035, 0.03, 0], 0.016, ABOVE).lifted(wave(0.0016, 0.18, 51))
     car.add("Cabin_Floor", skin.sheet(0.030, "C_Carpet"), 0.080)
     for s in (-1, 1):
-        sill = loft([[(s * (0.735 - k_), y, -0.335), (s * (0.728 - k_), y, -0.232), (s * (0.672 - k_), y, -0.232), (s * (0.655 - k_), y, -0.332)] for y in np.linspace(0.50, -1.10, 14) for k_ in (0.040 * float(ease(y, 0.25, 0.48)),)], [0, 0.006, 0.010, 0], 0.014, ABOVE)
+        sill = loft([[(s * (0.702 - k_), y, -0.335), (s * (0.728 - k_), y, -0.232), (s * (0.672 - k_), y, -0.232), (s * (0.655 - k_), y, -0.332)] for y in np.linspace(0.50, -1.10, 14) for k_ in (0.040 * float(ease(y, 0.25, 0.48)),)], [0, 0.006, 0.010, 0], 0.014, ABOVE)
         car.add("Cabin_Floor", panel(sill, sill.whole(0.001, 0.003), (), 0.001, 0.003, 0.035, mat="C_Plastic"), 0.090)
         mat_ = skin.lifted(Lift(lambda uv: 0.0045 + 0 * uv[:, 0]), wave(0.0012, 0.15, 52 + s))
         o = np.array([skin.drop([(s * 0.395 + a, b, 0.2)])[0] for a, b in dense(rounded([(-0.225, -0.250), (0.225, -0.250), (0.215, 0.235), (-0.170, 0.235)], 0.035), 0.03, True)])

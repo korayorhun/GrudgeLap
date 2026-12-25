@@ -163,6 +163,8 @@ public:
 	/** The lamps are lit, dusk to dawn (WorldBuilder.LampsLit): the cars' beams, the train's lamp, the yards'. */
 	bool LampsLit() const { return Hour == EGlpHour::Dusk || Hour == EGlpHour::Night; }
 	bool InCockpit() const;
+	/** The crash, for the HUD: the damage gauge, a knock's red edge, the cuts to and from the replay. */
+	const class FGlpCrash* CrashSeen() const { return Crash.Get(); }
 	/** The view the camera key chose (the replay's crane aside). */
 	EGlpView View() const { return Rig.View; }
 	/** The film view is on screen: the HUD frames it with a film's black bars. */
@@ -223,6 +225,16 @@ private:
 	void SyncTrafficAndTrain(float DeltaSeconds);
 	void SyncCows(float DeltaSeconds);
 	void UpdateTipping();
+	/** The storm's flash and its channel, by the strokes the sound has drawn (GlpStorm.h). After SyncSound. */
+	void SyncStorm(float DeltaSeconds);
+	TSharedPtr<class FGlpStorm> Storm;
+	/** What is seen of a crash and of the knocks before one, and the replay (GlpCrash.h). */
+	TSharedPtr<class FGlpCrash> Crash;
+	/** The fire's light on the camera's exposure, and what else a crash asks of the picture. After the crash has moved on. */
+	void SyncCrash(float DeltaSeconds, const FGlpShot& Shot);
+	bool bFireExposed = false;
+	/** Hands the sound a frame: the state to be heard, and from where. */
+	void SyncSound(const glp_state& State, bool bInside, float DeltaSeconds);
 	void MapProps();
 	void Automate(float DeltaSeconds);
 	void LoadSettings();
@@ -349,6 +361,7 @@ private:
 	TArray<FCow> Cows;
 	TArray<glp_body> CowBodies;
 	float TrainDistance = 1e9f;   // m from the player to the nearest car of the running train
+	bool bPostsHeard = false;     // the sound has the level's marker posts (SyncSound)
 
 	/** A prop the car can knock over (signs, crossbucks), by simulation prop index, with its standing pose. */
 	struct FSign
@@ -386,6 +399,9 @@ private:
 	/** The same for the views from outside (0.90): a camera's file of a sunlit scene keeps the shaded side of a barn readable; until then the shade was nearly black. */
 	static constexpr float OpenShadow = 0.82f;
 	static constexpr float OpenHighlight = 0.94f;
+	/** The night's own, gentler: a camera set for a sky this blue keeps its shades at a tenth, not at nothing, and lifted as far as the day's they turn to grey (0.91). */
+	static constexpr float NightCabinShadow = 0.78f;
+	static constexpr float NightOpenShadow = 0.88f;
 	/** Stops more exposure from the seat by day: the cabin frames the picture and the eye opens to it a little. */
 	float CabinEv = 0.25f;
 	/**
@@ -394,6 +410,13 @@ private:
 	 */
 	float CabinFill = 0.3f;
 	static constexpr float ShutCabinFill = 0.08f;
+	/** The night's fill, times CabinFill: the dials' and the sky's light on the dashboard's edge, the pillars and the wheel, which the moonlit air alone left black. */
+	static constexpr float NightCabinFill = 5.f;
+	/** The film view's shutter by day, the share of a thirtieth of a second (0.91): a film's, about 1/85 s, under which the road streaks and the car stays sharp. */
+	static constexpr float FilmShutter = 0.35f;
+	/** The hour's shutter (FGlpLook::Shutter, or the level's), before the view has its say. */
+	float LookShutter = 0.1f;
+	bool bViewLookFilm = false;
 	/** The hour's light on what floats in the air, cd/m2 (FGlpLook::AirLight, or the photographed deck's). */
 	FLinearColor AirLight = FLinearColor::Black;
 	float LookEv = 14.f;         // the hour's and the weather's exposure, EV100 (ApplyWeather)
@@ -417,7 +440,7 @@ private:
 	/** Towards the sun or the moon, world (ApplyWeather). */
 	FVector LightTowards = FVector::UpVector;
 	/** -GlpWindscreen=<film>,<lens>,<check>; -GlpWindscreen=0 switches the glass's picture off. */
-	FVector3f GlassTune = FVector3f(0.55f, 2.2f, 0.f);
+	FVector3f GlassTune = FVector3f(0.55f, 0.48f, 0.f);
 	bool bGlassPicture = true;
 	/** The glass's picture for this frame (after the camera is placed). */
 	void SyncWindscreen(float DeltaSeconds);
@@ -537,6 +560,9 @@ private:
 	FGlpLampState LampState(int32 Catalogue, bool bPlayer) const;
 	/** MPC_Night: the beams of the car on the road (the player's, or the showroom's) where they are this frame. */
 	void SyncRetroreflection(const FGlpCarView* Car);
+	/** The main beam on an empty road, dipped for whoever drives ahead or towards the player and in the rain (0.91). */
+	void DipBeams(FGlpCarView& Car, float DeltaSeconds);
+	float MainBeam = 0.f;
 
 	// The Esc menu (0.78, FGlpMenu). While it is open the session is not stepped, nothing moves and the sound is held.
 	FGlpMenu PauseMenu;
@@ -582,6 +608,9 @@ private:
 	 * the car's lamps are out and these two light it, as a car parked on show is lit.
 	 */
 	TWeakObjectPtr<class USpotLightComponent> RoomLights[2];
+	/** Under a clear sky one soft light without a shadow for the car's side away from the sun, as a photographer's reflector (0.91); it lights the car alone (lighting channel 1). */
+	TWeakObjectPtr<class USpotLightComponent> RoomFill;
+	void FillShowroom(bool bOn, const FVector& Foot = FVector::ZeroVector, double MiddleCm = 0.0);
 	bool ShowroomFloodlit() const { return Room.bOpen && Hour == EGlpHour::Night; }
 	/**
 	 * The floodlights on their stands round the car on show (Foot: the ground under its middle, Unreal units) and aimed

@@ -105,6 +105,9 @@ public:
 	 */
 	void SetLamps(const FGlpLampState& State, const FGlpLampAssets& Assets);
 
+	/** The player's beams between dipped (0) and main (1), GlpLamps::MainBeamLift (0.91). */
+	void AimBeams(float Main);
+
 	/** The player's beam I (0 left, 1 right) while lit, for the retroreflectors (MPC_Night); null otherwise. */
 	const USpotLightComponent* BeamLight(int32 Index) const;
 
@@ -231,6 +234,7 @@ private:
 	void ShowLamps();
 	void ApplyTail();
 	TArray<TWeakObjectPtr<USpotLightComponent>> Beams;      // the player's two, or a drone's one
+	float BeamsAimed = 0.f;                                 // AimBeams' last
 	TArray<TWeakObjectPtr<USpotLightComponent>> TailPools;  // the player's red on the road behind, one light a lamp
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> HeadGlows;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> TailGlows;

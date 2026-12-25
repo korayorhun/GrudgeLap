@@ -15,6 +15,7 @@ public:
 		{
 			FPlatformMisc::RequestExit(true);
 		}
+		GlpInstance::LeaveInTime();
 	}
 };
 

@@ -272,16 +272,17 @@ POLES = {
 }
 
 
-def wire():
-    """A metre of stranded conductor along y, seven strands' worth of ridges, dull aluminium."""
-    m = Mesh("wire_1m")
+def wire(name="wire_1m", radius=0.0075, colour=(0.22, 0.225, 0.23)):
+    """A metre of stranded conductor along y, seven strands' worth of ridges, dull aluminium. A second, thicker and paler one stands in for it from afar: thinner than a third
+    of a pixel, the true one fell apart into dashes."""
+    m = Mesh(name)
     k = 14
     a = np.arange(k) * TAU / k
     ys = np.linspace(-0.5, 0.5, 9)
-    r = 0.0075 * (1 + 0.10 * np.cos(a * 7))
+    r = radius * (1 + 0.10 * np.cos(a * 7))
     sec = np.stack([np.stack([r * np.cos(a + y * 9), np.full(k, y), r * np.sin(a + y * 9)], 1) for y in ys])
-    loft(m, "W_Rural_Paint", sec, (0.22, 0.225, 0.23), flip=True, caps=False)
-    write_glb(os.path.join(ROOT, "poles", "wire_1m.glb"), m)
+    loft(m, "W_Rural_Paint", sec, colour, flip=True, caps=False)
+    write_glb(os.path.join(ROOT, "poles", f"{name}.glb"), m)
 
 
 # ---- delineators -------------------------------------------------------------------------------------------------------------------
@@ -410,6 +411,8 @@ if __name__ == "__main__":
             pole(name, **spec)
     if not wanted or "wire_1m" in wanted:
         wire()
+    if not wanted or "wire_afar" in wanted:
+        wire("wire_afar", 0.023, (0.40, 0.41, 0.42))
     for name, make in DELINEATORS.items():
         if not wanted or name in wanted:
             make(name)

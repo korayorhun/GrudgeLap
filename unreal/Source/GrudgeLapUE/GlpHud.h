@@ -66,7 +66,7 @@ private:
 
 	TWeakObjectPtr<AGlpGame> GameActor;
 	/** Counted on every frame, shown or not: F6 finds a figure that is already right. */
-	FGlpFrameRate FrameRate;
+	FGlpFrameRate FrameRate; FString ShownMessage; float MessageSince = 0.f;   // and the centre message on the screen, since when by the wall clock
 };
 
 /** The game's mode: no pawn (AGlpGame owns the camera and reads the keyboard), the HUD above. */

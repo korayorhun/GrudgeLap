@@ -71,10 +71,41 @@ def surface_inputs(m, maps):
     return inputs
 
 
+def lamplight(m, base, coefficient=0.003):
+    """What a rough dry surface sends back of the player's beams towards the lamps, and so to the driver (0.91). A road seen and lit from low down ahead shows the lit sides of
+    its stones: measured roads give 5 to 15 mcd per lux and m2 thirty metres off (EN 1436's R_L), a flat matt surface of the same colour less than one, and with that alone the
+    road went black where its own verge was still bright. Wet it is a mirror and sends the light on."""
+    node = scene.node
+    lamps = eal.load_asset("/Game/GrudgeLap/Materials/MPC_Night")
+    if lamps is None:
+        return None
+
+    def night(name, y):
+        return node(m, unreal.MaterialExpressionCollectionParameter, -1400, y, collection=lamps, parameter_name=name)
+
+    code = "if (On < 0.5) return float3(0.0, 0.0, 0.0);\n" + scene.LOW_BEAM_HLSL + scene.RETRO_HLSL.replace("ALPHA0", "(9)").replace("COEFFICIENT", f"({coefficient:.6g})") \
+        .replace("ENTRANCE", "1.0").replace("EXTRA", "lerp(1.0, 0.10, saturate(Wetness))") \
+        .replace("return min(L * Exposure, 4000.0) / max(Exposure, 1e-8);", "return Base / 0.11 * L;")
+    if "return Base / 0.11" not in code:
+        raise RuntimeError("build_scene.RETRO_HLSL has changed: the road's answer to the lamps must be fitted to it again")
+    return ue.custom(m, code, {
+        "P": node(m, unreal.MaterialExpressionWorldPosition, -1400, 600), "Cam": node(m, unreal.MaterialExpressionCameraPositionWS, -1400, 800),
+        "LampLeft": night("LampLeft", 900), "LampRight": night("LampRight", 1000), "Forward": night("LampForward", 1100), "Upward": night("LampUp", 1200), "Candela": night("LampCandela", 1300),
+        "On": night("LampOn", 1400), "Gain": night("RetroGain", 1500), "Wetness": ue.weather(m, "Wetness", -1400, 1600), "Base": base}, {}, x=200, y=900, description="Lamplight")
+
+
+def lit(m, look, **outputs):
+    """finish()'s outputs with the lamps' light sent back."""
+    glow = lamplight(m, (look, "return"))
+    if glow is not None:
+        outputs["emissive"] = (glow, "return") if glow.get_editor_property("additional_outputs") else glow
+    return outputs
+
+
 def road_material(maps):
     m = ue.new_material("Road", "M_Road", tangent_space_normal=False)
     look = ue.custom(m, road_shaders.ROAD_HLSL, surface_inputs(m, maps), {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1}, description="Road")
-    return ue.finish(m, usages=("nanite",), base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.25)
+    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.25))
 
 
 def shoulder_material(maps):
@@ -82,7 +113,7 @@ def shoulder_material(maps):
     inputs = {**surface_inputs(m, maps), "Width": ue.scalar(m, "Width", 2.6, -900, 1700)}
     look = ue.custom(m, road_shaders.SHOULDER_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1}, description="Shoulder")
     # The sky's blue in a stone's sheen turned the orange pink (build_scene.shoulder_material): a low specular keeps it orange.
-    return ue.finish(m, usages=("nanite",), base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.2)
+    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.2))
 
 
 def pad_material(maps, centre):
@@ -132,7 +163,7 @@ STONE_HLSL = """// A loose stone: the mesh's own colour on the skin's grain, eac
 float3 c = Skin * Vertex * (1.25 + 0.55 * Chance);
 float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
 c = lerp(c, grey * float3(1.14, 0.98, 0.84), 0.15);
-c = lerp(c, float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * saturate(Up.z)) * float3(1.06, 1.03, 0.74) * Tint;
+c = lerp(c, float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * saturate(Up.z)) * float3(0.89, 0.70, 0.39) * Tint;
 Roughness = lerp(0.95, 0.45, Wetness);
 return c * lerp(1.0, 0.55, Wetness);"""
 
@@ -206,15 +237,17 @@ def strips(made):
 
 
 def edges(made):
-    """The gravel strips of road_edge.py, which reach under the asphalt, in place of the export's, which end at it."""
-    path = os.path.join(FOLDER, "shoulders.glb")
-    if not os.path.exists(path):
-        log("road: no shoulders.glb (run world/road_edge.py)")
-        return
-    ue.remove(["Shoulder-*"])
-    for name, mesh in ue.meshes("Road", path, fallback=1.0).items():
-        way = name.replace("_", "-").split("-")[1]
-        ue.spawn(f"Shoulder-{way}", mesh, (0.0, 0.0, 0.0), folder="World/Road", default=made["Shoulder", way])
+    """The strips made again (the gravel of road_edge.py, which reaches under the asphalt; the asphalt and the lines of road_asphalt.py, one surface at the fork and the merge) in
+    place of the export's."""
+    for file, script in (("shoulders.glb", "road_edge.py"), ("asphalt.glb", "road_asphalt.py")):
+        path = os.path.join(FOLDER, file)
+        if not os.path.exists(path):
+            log(f"road: no {file} (run world/{script})")
+            continue
+        for name, mesh in ue.meshes("Road", path, fallback=1.0).items():
+            prefix, way = name.replace("_", "-").split("-")[:2]
+            ue.remove([f"{prefix}-{way}"])
+            ue.spawn(f"{prefix}-{way}", mesh, (0.0, 0.0, 0.0), folder="World/Road", default=made[prefix, way])
 
 
 def pad(maps):

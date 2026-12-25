@@ -21,7 +21,7 @@ car.material("C_Hard", "plastic_fine", (0.040, 0.041, 0.043), rough=1.08, bump=0
 car.material("C_Small", "plastic_fine", 0.033, rough=0.95, bump=0.35)
 car.material("C_Tunnel", "plastic_fine", 0.032, rough=1.2, bump=0.5)
 car.material("C_Wheel", "leather_wheel", (0.040, 0.041, 0.043), rough=0.98)
-car.material("C_Dimple", "lining_vinyl", (0.040, 0.041, 0.043), rough=0.9, bump=-1.0)
+car.material("C_Dimple", "lining_vinyl", (0.040, 0.041, 0.043), rough=1.08, bump=-1.0, specular=0.30)      # as dull as the leather beside it on the rim
 car.material("C_Pad", "leather_fine", (0.042, 0.043, 0.045), rough=1.05)
 car.material("C_Leather", "leather_seat", 0.033)
 car.material("C_ClothDark", "cloth_a", (0.050, 0.051, 0.058))
@@ -385,10 +385,10 @@ def door():
 
 
 def corner():
-    """The black triangle before the door's window with the outer mirror's lever."""
+    """The black triangle before the door's window with the outer mirror's lever: close to the pane, its edge rolled back to it, its long side under the pillar's rubber."""
     cols = ((0.1660, 0.3920), (0.2000, 0.3680), (0.2600, 0.3200), (0.3200, 0.2740), (0.3800, 0.2480), (0.4350, 0.2380))
-    s = loft([[(-0.6290 + 0.331 * (z - 0.361) + 0.0125 + 0.040 * (0.361 - z), y, z) for z in np.linspace(0.2280, top, 5)] for y, top in cols], 0, 0.010, (0, 0, 0.35)).lifted(wave(0.0003, 0.1, 44))
-    made = panel(s, s.whole(0.001, 0.005), (), 0.0030, 0.012, 0.010, mat="C_Hard")
+    s = loft([[(-0.6290 + 0.331 * (z - 0.361) + 0.0090 + 0.040 * (0.361 - z), y, z) for z in np.linspace(0.2280, top, 5)] for y, top in cols], 0, 0.010, (0, 0, 0.35)).lifted(wave(0.0003, 0.1, 44))
+    made = panel(s, s.whole(0.001, 0.005), (), 0.0065, 0.011, 0.010, mat="C_Hard")
     c = np.array(s.find((-0.650, 0.236, 0.2700)))
     f = s.frame(*c)
     f = shifted(f, spin=-math.degrees(math.atan2(f[2, 0], f[2, 1])))
@@ -401,34 +401,7 @@ def corner():
 
 def wipers():
     """The old model has none; from the seat they lie across the foot of every picture."""
-    def on(x, y, h):
-        z = car.shell.glass_over(x, y, 0.1)
-        dy = (car.shell.glass_over(x, y + 0.01, 0.1) - car.shell.glass_over(x, y - 0.01, 0.1)) / 0.02
-        dx = (car.shell.glass_over(x + 0.01, y, 0.1) - car.shell.glass_over(x - 0.01, y, 0.1)) / 0.02
-        n = unit((-dx, -dy, 1.0))
-        return np.array([x, y, z]) + n * h, n
-    made = Geo.join([])
-    for (ax, ay), (bx, by), pivot, knee, hook in (((-0.232, 0.532), (0.196, 0.546), (-0.470, 0.545), (-0.330, 0.512), (-0.100, 0.500)), ((0.262, 0.528), (0.586, 0.412), (-0.030, 0.640), (0.110, 0.560), (0.330, 0.470))):
-        t = np.linspace(0, 1, 40)
-        line = [on(ax + (bx - ax) * q, ay + (by - ay) * q, 0.0) for q in t]
-        P, n = np.array([q[0] for q in line]), line[20][1]
-        made += sweep(P + n * 0.0050, np.array([(-0.0009, -0.0046), (0.0009, -0.0046), (0.0030, 0.0030), (0.0030, 0.0046), (-0.0030, 0.0046), (-0.0030, 0.0030)]), up=n, mat="C_Rubber")
-        def yoke(a, b, rise, w, h0):
-            k = (t >= a) & (t <= b)
-            u = (t[k] - a) / (b - a)
-            q = P[k] + n * (h0 + rise * np.sin(np.pi * u) ** 0.7)[:, None]
-            return sweep(q, box2(w, 0.0042, 0.0010), up=n, scale=np.stack([0.55 + 0.45 * np.sin(np.pi * u), np.ones(len(u))], 1), mat="C_Small")
-        made += yoke(0.14, 0.86, 0.0150, 0.0110, 0.0125) + yoke(0.02, 0.30, 0.0060, 0.0080, 0.0098) + yoke(0.70, 0.98, 0.0060, 0.0080, 0.0098)
-        mid = P[20] + n * 0.0290
-        made += block(0.0240, 0.0110, 0.0080, 0.0030, 0.0015, mat="C_Small").at(frame(mid - n * 0.004, n, P[21] - P[19]) @ np.eye(4))
-        a_, b_, c_ = on(*pivot, 0.0)[0] if car.shell.glass_over(*pivot, 0.1) is not None else np.array([*pivot, 0.236]), on(*knee, 0.024)[0], on(*hook, 0.030)[0]
-        a_ = a_ + n * 0.008
-        thick = np.array([a_ + (b_ - a_) * q for q in np.linspace(0, 1, 10)])
-        made += sweep(thick, box2(0.0170, 0.0090, 0.0025), up=n, scale=np.stack([np.linspace(1.15, 0.62, 10), np.linspace(1.2, 0.85, 10)], 1), mat="C_Small")
-        rod = spline(np.array([b_ - (b_ - a_) * 0.04, b_ + (c_ - b_) * 0.45, c_, mid + (c_ - mid) * 0.45 + n * 0.004, mid]), 0.008)
-        made += pipe(rod, 0.0029, 10, up=(1, 0, 0) if abs(unit(c_ - b_)[0]) < 0.6 else (0, 0, 1), ends="round", mat="C_Small")
-        made += lathe(bent([(0.0150, -0.020), (0.0150, 0.0060), (0.0100, 0.0110), (0.0, 0.0120)], 0.002, 4), 32, mat="C_Small").at(frame(a_, n, (0, 1, 0)))
-    return made
+    return car.wiper((-0.232, 0.532), (0.196, 0.546), (-0.470, 0.545), (-0.330, 0.512), (-0.100, 0.500)) + car.wiper((0.262, 0.528), (0.586, 0.412), (-0.030, 0.640), (0.110, 0.560), (0.330, 0.470))
 
 
 # --- round the windows, the roof ------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -474,8 +447,8 @@ def roof():
         r = loft(rows, [0, 0.020, 0.005, 0], 0.012, (0, -0.3, 0.2)).lifted(wave(0.0005, 0.2, 63))
         car.add("Cabin_Roof", panel(r, r.whole(0.001, 0.003), (), 0.0015, 0.004, 0.016, mat="C_Lining"))
         car.add("Cabin_Roof", seal(np.array([q[3] for q in rows]) + (s_ * 0.001, 0, 0), (-s_ * 0.55, 0, -0.8), 0.0060, 0.008))
-        f = frame((s_ * 0.300, -0.105, 0.668), (0, -0.30, -0.95), (0, 1, 0))
-        car.add("Cabin_Roof", visor(0.360, 0.135, 0.016, 0.024, 0.0014, "C_Lining").at(f))
+        f = frame((s_ * 0.275, -0.1075, 0.658), (0, -0.444, -0.896), (0, 1, 0))      # its front edge hangs free of the header, its outer end stops before the header turns down
+        car.add("Cabin_Roof", visor(0.320, 0.135, 0.016, 0.024, 0.0014, "C_Lining").at(f))
         # The B-post, from the sill to the roof.
         b = loft([[(s_ * q, y, z) for q, y in ((0.655 - k, -0.735), (0.628 - k, -0.745), (0.628 - k, -0.800), (0.655 - k, -0.830))] for z, k in ((-0.32, 0.0), (0.0, 0.0), (0.23, 0.008), (0.45, 0.052), (0.66, 0.110))], [0, 0.012, 0.012, 0], 0.02, (0, -0.3, 0.2)).lifted(wave(0.0006, 0.2, 64))
         car.add("Cabin_Roof", facing(b.sheet(0.02, "C_Pillar"), (-s_, 0, 0)))

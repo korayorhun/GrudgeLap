@@ -534,15 +534,15 @@ void FGlpCarView::BuildLamps(const FGlpLampAssets& Assets, bool bPlayer, const F
 				Beams.Add(Beam);
 			}
 		}
-		// The tail lamps' red on the road behind: a wide soft spot at each lamp, just behind the body, aimed back and a little down, so
-		// that the red begins under the bumper and thins out over the next metres (0.90; aimed half down it lay there as two round
-		// spots). Until then one spot in the middle laid a red patch with a hard front edge on the road a metre behind the car. An omni
+		// The tail lamps' red on the road behind: a wide spot at each lamp, just behind the body, aimed back and falling off from its
+		// middle, so that both lie there as one wash that thins out over the next metres (0.91; aimed down with a narrow middle, 0.90,
+		// each drew a round spot where that middle met the road; an even cone to 58 degrees made each spot twice as bright and no less separate). Until then one spot in the middle laid a red patch with a hard front edge on the road a metre behind the car. An omni
 		// light lit the cabin red through the rear window.
 		for (int32 i = 2; i < 4; ++i)
 		{
 			const FVector At(LampRest[i].X, Body.Max.Y + 8.0, LampRest[i].Z);
-			if (USpotLightComponent* Light = GlpLamps::Spot(Root, Frame, FTransform(FRotator(-22.f, 90.f, 0.f), At), 0.9f, FLinearColor::FromSRGBColor(FColor(255, 20, 10)),
-				5.f, 80.f, 700.f, false, nullptr))
+			if (USpotLightComponent* Light = GlpLamps::Spot(Root, Frame, FTransform(FRotator(-6.f, 90.f, 0.f), At), 0.9f, FLinearColor::FromSRGBColor(FColor(255, 20, 10)),
+				5.f, 85.f, 700.f, false, nullptr))
 			{
 				Light->SetSourceRadius(6.f);
 				Light->SetVolumetricScatteringIntensity(0.5f);
@@ -613,6 +613,24 @@ void FGlpCarView::SetLamps(const FGlpLampState& State, const FGlpLampAssets& Ass
 	{
 		ShowLamps();
 		ApplyTail();
+	}
+}
+
+void FGlpCarView::AimBeams(float Main)
+{
+	if (!Lamps.bPlayer || FMath::IsNearlyEqual(Main, BeamsAimed, 0.002f))
+	{
+		return;
+	}
+	BeamsAimed = Main;
+	for (const TWeakObjectPtr<USpotLightComponent>& Beam : Beams)
+	{
+		if (USpotLightComponent* Light = Beam.Get())
+		{
+			Light->SetRelativeRotation(FRotator(Main * GlpLamps::MainBeamLift, -90.f, 0.f));
+			Light->SetIntensity(GlpLamps::LowBeamCandela * FMath::Lerp(1.f, GlpLamps::MainBeamGain, Main));
+			Light->SetAttenuationRadius(FMath::Lerp(15000.f, 32000.f, Main));
+		}
 	}
 }
 

@@ -65,8 +65,10 @@ def returned_light(m, coefficient, lobe, entrance):
         "On": night("LampOn", 2900), "Gain": night("RetroGain", 3000), "Exposure": node(m, unreal.MaterialExpressionEyeAdaptation, -1400, 3100)}, {}, x=-800, y=2400, size=1, description="Retroreflection")
 
 
-# How a kind of surface differs from the plain one: "retro" (cd per lux per m2, the lobe in degrees), "glow" (a lens lit from behind, its light a parameter).
-KINDS = {"plain": {}, "sheeting": dict(retro=(70.0, 1.5)), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
+# How a kind of surface differs from the plain one: "retro" (cd per lux per m2, the lobe in degrees), "glow" (a lens lit from behind, its light a parameter),
+# "rough" (a share of the scan's roughness), "specular". Sheeting is beads under a clear, glossy film: as rough as the paint it was scanned as, a low sun behind the player veiled the whole
+# sign; and the engine's highlight has so long a tail that even the glossy film's lay over the green four degrees beside the sun's mirror image, where a photograph shows none: a fifth of it is left.
+KINDS = {"plain": {}, "sheeting": dict(retro=(70.0, 1.5), rough=0.3, specular=0.1), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
 
 
 def master(kind):
@@ -79,6 +81,8 @@ def master(kind):
             mel.connect_material_expressions(outputs["base"][0], outputs["base"][1], back, "A")
             mel.connect_material_expressions(returned_light(m, *how["retro"], "saturate(2.0 * dot(normalize(N), l))"), "", back, "B")
             outputs["emissive"] = back
+        if "specular" in how:
+            outputs["specular"] = how["specular"]
         if how.get("glow"):
             outputs["emissive"] = ue.vector(m, "Glow", (0.0, 0.0, 0.0, 0.0), -400, 900)
         _masters[kind] = ue.finish(m, **outputs)
@@ -129,6 +133,7 @@ def looks(package, path, plant=None):
             scalars.update(Rusty=1.0, RustScale=extras.get("rustScale", 1.0))
         vectors = {"Tint": tuple(pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))}
         kind = SURFACES.get(name, "leaf" if entry.get("doubleSided") else "plain")
+        scalars["Rough"] *= KINDS[kind].get("rough", 1.0)
         if kind == "lit":
             gain = extras.get("emissive", 1.0) * 1000.0
             vectors["Glow"] = tuple(c * gain for c in entry.get("emissiveFactor", (0.0, 0.0, 0.0))) + (0.0,)
@@ -233,14 +238,14 @@ def rural(plant):
         place(f"Rural-{table}", "Rural", [f"small/{table[6:]}.glb"], table, plant=plant, cull=500)
 
     # The conductors: one-metre pieces stretched from point to point.
-    mesh, path = piece("Rural", "poles/wire_1m.glb", preserve="area")
     pieces = []
     for x0, y0, z0, x1, y1, z1 in ue.floats(os.path.join(SOURCES, "Scatter", "wires.f32"), 6):
         way = unreal.Vector((x1 - x0) * 100.0, (z1 - z0) * 100.0, (y1 - y0) * 100.0)
         middle = unreal.Vector((x0 + x1) * 50.0, (z0 + z1) * 50.0, (y0 + y1) * 50.0)
         pieces.append(unreal.Transform(middle, unreal.MathLibrary.make_rot_from_z(way), unreal.Vector(1.0, 1.0, way.length() / 100.0)))
-    if pieces:
-        ue.instances("Rural-Wires", mesh, pieces, materials=looks("Rural", path), shadows=False, folder="World/Built")
+    for label, file, reach in (("Rural-Wires", "wire_1m", dict(cull=42.0)), ("Rural-WiresAfar", "wire_afar", dict(begin=34.0, cull=1500.0))) if pieces else ():
+        mesh, path = piece("Rural", f"poles/{file}.glb", preserve="area")
+        ue.instances(label, mesh, pieces, materials=looks("Rural", path), shadows=False, folder="World/Built", **reach)
 
     # The game moves the train's vehicles by their tags, hangs the headlamp on the first and shows them only while the train runs: any place will do.
     for i, name in enumerate(TRAIN):

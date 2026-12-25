@@ -24,7 +24,7 @@ float3 c = Base * Tint * Vertex.rgb;
 c *= 1.0 + Fuzz * 1.8 * edge * edge * edge;
 Occlusion = Orm.r * Vertex.a;
 Roughness = clamp(Orm.g * Rough, 0.04, 1.0);
-Specular = lerp(0.5, 0.18, saturate(Fuzz)) * lerp(0.35, 1.0, Vertex.a);
+Specular = lerp(Shine, 0.18, saturate(Fuzz)) * lerp(0.35, 1.0, Vertex.a);
 return c;"""
 
 
@@ -86,7 +86,7 @@ def cabin_master():
     mel.connect_material_expressions(vertex, "", rgba, "A")
     mel.connect_material_expressions(raw, "A", rgba, "B")
     made = ue.custom(m, CABIN_HLSL, {"Base": (reads["Base"], "RGB"), "Orm": (reads["Orm"], "RGB"), "Vertex": rgba, "Tint": ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -1050, 800),
-                                     "Rough": ue.scalar(m, "Rough", 1.0, -1050, 950), "Fuzz": ue.scalar(m, "Fuzz", 0.0, -1050, 1030), "N": node(m, unreal.MaterialExpressionVertexNormalWS, -1050, 1100),
+                                     "Rough": ue.scalar(m, "Rough", 1.0, -1050, 950), "Fuzz": ue.scalar(m, "Fuzz", 0.0, -1050, 1030), "Shine": ue.scalar(m, "Shine", 0.5, -1200, 1030), "N": node(m, unreal.MaterialExpressionVertexNormalWS, -1050, 1100),
                                      "V": node(m, unreal.MaterialExpressionCameraVectorWS, -1050, 1200)}, {"Occlusion": 1, "Roughness": 1, "Specular": 1}, description="Cabin")
     metal = node(m, unreal.MaterialExpressionMultiply, -700, 1000)
     mel.connect_material_expressions(reads["Orm"], "B", metal, "A")
@@ -122,7 +122,8 @@ def surfaces(package, path, master):
                 # A drawn face (one metre to the sheet) is read by the driver from the first frame on: it stays whole in memory.
                 maps[parameter] = ue.texture("Cabin", "T_" + os.path.splitext(os.path.basename(file))[0], file, kind, flip_green=kind == "normal", stay=key == "base" and row["metres"] == 1.0)
         tint = tuple(pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))
-        scalars = {"Repeats": 1.0 / row["metres"], "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0))}
+        scalars = {"Repeats": 1.0 / row["metres"], "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
+                   "Shine": extras.get("specular", row.get("specular", 0.5))}
         # Lit: a face or a legend that shines at night, its colour (linear) as a share of the screen's white.
         light = tuple(extras.get("lit", row.get("lit", (0.0, 0.0, 0.0))))[:3] + (0.0,)
         made[name] = ue.instance(package, f"MI_{name}", master, scalars=scalars, vectors={"Tint": tint, "Lit": light}, textures=maps)

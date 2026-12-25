@@ -8,6 +8,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -28,6 +29,7 @@ namespace
 	const TCHAR* const LockName = TEXT("Global\\GrudgeLap.SingleInstance");
 	const TCHAR* const CallName = TEXT("Global\\GrudgeLap.Activate");
 	HANDLE Lock = nullptr;
+	uint8 ExitCode = 0;   // GlpInstance::Leave
 	HANDLE Call = nullptr;
 #endif
 
@@ -155,6 +157,38 @@ bool GlpInstance::Summoned()
 #else
 	return false;
 #endif
+}
+
+void GlpInstance::LeaveInTime()
+{
+#if PLATFORM_WINDOWS
+	if (!Packaged())
+	{
+		return;
+	}
+	FCoreDelegates::OnEnginePreExit.AddLambda([]
+	{
+		GLog->Flush();
+		// A thread of Windows' own: the engine's are being taken down meanwhile.
+		if (HANDLE Watch = ::CreateThread(nullptr, 0, [](void*) -> ::DWORD
+			{
+				::Sleep(4000);
+				::TerminateProcess(::GetCurrentProcess(), ExitCode);
+				return 0;
+			}, nullptr, 0, nullptr))
+		{
+			::CloseHandle(Watch);
+		}
+	});
+#endif
+}
+
+void GlpInstance::Leave(uint8 Code)
+{
+#if PLATFORM_WINDOWS
+	ExitCode = Code;
+#endif
+	FPlatformMisc::RequestExitWithStatus(false, Code);
 }
 
 void GlpInstance::ComeForward()

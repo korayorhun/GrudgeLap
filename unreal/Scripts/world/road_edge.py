@@ -1,10 +1,11 @@
 """The gravel strips beside the asphalt as meshes of their own: Import/World/Road/shoulders.glb, one node Shoulder-<path> each, in the track's axes.
 
-Usage: python road_edge.py <Import/track.glb> <Import/World/Road/shoulders.glb>
+Usage: python road_edge.py <Import/track.glb> <Import/World/Terrain/heights.npz> <Import/World/Road/shoulders.glb>
 
 The export's strips begin exactly where the asphalt ends, two edges laid side by side: a dark hairline ran along every road, the gap between them. Here the
 gravel reaches a hand's breadth under the asphalt, a finger lower, so that the road has a rim and nothing shows between the two. Everything else (heights,
-texture coordinates, normals, tangents, the baked shade) is the export's, so the wheels stand on what is drawn.
+texture coordinates, normals, tangents, the baked shade) is the export's, so the wheels stand on what is drawn. Between two branches that part or meet the strips are
+road_fork.py's: they fill the gap and end at its middle.
 """
 import json
 import os
@@ -40,8 +41,10 @@ def reader(path):
 
 
 def main():
-    source, out = sys.argv[1:3]
-    doc, accessor = reader(source)
+    from road_fork import Track, grid, tangents                                    # it builds on this file's reader
+    source, terrain, out = sys.argv[1:4]
+    track = Track(source, terrain)
+    doc, accessor = track.doc, track.accessor
     parents = {c: i for i, n in enumerate(doc["nodes"]) for c in n.get("children", ())}
     writer = Writer()
     for number, node in enumerate(doc["nodes"]):
@@ -72,6 +75,19 @@ def main():
                     t = (COLUMNS / STRIP)[None, :, None]
                     ends.append(inner[:, None] + (outer - inner)[:, None] * t)
                 made[key] = np.stack(ends, 1)                                   # quad, end along the road, column, values
+            side, name = track.side(node["name"][9:]), node["name"][9:]
+            if side is not None:
+                strip, keep = track.strips[name], np.ones(quads, bool)
+                for j in track.junctions:
+                    here = np.nonzero(j.within(side, made["uv0"][:, :, 0, 1].mean(1), j.verge[side]))[0]
+                    x, _ = strip.place(made["position"][here].mean((1, 2))[:, [0, 2]], j.search(side))
+                    keep[here[x * -side > 0.0]] = False
+                    for p in filter(None, (j.gravel(side), j.missing(side))):
+                        ahead = np.repeat(np.stack([strip.ahead[p["rows"], 0], np.zeros(len(p["rows"])), strip.ahead[p["rows"], 1]], 1), len(COLUMNS), 0)
+                        parts.append(dict(position=p["points"], index=grid(len(p["rows"]), len(COLUMNS), p["points"]), material="W_Road_Shoulder", normal=p["normal"],
+                                          tangent=tangents(p["normal"], ahead), colour=np.ones((len(p["points"]), 4)), uv0=np.stack([p["u"], p["along"]], 1)))
+                made = {key: v[keep] for key, v in made.items()}
+                quads = int(keep.sum())
             made["position"][:, :, 0, 1] -= UNDER
             made["colour"] = np.clip(made["colour"], 0.0, 1.0)
             for key in ("normal", "tangent"):

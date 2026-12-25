@@ -71,9 +71,9 @@ void Zones(float d, float near1, float near2, float far1, float far2, out float 
     float e = d + 0.26 * near1 + 0.10 * near2;
     packed = 1.0 - Even(0.10, 0.62 + 0.45 * far1, e);
     float wheel = exp(-(e - 0.95) * (e - 0.95) / 0.07) * Even(0.10, 0.75, far2);    // where cars pull off the road
-    packed = max(packed, 0.92 * wheel);
+    packed = 0.62 * max(packed, 0.92 * wheel);      // the loose stones lie up to the asphalt, among the packed ones
     soil = Even(1.55 + 0.45 * far2, 2.45, e + 0.12 * near2);
-    dust = saturate(0.16 + 0.42 * packed + 0.22 * near2 + 0.20 * far1);
+    dust = saturate(0.16 + 0.14 * packed + 0.22 * near2 + 0.20 * far1);
 }
 
 // The lower stones of one layer vanish under the higher ones of the other. want: 0 all a, 1 all b.
@@ -89,7 +89,7 @@ float3 Weathered(float3 c, float height, float dust, float near2, float far1, fl
     float3 face = lerp(c, grey * float3(1.14, 0.98, 0.84), 0.10 + 0.10 * far2);
     float lies = saturate(dust * (1.15 - 0.55 * height));
     face = lerp(face, float3(0.255, 0.150, 0.088) * (0.72 + 0.5 * Grey(c) / 0.10 * 0.5), lies * 0.55);
-    return face * float3(1.06, 1.03, 0.74) * (1.0 + 0.16 * far1 + 0.10 * near2);          // the owner's burnt orange: less of the red and the pink
+    return face * float3(0.89, 0.70, 0.39) * (1.0 + 0.16 * far1 + 0.10 * near2);          // the owner's burnt orange, dark (0.91: it had come out paler and sandier than 0.81's)
 }
 
 // The asphalt of one point from its section's maps, sharper near the eye than their pixel of 11 mm: cracks and tar are cut
@@ -101,6 +101,8 @@ void Asphalt(float3 map, float3 fist, float3 hand, float rough01, float high01, 
              out float3 base, out float rough, out float bumpX, out float bumpS, out float open, out float seal, out float mm)
 {
     float near = 1.0 - Even(0.003, 0.012, foot);
+    // The stones' own scan reaches much farther than the cuts: from the camera behind the car (11 mm a pixel) the map's pale blots drew the road as brushed felt.
+    float stones = 1.0 - Even(0.012, 0.048, foot);
     mm = -24.0 + 32.0 * high01;
     float edge = 1.0 + 500.0 * foot;                                       // half the width of a cut, mm
     float inTar = (tar01 - 0.5) * 60.0;                                    // mm inside the band
@@ -112,14 +114,17 @@ void Asphalt(float3 map, float3 fist, float3 hand, float rough01, float high01, 
     float crack = lerp(crackSoft, Even(-edge, edge, inCrack + 0.5 * ragged), near) * (1.0 - 0.8 * seal);
     float3 tar = float3(0.050, 0.047, 0.044) + 0.10 * hand;
     float3 dark = float3(0.022, 0.019, 0.017);
-    float3 body = lerp(map, fist, near * 0.88 * (1.0 - max(sealSoft, crackSoft)));
+    float3 body = lerp(map, fist, stones * 0.88 * (1.0 - max(sealSoft, crackSoft)));
     base = body + ((seal - sealSoft) * (tar - hand) + (crack - crackSoft * (1.0 - 0.8 * seal)) * (dark - hand)) * near;
     float bare = (1.0 - 0.80 * seal) * (1.0 - crack);
     // The scans were lit by their own sky: neither pink nor pale; photographs of the valley's roads at noon show 90 to 140 of 255, this comes to about 130.
-    base = max(base, 0.010 * hand) * lerp(float3(1.0, 1.0, 1.0), grain, bare * lerp(0.58, 0.95, near)) * float3(0.505, 0.530, 0.534);
+    base = max(base, 0.010 * hand) * lerp(float3(1.0, 1.0, 1.0), grain, bare * lerp(0.58, 0.95, stones)) * float3(0.475, 0.520, 0.550);
     rough = saturate(rough01 + (grainRough - 0.5) * 0.35 * bare);
-    bumpX = slopeX * lerp(1.0, 0.8, seal) + grainX * (0.12 + 0.60 * bare);
-    bumpS = slopeS * lerp(1.0, 0.8, seal) + grainS * (0.12 + 0.60 * bare);
+    // The map's own relief is a pixel of 11 mm wide: true at a crack's lip and along a band of tar, a coarse pudding between them once the sun is low. There the aggregate's scan
+    // has the stones.
+    float coarse = lerp(0.35, 1.0, max(crackSoft, 4.0 * sealSoft * (1.0 - sealSoft)));
+    bumpX = slopeX * coarse + grainX * (0.12 + 0.70 * bare);
+    bumpS = slopeS * coarse + grainS * (0.12 + 0.70 * bare);
     open = lerp(1.0, grainOpen, 0.7 * bare) * (1.0 - 0.75 * crack);
 }
 
@@ -133,20 +138,21 @@ float Paint(float across, float wide, float left01, float tone, float yellow, fl
     float soft = 0.05 + 6.0 * foot;
     float whole = Even(0.46 - soft, 0.46 + soft, left);
     float3 white = float3(0.640, 0.620, 0.575);
-    float3 gold = float3(0.520, 0.300, 0.050);
+    float3 gold = float3(0.500, 0.270, 0.015);
     colour = lerp(white, gold, yellow);
     float worn = saturate(0.36 - 0.70 * (left01 - 0.72) + 0.20 * streak + 0.16 * blotch);
-    float3 greyed = lerp(float3(0.345, 0.332, 0.305), float3(0.330, 0.225, 0.095), yellow);
+    float3 greyed = lerp(float3(0.345, 0.332, 0.305), float3(0.330, 0.190, 0.035), yellow);
     colour = lerp(colour, greyed, worn) * (0.80 + 0.24 * tone);
     return whole;
 }
 
-// Rain: the pores fill and darken, a sheen, mirrors where the puddles stand. porous: 1 bare stone, 0 tar or paint.
+// Rain: the pores fill and darken, a sheen, mirrors where the puddles stand. porous: 1 bare stone, 0 tar or paint. Outside the water the stones keep nearly all their relief:
+// a film a tenth of a millimetre thick follows them, and without it the wet lanes were one grey sheet.
 void Rain(float wetness, float puddle, float porous, inout float3 base, inout float rough, inout float bumpX, inout float bumpS)
 {
     base = base * lerp(1.0, lerp(0.86, 0.50, porous), wetness);
     rough = lerp(rough, lerp(0.22, 0.04, puddle), wetness);
-    float left = 1.0 - wetness * lerp(0.55, 1.0, puddle);
+    float left = 1.0 - wetness * lerp(0.15, 1.0, puddle);
     bumpX = bumpX * left;
     bumpS = bumpS * left;
 }
@@ -311,6 +317,21 @@ STRUCT_HLSL = r"""struct FGlpRoad
         return Data.SampleGrad(DataSampler, float3(turn.x * x / 11.0 + 0.5, place, number), dx * turn / float2(11.0, 88.0), dy * turn / float2(11.0, 88.0)).a;
     }
 
+    // Where water stands: in what the wheels have worn down and along the edges, where the road's crown sends it, here and there more and less; in the hollows and the open
+    // cracks first, and never on the stones' tops. (A mask that came again every nine metres lay across the wet road like the rungs of a ladder.)
+    float Puddle(float2 at, float2 dx, float2 dy, float mm, float high)
+    {
+        // The noises lie across the road at odd angles: along it they do not come round again.
+        float2x2 one = float2x2(0.825, -0.565, 0.565, 0.825) / 67.0;
+        float2x2 two = float2x2(0.454, 0.891, -0.891, 0.454) / 19.0;
+        float4 wide = Noise.SampleGrad(NoiseSampler, mul(one, at), mul(one, dx), mul(one, dy));
+        float4 fine = Noise.SampleGrad(NoiseSampler, mul(two, at), mul(two, dx), mul(two, dy));
+        float x = abs(at.x);
+        float rut = exp(-(x - 1.95) * (x - 1.95) / 0.12) + exp(-(x - 3.55) * (x - 3.55) / 0.12);
+        float field = 0.95 * (wide.x - 0.5) + 0.75 * (fine.y - 0.5) + 0.35 * (fine.z - 0.5) + 0.15 * rut + 0.20 * Even(4.3, 4.9, x) - 0.45 * Even(5.05, 5.4, x);
+        return saturate((field - 0.27 - 0.012 * clamp(mm, -6.0, 2.0) - 0.20 * (high - 0.5)) * 25.0);
+    }
+
     // Unit vectors on the surface along the first and the second of the coordinates whose screen derivatives are dx and dy, whichever way the mesh is wound.
     void Axes(float3 relative, float3 up, float2 dx, float2 dy, out float3 first, out float3 second)
     {
@@ -358,9 +379,7 @@ float3 base;
 float2 bump;
 float rough, open, porous, mm, paint, high;
 R.Road(at.x, at.y, dx, dy, base, rough, bump, open, porous, mm, paint, high);
-// Water stands where the world's puddle mask is high, in the hollows and the open cracks first, and never on the stones' tops.
-float2 ground = Position.xy / 900.0;
-float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.56 - 0.012 * clamp(mm, -6.0, 2.0) - 0.05 * (high - 0.5)) * 6.0);
+float puddle = R.Puddle(at, dx, dy, mm, high);
 rough = max(rough, 0.80);   // a low sun ran along every smoother patch and tyre mark like spilled paint
 R.Rain(Wetness, puddle, porous, base, rough, bump.x, bump.y);
 """ + FINISH_HLSL
@@ -439,7 +458,7 @@ rough = lerp(rough, q3, lies);
 bump *= 1.0 - lies;
 open = lerp(open, o3, lies);
 float2 ground = Position.xy / 900.0;
-float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.56 - 0.012 * clamp(mm, -6.0, 2.0) - 0.05 * (high - 0.5)) * 6.0) * (1.0 - lies);
+float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.62 - 0.012 * clamp(mm, -6.0, 2.0) - 0.20 * (high - 0.5)) * 25.0) * (1.0 - lies);
 R.Rain(Wetness, puddle, porous * (1.0 - whole), base, rough, bump.x, bump.y);
 """ + FINISH_HLSL
 
@@ -477,8 +496,8 @@ bump *= lerp(1.0, 0.55, whole);
 open = lerp(open, 1.0, 0.6 * whole);
 porous *= 1.0 - whole;
 Whole = whole;
-float2 ground = Position.xy / 900.0;
-float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.56 - 0.012 * clamp(mm, -6.0, 2.0)) * 6.0);
+// The water stands on the paint as it does on the road round it.
+float puddle = R.Puddle(at, dx, dy, mm, high);
 R.Rain(Wetness, puddle, porous, base, rough, bump.x, bump.y);
 first = lateral;
 """ + FINISH_HLSL

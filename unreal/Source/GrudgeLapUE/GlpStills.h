@@ -29,6 +29,8 @@ struct FGlpStill
 	TOptional<FVector4> Drive;
 	/** Seconds from the cut to the picture (the lighting's and the upscaler's histories need a second or two), or below zero the run's. */
 	float Settle = -1.f;
+	/** Console commands given at the cut, for comparisons in one run: "r.X:1;r.Y:0". They stay for the pictures after it. */
+	TArray<FString> Commands;
 };
 
 namespace GlpStills

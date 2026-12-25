@@ -74,7 +74,9 @@ FGlpShot FGlpCameraRig::Follow(const FTransform& Car, const FVector& Velocity, f
 	const FVector CarUp = Car.GetUnitAxis(EAxis::Z);
 	const float Tilt = 1.f - FMath::Max(static_cast<float>(CarUp.Z), -1.f);
 	const FVector Target = Local(FVector3f(0.f, 1.7f - CgHeight + 2.2f * Tilt, 7.4f));
-	ChaseEye = bChaseSet ? FMath::Lerp(ChaseEye, Target, FMath::Clamp(DeltaSeconds * 6.f, 0.f, 1.f)) : Target;
+	// Carried along with three quarters of the car's speed first, as the film view's eye is: left to the spring alone it hung back a sixth of a second of travel, 5 m more at
+	// 118 km/h and 9 m at 200, and the faster one drove, the smaller the car was (0.91). The quarter that is left still lets it pull away a little.
+	ChaseEye = bChaseSet ? FMath::Lerp(ChaseEye + Velocity * (0.75 * DeltaSeconds), Target, FMath::Clamp(DeltaSeconds * 6.f, 0.f, 1.f)) : Target;
 	bChaseSet = true;
 	const FVector Focus = Local(FVector3f(0.f, 0.7f - CgHeight, -2.f));
 	// A knock jolts the chase eye too, two and a half times as far. Over a crest the eye stays 0.9 m over the ground

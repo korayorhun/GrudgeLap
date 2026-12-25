@@ -71,8 +71,9 @@ TStaticArray<GlpWindscreen::FBlade, 2> GlpWindscreen::Blades(int32 Catalogue)
 		return Pair;
 	}
 	// A left-hand-drive car's pair: the driver's from near the left corner, the passenger's from by the middle.
-	Pair[0] = FBlade{ FVector2f(-0.50f, -0.04f), 0.62f, 1.62f };
-	Pair[1] = FBlade{ FVector2f(0.07f, -0.04f), 0.55f, 1.62f };
+	// Between them they clear the fan the road is seen through; at 0.62 and 0.55 m (until 0.91) only the lowest quarter of the picture's glass.
+	Pair[0] = FBlade{ FVector2f(-0.50f, -0.04f), 0.76f, 1.62f };
+	Pair[1] = FBlade{ FVector2f(0.07f, -0.04f), 0.64f, 1.62f };
 	return Pair;
 }
 

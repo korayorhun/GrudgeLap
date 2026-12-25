@@ -1989,6 +1989,13 @@ USUAL = {
     "C_Needle": ("plain", (0.80, 0.10, 0.02), {"rough": 0.45, "lit": (0.30, 0.10, 0.05)}), "C_Live": ("plain", 0.04, {"rough": 0.4}),
 }
 
+# The dark skins and plastics: tile -> (its own mean roughness, what it shall come to, the strength of its sheen, how much deeper its grain). Satin, as the scans are, and with the engine's usual
+# half of specular, the white sheen was two to three times the leather's own light: with the sun behind the driver a black dash stood there as an even pale grey board, brighter than the road (0.92).
+# Matt they fall to charcoal, and the grain breaks what sheen is left. A light skin (tan leather, grey trim) shows its colour anyway and keeps its tile's.
+DULL = {"plastic_coarse": (0.56, 0.75, 0.30, 1.6), "softskin": (0.63, 0.75, 0.30, 1.6), "vinyl": (0.50, 0.75, 0.30, 1.6), "leather_fine": (0.52, 0.75, 0.30, 1.6), "leather_wheel": (0.46, 0.75, 0.30, 1.6),
+        "plastic_fine": (0.57, 0.64, 0.38, 1.0)}
+DARK = 0.08          # the brightest albedo that counts as dark
+
 
 def start(key):
     """The car whose cabin is made: its old model as a reference (car.eye, car.wheel, car.dials, car.mirror_was, car.shell) and the new cabin's store."""
@@ -2200,9 +2207,10 @@ class Cabin:
         return said["out"]
 
     # --- what the new cabin is made of ----------------------------------------------------------------------------------------------------------------------------------
-    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None):
+    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None):
         """Defines a material C_<What>: a row of surfaces.json, its albedo (one number or linear r, g, b: the colour it shall have; walnut, carbon and pictures: 1), and factors on the tile's
-        roughness and relief. metal: 1 for the metal_* and chrome tiles (set by itself). lit: night glow (share of white, times the colour)."""
+        roughness and relief. metal: 1 for the metal_* and chrome tiles (set by itself). lit: night glow (share of white, times the colour). specular: the sheen's strength as the engine counts it
+        (0.5: any glossy plastic). A dark skin takes DULL's roughness, sheen and grain by itself, times the factors given here; one that gives its own specular is left as it is."""
         if not name.startswith("C_"):
             raise ValueError("materials are named C_<What>")
         if surface not in self.table:
@@ -2211,6 +2219,11 @@ class Cabin:
             raise ValueError(f"surfaces.json has no row {surface}; it has {sorted(self.table)}")
         a = np.broadcast_to(np.asarray(albedo, float), (3,)).copy()
         extras = {"surface": surface}
+        if specular is None and surface in DULL and a.max() < DARK:
+            own, wanted, specular, deeper = DULL[surface]
+            rough, bump = min(rough, 1.04 if wanted > 0.7 else rough) * wanted / own, (1.0 if bump is None else bump) * deeper      # the makers had gone up to 1.10 against the same sheen
+        if specular is not None:
+            extras["specular"] = float(specular)
         if fuzz is not None:
             extras["fuzz"] = float(fuzz)
         if bump is not None:
@@ -2253,6 +2266,44 @@ class Cabin:
         low, high = o.min(0), o.max(0)
         self._single("Mirror", f, sheet2(o, mat="GLP_MirrorGlass", uv=lambda p: np.stack([(p[:, 0] - low[0]) / (high[0] - low[0]), 1 - (p[:, 1] - low[1]) / (high[1] - low[1])], 1)).aged(0, 0), False, size=1.0)
 
+    def on_glass(self, x, y, out=0.0, z0=0.1):
+        """A place on the windscreen over (x, y) of the plan, `out` metres off its outside, and the glass's normal there. Beyond the pane's edge (a wiper's pivot stands on the scuttle) its last slope runs on."""
+        over = lambda a, b: self.shell.glass_over(a, b, z0)
+        back = 0.0
+        while over(x, y - back) is None or over(x, y - back - 0.02) is None:
+            back += 0.005
+            if back > 0.25:
+                raise ValueError(f"no windscreen near ({x:.3f}, {y:.3f})")
+        y0 = y - back
+        dy = (over(x, y0) - over(x, y0 - 0.02)) / 0.02
+        side = [(a, over(x + a, y0)) for a in (-0.01, 0.01)]
+        dx = (side[1][1] - side[0][1]) / 0.02 if None not in (side[0][1], side[1][1]) else 0.0
+        n = unit((-dx, -dy, 1.0))
+        return np.array([x, y, over(x, y0) + dy * back]) + n * out, n
+
+    def wiper(self, a, b, pivot, knee, hook, mat="C_Small", rubber="C_Rubber"):
+        """A wiper at rest on the windscreen, places (x, y) of the plan: the blade from a to b (the rubber on the glass, a long yoke with two small ones, the clip), the arm from its pivot over the
+        knee to the hook, whence its rod reaches down to the blade's middle. Lay it as the car's own lies: from the seat it is seen across the foot of every picture."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        t = np.linspace(0, 1, 40)
+        line = [self.on_glass(*(a + (b - a) * q)) for q in t]
+        P, n = np.array([q[0] for q in line]), line[20][1]
+        made = sweep(P + n * 0.0050, np.array([(-0.0009, -0.0046), (0.0009, -0.0046), (0.0030, 0.0030), (0.0030, 0.0046), (-0.0030, 0.0046), (-0.0030, 0.0030)]), up=n, mat=rubber)
+        def yoke(a, b, rise, w, h0):
+            k = (t >= a) & (t <= b)
+            u = (t[k] - a) / (b - a)
+            q = P[k] + n * (h0 + rise * np.sin(np.pi * u) ** 0.7)[:, None]
+            return sweep(q, box2(w, 0.0042, 0.0010), up=n, scale=np.stack([0.55 + 0.45 * np.sin(np.pi * u), np.ones(len(u))], 1), mat=mat)
+        made += yoke(0.14, 0.86, 0.0150, 0.0110, 0.0125) + yoke(0.02, 0.30, 0.0060, 0.0080, 0.0098) + yoke(0.70, 0.98, 0.0060, 0.0080, 0.0098)
+        mid = P[20] + n * 0.0290
+        made += block(0.0240, 0.0110, 0.0080, 0.0030, 0.0015, mat=mat).at(frame(mid - n * 0.004, n, P[21] - P[19]) @ np.eye(4))
+        a_, b_, c_ = self.on_glass(*pivot, 0.008)[0], self.on_glass(*knee, 0.024)[0], self.on_glass(*hook, 0.030)[0]
+        thick = np.array([a_ + (b_ - a_) * q for q in np.linspace(0, 1, 10)])
+        made += sweep(thick, box2(0.0170, 0.0090, 0.0025), up=n, scale=np.stack([np.linspace(1.15, 0.62, 10), np.linspace(1.2, 0.85, 10)], 1), mat=mat)
+        rod = spline(np.array([b_ - (b_ - a_) * 0.04, b_ + (c_ - b_) * 0.45, c_, mid + (c_ - mid) * 0.45 + n * 0.004, mid]), 0.008)
+        made += pipe(rod, 0.0029, 10, up=(1, 0, 0) if abs(unit(c_ - b_)[0]) < 0.6 else (0, 0, 1), ends="round", mat=mat)
+        return made + lathe(bent([(0.0150, -0.020), (0.0150, 0.0060), (0.0100, 0.0110), (0.0, 0.0120)], 0.002, 4), 32, mat=mat).at(frame(a_, n, (0, 1, 0)))
+
     def seat(self, eye=None, fov=None, drop=None):
         """Moves the driver's eyes (a point of the car) or changes the seat's view (vertical field of view in degrees; how far under the eyes it aims 14 m ahead: 1.0)."""
         if eye is not None:
@@ -2263,13 +2314,14 @@ class Cabin:
                 self.seat_said[k] = v
 
     # --- finishing ------------------------------------------------------------------------------------------------------------------------------------------------------
-    def finish(self, occlusion=True, dust=1.0, wear=1.0, reach=0.09, floor=0.22, samples=6, check=True, to=None, windows=0.0):
+    def finish(self, occlusion=True, dust=1.0, wear=1.0, reach=0.09, floor=0.22, samples=6, check=True, to=None, windows=0.0, floors=None):
         """Cuts big triangles, makes the normals, bakes the occlusion (the old body stands round), lays dust and wear, writes parts/<key>.glb and .json and checks them.
-        reach: how far round a point the occlusion looks (metres; Lumen does the rest); floor: the darkest it gets. occlusion=False: quick, for shapes. to: another folder than
-        Import/Cars/parts (trials that shall not become the car's cabin). windows (0 to 1): how far the occlusion also counts what a point sees of the outside through the windows, for the
-        daylight the material adds to a cabin (cars.py, CABIN_FILL_HLSL): footwells and undersides turn dark, what looks at the glass stays at 1."""
+        reach: how far round a point the occlusion looks (metres; Lumen does the rest); floor: the darkest it gets. occlusion=False: quick, for shapes. to (or to=<folder> on the command
+        line): another folder than Import/Cars/parts (trials that shall not become the car's cabin). windows (0 to 1): how far the occlusion also counts what a point sees of the outside through the windows, for the
+        daylight the material adds to a cabin (cars.py, CABIN_FILL_HLSL): footwells and undersides turn dark, what looks at the glass stays at 1. floors: {node: its own floor}, e.g. for a roof lined in
+        a dark cloth, which the sunlit road and dash light from below."""
         t0 = time.time()
-        self.to = to or PARTS
+        self.to, self.floors = to or next((a[3:] for a in sys.argv if a.startswith("to=") and ("/" in a or "\\" in a)), None) or PARTS, floors or {}
         made = {}
         for name, n in self.nodes.items():
             g = Geo.join(n["geo"]).sound()
@@ -2359,7 +2411,8 @@ class Cabin:
         bpy.data.objects.remove(body)
 
     def _age(self, made, dust, wear, floor, windows=0.0):
-        """Vertex colours: dust on what looks up and in the corners, edges rubbed, slow differences of tone; the alpha the occlusion."""
+        """Vertex colours: dust on what looks up and in the corners, edges rubbed, slow differences of tone; the alpha the occlusion. The film of dust is even: its clouds, a hand to a forearm wide, lay on
+        the dash tops like smoke on felt (0.92). Only a nap (suede, velour, carpet) keeps them: brushed one way here and another there, it does look like that."""
         rng = np.random.default_rng(3)
         k = rng.normal(size=(9, 3)) * rng.uniform(12, 60, (9, 1))
         ph = rng.uniform(0, 6.283, 9)
@@ -2375,19 +2428,22 @@ class Cabin:
             edge = np.clip(curve * 0.0015, 0, 1)
             up = np.clip(N[:, 2], 0, 1) ** 2
             close = 1 - m["O"][:, 1]
-            lies = dust * m["A"][:, 0] * (0.006 + 0.030 * up * (0.35 + 0.65 * np.clip(slow * 1.5 + 0.5, 0, 1)) + 0.030 * close * np.clip(N[:, 2] + 0.5, 0, 1)) * (0 if m["moves"] else 1)
-            rub = wear * m["A"][:, 1]
             albedo = np.stack([self.looks[x]["albedo"] if x in self.looks else np.ones(3) for x in m["names"]])
+            naps = np.array([self.table.get(self.looks[x]["extras"]["surface"], {}).get("fuzz", 0.0) > 0.3 if x in self.looks else False for x in m["names"]])
             of = np.zeros(n, np.int64)
             of[T.ravel()] = np.repeat(m["M"], 3)
-            a = albedo[of]
-            C = m["C"] * (1 + 0.05 * slow[:, None])
+            a, nap = albedo[of], naps[of]
+            film = np.where(nap, 0.35 + 0.65 * np.clip(slow * 1.5 + 0.5, 0, 1), 0.65)
+            lies = dust * m["A"][:, 0] * (0.006 + 0.030 * up * film + 0.030 * close * np.clip(N[:, 2] + 0.5, 0, 1)) * (0 if m["moves"] else 1)
+            rub = wear * m["A"][:, 1]
+            C = m["C"] * (1 + np.where(nap, 0.05, 0.015) * slow)[:, None]
             C = C * (1 + rub[:, None] * 0.22 * edge[:, None])
             grey = np.array([0.34, 0.31, 0.27])
             C = C + lies[:, None] * (grey - a * C).clip(0) / np.maximum(a, 0.02)
             o = m["O"]
             out = 1 - windows * (1 - np.clip((o[:, 2] + 0.03) / 0.25, 0, 1))      # 1: a fifth of all directions open, what the light share of cars.py stands for; 0.03: what the walls throw back
-            m["C"] = np.c_[C, floor + (1 - floor) * np.clip(0.55 * o[:, 0] + 0.45 * o[:, 1], 0, 1) * out]
+            least = self.floors.get(name, floor)
+            m["C"] = np.c_[C, least + (1 - least) * np.clip(0.55 * o[:, 0] + 0.45 * o[:, 1], 0, 1) * out]
 
     def _write(self, made):
         """parts/<key>.glb and .json."""

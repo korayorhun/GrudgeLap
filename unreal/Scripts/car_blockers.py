@@ -3,8 +3,8 @@
 Many models have no engine and no underside. The sun then shone in round the bonnet and out on to the road, fine bright lines in the car's shadow, and through the grille the eye looked
 into an empty, painted hull (the Renault 12). A real car has a radiator there and an engine over the road. The sheets lie only where the model is open: measured, not placed by hand.
 
-The car's frame is that of its model: x right, y up, z back, metres. find(triangles, hubs, eye) returns {"floor": quads, "radiator": quads, "lid": quads}, arrays (n, 4, 3), and the
-shares that were open.
+The car's frame is that of its model: x right, y up, z back, metres. find(triangles, hubs, eye) returns {"floor": quads, "radiator": quads, "lid": quads, "wheels": quads}, arrays
+(n, 4, 3), and the shares that were open.
 """
 import numpy as np
 
@@ -137,6 +137,26 @@ def lid_sheet(points, low, high, hubs, eye, level):
              (x0 + i * step, corner[i, j + 1], low[2] + (j + 1) * step)] for i, j in zip(*np.nonzero(use))]
 
 
+def wheel_sheet(points, hubs, level, low, high):
+    """Seen from the side: where a straight line through a wheel house meets nothing on its way across the car, the sunlit road beyond shone beside the tyre. A sheet in the car's
+    middle closes it."""
+    nz, ny = len(level), int((high[1] - low[1]) / CELL)
+    k, j = np.floor((points[:, 2] - low[2]) / CELL).astype(int), np.floor((points[:, 1] - low[1]) / CELL).astype(int)
+    ok = (k >= 0) & (j >= 0) & (k < nz) & (j < ny)
+    met = np.zeros((nz, ny), bool)
+    met[k[ok], j[ok]] = True
+    z, y = low[2] + (np.arange(nz) + 0.5) * CELL, low[1] + (np.arange(ny) + 0.5) * CELL
+    house = np.zeros((nz, ny), bool)
+    for hub in (hubs[:2].mean(0), hubs[2:].mean(0)):
+        house |= (np.abs(z - hub[2]) < 0.52)[:, None] & (y < hub[1] + 0.40)[None, :]
+    house &= y[None, :] > level[:, None] - 0.01
+    is_open = house & ~met
+    sheet = grow(is_open, 3) & house
+    quads = [[(0.0, low[1] + a * CELL, low[2] + i * CELL), (0.0, low[1] + b * CELL, low[2] + i * CELL), (0.0, low[1] + b * CELL, low[2] + (i + 1) * CELL), (0.0, low[1] + a * CELL, low[2] + (i + 1) * CELL)]
+             for i, a, b in runs(sheet)] if is_open.sum() > 6 else []
+    return quads, float(is_open.sum() / max(house.sum(), 1))
+
+
 def find(triangles, hubs, eye):
     points = points_on(np.asarray(triangles, np.float64), 0.016)
     hubs = np.asarray(hubs)
@@ -149,8 +169,9 @@ def find(triangles, hubs, eye):
     floor, level, floor_share = floor_sheet(lowest, top, x0, low[2])
     radiator, bay_share, maps = radiator_sheet(points[np.abs(points[:, 0]) < between + 0.1], top, level, x0, low, (nx, ny))
     lid = lid_sheet(points, low, high, hubs, eye, level)
-    quads = {name: np.array(q, np.float64).reshape(-1, 4, 3) for name, q in (("floor", floor), ("radiator", radiator), ("lid", lid))}
-    return quads, {"floor": floor_share, "radiator": bay_share}, maps
+    wheels, side_share = wheel_sheet(points, hubs, level, low, high)
+    quads = {name: np.array(q, np.float64).reshape(-1, 4, 3) for name, q in (("floor", floor), ("radiator", radiator), ("lid", lid), ("wheels", wheels))}
+    return quads, {"floor": floor_share, "radiator": bay_share, "wheels": side_share}, maps
 
 
 def mesh(quads):

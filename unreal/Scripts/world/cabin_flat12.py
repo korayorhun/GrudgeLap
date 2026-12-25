@@ -20,6 +20,7 @@ car.drop(node="Object_53", low=(-0.42, 0.90, -0.392), high=(0.42, 0.95, -0.2995)
 car.drop(node="Object_53", low=(-0.47, 1.10, -0.300), high=(0.47, 1.25, 0.16))    # the tub's sides, in front of the toe board
 car.drop(node="Object_68", low=(-0.66, -1.00, -0.15), high=(0.66, -0.50, 0.09))   # two pipes of the engine's that came through the wall behind the seats
 car.drop(node="Object_8|Object_12", low=(-0.64, -0.80, -0.32), high=(0.64, 0.80, -0.04))   # the inner ends of the strakes, which stick out of the doors into the cabin
+car.drop(node="^Object_(96|98)$")                                          # the old wipers, bent rods without a blade: wipers()
 
 car.material("C_Wheel", "leather_wheel", 0.031)
 car.material("C_Spoke", "metal_satin", 0.032, rough=1.20, metal=0)
@@ -207,21 +208,29 @@ def column():
 
 # --- the mirror -----------------------------------------------------------------------------------------------------------------------------------------------------------------
 def rear_mirror():
-    at = np.array([-0.045, 0.505, 0.3890])
+    """In the photographs it hangs 16 cm further forward and 7 cm lower, and a driver leans round it. The game's eye cannot, and there it hid the inside of every right-hand bend: so it hangs higher up the raked
+    glass, where its lower edge stands on the horizon, a hand nearer to the driver and a fifth smaller."""
+    at = np.array([-0.110, 0.350, 0.4600])
     M = frame(at, unit(car.eye - at) + unit((0, -1, 0.02)))
-    foot = np.array([-0.040, 0.470, 0])
+    foot = np.array([-0.105, 0.318, 0])
     foot[2] = car.shell.glass_over(foot[0], foot[1]) - 0.0005
     q = into(M, foot + (0, 0.004, -0.017))
-    shape = box2(0.226, 0.070, 0.0150, 8)
-    body, glass = mirror(shape, 0.030, 0.0050, 0.0018, [(0.0, 0.026, -0.011), (0.001, 0.0390, -0.009), (0.002, 0.0460, 0.003), tuple(q)], 0.0052, 0.0090, mat="C_Mirror")
+    shape = box2(0.182, 0.057, 0.0130, 8)
+    body, glass = mirror(shape, 0.026, 0.0046, 0.0016, [(0.0, 0.019, -0.011), (0.001, 0.0320, -0.009), (0.002, 0.0390, 0.003), tuple(q)], 0.0050, 0.0084, mat="C_Mirror")
     up = np.array(car.shell.ray((*foot[:2], 0.0), (0, 0, 1), "glass", True)[1])
     slope = np.array(car.shell.ray((foot[0], foot[1] + 0.03, 0.0), (0, 0, 1), "glass", True)[1]) - up
     down = unit(np.cross(unit(slope), (1, 0, 0)))
     down = down if down[2] < 0 else -down
     wedge = taper(box2(0.036, 0.030, 0.004, 4), box2(0.016, 0.014, 0.004, 4), 0.018, 0.0025, mat="C_Mirror").at(frame(foot, down, -unit(slope)))
-    lever = plate(box2(0.013, 0.024, 0.005), 0.0060, 0.0018, mat="C_Mirror").at(shifted(M, 0.0, -0.0400, -0.012, nod=10))
+    lever = plate(box2(0.013, 0.024, 0.005), 0.0060, 0.0018, mat="C_Mirror").at(shifted(M, 0.0, -0.0335, -0.012, nod=10))
     car.add("Cabin_Mirror", body.at(M) + wedge + lever, 0.01)
     car.glass(shifted(M, z=0.0002), glass)
+
+
+def wipers():
+    """Two, as in the photographs: the driver's along the foot of the glass, the other one from the middle up to the right-hand pillar."""
+    car.add("Cabin_Dash", car.wiper((-0.085, 1.052), (-0.560, 0.940), (-0.015, 1.120), (-0.110, 1.036), (-0.255, 0.984), "C_Shroud")
+            + car.wiper((0.225, 1.012), (0.590, 0.806), (0.080, 1.128), (0.170, 1.028), (0.340, 0.922), "C_Shroud"))
 
 
 # --- the dashboard ------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -833,7 +842,7 @@ def over():
 
 
 # --- all of it ----------------------------------------------------------------------------------------------------------------------------------------------------------------
-PARTS = {"wheel": lambda: car.steering(W, wheel()), "binnacle": binnacle, "column": column, "mirror": rear_mirror, "dash": dash, "air": air, "pillars": pillars, "roof": roof, "doors": doors, "console": console,
+PARTS = {"wheel": lambda: car.steering(W, wheel()), "binnacle": binnacle, "column": column, "mirror": rear_mirror, "wipers": wipers, "dash": dash, "air": air, "pillars": pillars, "roof": roof, "doors": doors, "console": console,
          "seats": seats, "floor": floor, "rear": rear, "over": over}
 for name_, make in PARTS.items():
     if not ONLY or name_ in ONLY[0]:

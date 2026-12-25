@@ -813,7 +813,7 @@ peak-normalised; the road loop with a 0.5 s cross-fade). The game pitches and fa
 slip of the four wheels (`TyreAudio`); the road loop is the tread's roar as heard in a cabin, recorded at about
 motorway speed. Wind and bumps are synthesised.
 
-## Traffic (`traffic/drone.wav`)
+## Traffic (`traffic/drone.wav`; the Unreal version's `traffic/engine0.wav` … `engine13.wav`, `traffic/tread.wav`, `traffic/spray.wav`)
 
 The drones' engine: 2.4 s of the flat-twelve voice itself (`GranularEngine` on the flat-twelve's banks, held at 3,200
 rpm and 0.35 of the throttle, rendered to a WAV by a one-off test of the audio project and, since banks2, from the
@@ -821,7 +821,20 @@ F12tdf's run-up: until then the Countach bank's, recorded from the game) looped 
 `tools/make-loop.py` (`make-loop.py drone-raw.wav 0.8 2.4 traffic/drone.wav 0.4 0.7`); no new source material. `WorldAudio` places it on every drone, each a touch off the others in pitch, with
 inverse-distance attenuation and the Doppler shift computed from the simulation.
 
-## Train (`train/steam.wav`, `train/whistle.wav`)
+In the Unreal version (0.91, `GlpWorldSound`) every other car has the engine of the catalogue car it is in place of the
+drone: `traffic/engine<n>.wav`, three seconds of car n's engine voice at 22 m/s in its top gear, made from the banks above
+by `tools/make-traffic-engines.py` (their sources, licences and credits are the banks'; to be made again when a bank, a
+gearing or the catalogue changes). With it goes the noise of its tyres: `tools/make-passby.py` measures the spectrum of a recorded car at the moment it
+is beside the microphone and makes three seconds of noise with it, which go round without a seam:
+
+| Clip | Source | Moment | License |
+|---|---|---|---|
+| `traffic/tread.wav` | Freesound #465397 "One car passing by" by JPBILLINGSLEYJR, https://freesound.org/people/JPBILLINGSLEYJR/sounds/465397/ | 5.3 s | CC0 1.0 |
+| `traffic/spray.wav` | Freesound #351380 "Cars pass by on wet country road, medium speed" by Kinoton (four cars at 80 to 100 km/h, ORTF pair in a quiet forest), https://freesound.org/people/Kinoton/sounds/351380/ | 13.6, 24.2, 45.2 and 63.1 s, their mean | CC0 1.0 |
+
+The wet one is also the water under the player's own tyres (`GlpCarNoise`).
+
+## Train (`train/steam.wav`, `train/whistle.wav`; the Unreal version's diesel: `train/diesel.wav`, `train/horn1.wav` … `horn4.wav`, `train/roll.wav`, `train/clack1.wav` … `clack6.wav`)
 
 | Clip | Source | Slice | License |
 |---|---|---|---|
@@ -830,6 +843,19 @@ inverse-distance attenuation and the Doppler shift computed from the simulation.
 
 Both are placed on the locomotive by `WorldAudio`: the loop while the train runs, the whistle twice as it
 approaches the crossing (nine and five seconds out).
+
+The photographed country of the Unreal version (0.90) has a diesel-electric road switcher of about 1953 at its train's
+head. Its sounds are cut by `tools/make-train.py`, whose text gives the reasons for every step:
+
+| Clip | Source | Slice | License |
+|---|---|---|---|
+| `train/diesel.wav` | Freesound #843359 "Canadian Pacific local freight train passing" by chungus43A (two EMD GP38-2 with Roots-blown 16-645 two-strokes, 380 rpm, recorded with a telephone at the line's side), https://freesound.org/people/chungus43A/sounds/843359/ | 14.0 s + 14.0 s, 1.5 s cross-fade; 12 dB off below 90 Hz, a crossing's bell at 904 Hz notched out, played 1.3 times as fast | CC0 1.0 |
+| `train/horn1.wav` … `horn4.wav` | Wikimedia Commons "Nathan M5.ogg" by HarveyHenkelmann (a Nathan M5 five-chime air horn, long, long, short, long, own work), https://commons.wikimedia.org/wiki/File:Nathan_M5.ogg | 0.42-2.75 s joined to 4.85-6.3, 6.86-9.2 joined to 10.45-11.9 (0.25 s cross-fades), 11.9-13.05, 13.1-17.6; 210 Hz to 5 kHz | CC0 1.0 |
+| `train/roll.wav` | Freesound #351919 "8 Freight Train.aiff" by filmsndfx (freight cars passing), https://freesound.org/people/filmsndfx/sounds/351919/ | 33.0 s + 16.0 s, 1 s cross-fade | CC0 1.0 |
+| `train/clack1.wav` … `clack6.wav` | Freesound #613467 "freight train passing by" by rifualk (a slow freight train over jointed rail), https://freesound.org/people/rifualk/sounds/613467/ | six single wheels, 0.27 s each, from 62.65, 66.25, 71.22, 74.74, 75.87 and 78.24 s | CC0 1.0 |
+
+`GlpWorldSound` plays them in the Unreal version alone: the engine and the horn on the locomotive, the rolling on every
+car, a clack for every wheel on every rail joint of 39 ft rails, and the horn's signal as the train nears the crossing.
 
 ## Crash (`crash/crash1.wav` … `crash/crash3.wav`)
 

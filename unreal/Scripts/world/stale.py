@@ -15,6 +15,7 @@ RECORD = os.path.join(UNREAL, "Import", "World", "imported.json")
 CONTENT = os.path.join(UNREAL, "Content", "World")
 
 PACKAGES = {"ground": ["Ground"], "plants": ["Cover", "Woody", "Conifer"], "rural": ["Rural"], "steel": ["Steel"], "road": ["Road"], "buildings": ["Buildings"], "range": ["Range"], "look": [], "sky": ["Sky"], "cars": ["Cars"], "paint": []}
+LATER = {"crash": ["Crash"]}     # as dress.py's: only when asked for by name
 
 
 def stamp(path):
@@ -35,7 +36,7 @@ def main():
     steps = [a for a in sys.argv[1:] if not a.startswith("--")]
     steps = [s for s in steps[0].split(",") if s] if steps and steps[0] != "all" else list(PACKAGES)
     fresh = "--fresh" in sys.argv
-    packages = [p for step in steps for p in PACKAGES[step]]
+    packages = [p for step in steps for p in {**PACKAGES, **LATER}[step]]
     record = load()
     for folder, entry in list(record.items()):
         path = os.path.join(CONTENT, folder)

@@ -27,6 +27,17 @@ namespace GlpInstance
 	void ComeForward();
 
 	/**
+	 * Sees to it that a game which was asked to leave is gone within seconds (0.91). On its way out the engine waits for
+	 * every pipeline the graphics driver still compiles; after the first start of a version that took minutes, the window
+	 * long gone and the one-copy lock still held, so that the game could not be started again. What is worth keeping is
+	 * written before, so the process is ended when the engine has not done it itself. Only the packaged game does it.
+	 */
+	void LeaveInTime();
+
+	/** Asks the engine to leave with this exit code, which is kept when LeaveInTime has to end the process. */
+	void Leave(uint8 Code);
+
+	/**
 	 * The player's data folder: the settings, the high scores, the best laps, the replay music, the updater's log.
 	 * %LOCALAPPDATA%\GrudgeLap for the packaged game: outside the game's own folder, so that an update, a reinstall or
 	 * a second copy finds it (the previews kept it in the game's Saved folder, which a portable copy took with it or

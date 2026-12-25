@@ -158,6 +158,11 @@ struct FGlpLook
 	float WhiteTemp = -1.f;
 	/** The shutter: the share of a thirtieth of a second it stands open (AGlpGame::ApplyWeather); below zero the level's 1/300 s. */
 	float Shutter = -1.f;
+	/**
+	 * What lies above half of the picture's white, times this (0.91): the engine's film curve stops a sunlit white at 221 of 255, and a noon without a white in it, on the clouds,
+	 * the road's lines and the chrome, does not look like sunshine. A camera puts them at 240 and more. The rest of the picture keeps its tones.
+	 */
+	float Highlights = 1.f;
 	/** The height fog's volumetric fog: the rain's air at night, in which the beams show. */
 	bool bVolumetricFog = false;
 	/** Its extinction, times the height fog's own density, and its phase function's anisotropy (AGlpGame::ApplyWeather). */
@@ -187,7 +192,9 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		Look.SourceAngle = 30.f;
 		Look.WhiteTemp = 6500.f;
 		Look.LeafLight = 0.35f;
-		Look.Haze = bRaining ? 9.0e-5f : 3.6e-5f;   // the range, 14 km off, keeps three fifths of its light under the grey deck, three tenths in the rain
+		// The range, 14 km off, keeps three fifths of its light under the grey deck. Rain that fills puddles leaves some 15 km to be seen: the range is a ghost, and every
+		// row of trees stands paler than the one before it (0.91; at 9.0e-5 it poured through crystal-clear air).
+		Look.Haze = bRaining ? 2.3e-4f : 3.6e-5f;
 	}
 	switch (Hour)
 	{
@@ -200,7 +207,7 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.SunShare = 0.0032f;
 			Look.SkyGain = 0.2f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -4.2f : -3.9f;
+			Look.EvOffset = bRaining ? -4.6f : -3.9f;
 		}
 		else
 		{
@@ -211,6 +218,9 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.EvOffset = -1.7f;
 			Look.LeafLight = 0.4f;
 			Look.AirLight = FLinearColor(2700.f, 2150.f, 1650.f);
+			// The air before the range has the photographed sky's light, not the engine's sky's (the dusk's note).
+			Look.SkyFactor = 0.1f;
+			Look.Haze = 2.4e-5f;
 			Look.CloudOffset = -0.19f;   // Godot's coverage 0.22 against the day's 0.41
 		}
 		// The dusk's flare (0.77): the low sun dead ahead on the run east threw the day's 0.12 across the road and the
@@ -227,7 +237,7 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.SunShare = 0.0016f;
 			Look.SkyGain = 0.1f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -4.0f : -3.8f;
+			Look.EvOffset = bRaining ? -4.4f : -3.8f;
 		}
 		else
 		{
@@ -237,8 +247,14 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.EvOffset = -1.2f;
 			Look.LeafLight = 0.3f;
 			Look.AirLight = FLinearColor(3600.f, 2950.f, 2350.f);
-			// The engine's air shines towards a low sun so much that the range stood paler than the photographed sky behind it.
-			Look.SkyFactor = 0.35f;
+			// In the photograph this sun stands behind a cloud's edge: the land gets less of it than of a bare one, and not so red. At full strength the road ahead was a
+			// sheet of yellow sand in which its lines drowned (0.91).
+			Look.SunShare = 0.72f;
+			Look.Colour = FLinearColor(0.82f, 0.93f, 1.f);
+			// Most of what one sees of a range 14 km off is the air before it, and that has the colour of the sky over the ridge. The engine's own air, worked out for its
+			// own sky, laid brown before a photographed one: it is left out but for a trace, and the fog gives back the light at the photograph's horizon, as under a deck.
+			Look.SkyFactor = 0.06f;
+			Look.Haze = 2.8e-5f;
 			Look.CloudOffset = -0.09f;   // Godot's 0.32
 		}
 		Look.Bloom = 0.4f;
@@ -257,21 +273,22 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		}
 		else
 		{
-			// The moon (WorldBuilder.MoonDirection, bearing 144, as high as in the night's photograph) at 1.2 lux on the ground, some four times a real full
-			// moon: the land can be seen beside the lamps, whose road the exposure is set for. Its colour is the eye's night tint.
+			// The moon (WorldBuilder.MoonDirection, bearing 144, as high as in the night's photograph) at 1.9 lux on the ground, some six times a real full
+			// moon (1.2 until 0.91: half of the picture was black): the land can be seen beside the lamps, whose road the exposure is set for. Its colour is the eye's night tint.
 			Look.bLevelSun = false;
 			Look.Towards = FVector(-0.557, 0.293, -0.777);
-			Look.GroundLux = 1.2f;
+			Look.GroundLux = 1.9f;
 			Look.AirLight = FLinearColor(0.10f, 0.12f, 0.16f);
 			Look.Colour = FLinearColor(0.70f, 0.80f, 1.f);
 			Look.SourceAngle = 0.52f;
 			Look.CloudOffset = -0.11f;   // Godot's 0.30
+			Look.Haze = 3.0e-5f;         // the moonlit air before the range, by the photograph's horizon (the dusk's note)
 		}
 		Look.EvOffset = -14.f;   // EV100 0: middle grey at 0.125 cd/m2
 		// The moonlit Rayleigh sky read two stops over the Godot version's night photo at full strength, and its aerial
 		// perspective veiled the far mountains pale blue (the 0.64 bug Godot fixed with DeckDawn); at 0.3 it read 1.6 stops
 		// under it.
-		Look.SkyFactor = 0.6f;
+		Look.SkyFactor = bOvercast ? 0.6f : 0.12f;   // 0.91: the clear night's air is the fog's
 		Look.Bloom = 0.3f;
 		// A whisper of flare: the lamps' glows, thousands of times the night's white, cast ghosts across the frame at 0.05.
 		Look.Flare = 0.01f;
@@ -281,14 +298,16 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		// the night rain looked like a clear night with a wet road. (0.90: at 1.5 times the haze the beams hardly showed, at
 		// 4 they stood as cones, at 40 the picture was white.)
 		Look.bVolumetricFog = bRaining;
-		Look.AirExtinction = 3.f;   // times the rain's haze: 0.00027 a metre
+		Look.AirExtinction = 1.2f;   // times the rain's haze: 0.00027 a metre
 		Look.AirAnisotropy = 0.2f;
 		break;
 	default:
+		Look.Highlights = 1.7f;
 		if (bOvercast)
 		{
 			Look.SunShare = 0.016f;
-			Look.EvOffset = bRaining ? -2.5f : -2.1f;
+			Look.EvOffset = bRaining ? -2.9f : -2.1f;
+			Look.Highlights = 1.25f;
 		}
 		break;
 	}
@@ -306,6 +325,7 @@ inline FGlpLook GlpLookWithoutDome(FGlpLook Look, EGlpHour Hour, int32 Weather)
 	static constexpr float Ev[4][3] = { { 0.f, -2.4f, -2.8f }, { -2.f, -4.1f, -4.4f }, { -3.4f, -3.8f, -4.f }, { -13.f, -13.f, -13.f } };
 	Look.EvOffset = Ev[Row][Weather == GLP_WEATHER_DRY ? 0 : Weather == GLP_WEATHER_RAIN ? 2 : 1];
 	Look.Haze = 0.f;
+	Look.SkyFactor = Hour == EGlpHour::Night ? 0.6f : 1.f;
 	if (Weather != GLP_WEATHER_DRY)
 	{
 		Look.PlainFog = Weather == GLP_WEATHER_RAIN ? 4.5f : 2.5f;
@@ -317,7 +337,9 @@ inline FGlpLook GlpLookWithoutDome(FGlpLook Look, EGlpHour Hour, int32 Weather)
 	}
 	else if (Hour == EGlpHour::Dusk)
 	{
-		Look.SkyFactor = 1.f;   // that level's range is five times too near: the valley lies in its shadow, and the sky is its only light
+		// That level's range is five times too near: the valley lies in its shadow, and the sky is its only light.
+		Look.SunShare = 1.f;
+		Look.Colour = FLinearColor::White;
 	}
 	else if (Hour == EGlpHour::Night)
 	{

@@ -1,0 +1,275 @@
+"""The crash scene and the damage in the level (T5, T6): the sheets of fire, smoke, dust and steam (crash_fluid.py, crash_sheets.py), the paint that shows what it took, the
+windscreen's web of cracks, splinters and sparks, and every car's crash file (crash_prepare.py), which the game (GlpCrash, GlpDamage) finds by the tag this step puts on the car.
+
+The meshes hang on no actor of the level: the game loads the crash file of the car that is driven, by the names in the tag GLP.Crash=<folder>|<mesh>,<mesh>,...
+"""
+import json
+import os
+
+import unreal
+
+import cars
+import stale
+import ue
+from ue import SAMPLER, SOURCES, eal, log, mel, scene
+
+FOLDER = os.path.join(SOURCES, "Crash")
+SHEETS = ("burst", "engine", "puff", "dirt", "steam")
+
+SHEET_HLSL = """// One moment of a simulated fire, smoke or dust (crash_fluid.py), between two of its pictures.
+float n = max(Pictures, 1.0);
+float first = floor(Frame.x), f = Frame.x - first;
+float second = fmod(first + 1.0, n);
+const float cell = 0.125;
+// The window a picture was taken through grows with what it shows (crash_sheets.py, NARROW), from the middle of the lower edge.
+float2 from_foot = float2(Frame.y > 0.0 ? UV.x - 0.5 : 0.5 - UV.x, 1.0 - UV.y);
+float r0 = lerp(Narrow, 1.0, pow(saturate(first / max(n - 1.0, 1.0)), 0.85)), r1 = lerp(Narrow, 1.0, pow(saturate(second / max(n - 1.0, 1.0)), 0.85));
+float2 v0 = float2(0.5, 1.0) + float2(from_foot.x, -from_foot.y) / r0, v1 = float2(0.5, 1.0) + float2(from_foot.x, -from_foot.y) / r1;
+float in0 = all(abs(v0 - 0.5) < 0.5), in1 = all(abs(v1 - 0.5) < 0.5);
+float2 dx = ddx(UV) * cell / r0, dy = ddy(UV) * cell / r0;
+float2 at0 = float2(fmod(first, 8.0), floor(first * cell)) * cell, at1 = float2(fmod(second, 8.0), floor(second * cell)) * cell;
+// How the gas moved across the picture, metres a second, as a share of the picture between two of them: each picture is carried towards the moment and the two are mixed.
+float4 c0 = Texture2DSampleGrad(Turn, TurnSampler, at0 + clamp(v0, 0.006, 0.994) * cell, dx, dy), c1 = Texture2DSampleGrad(Turn, TurnSampler, at1 + clamp(v1, 0.006, 0.994) * cell, dx, dy);
+float2 way0 = (c0.xy * 2.0 - 1.004) * Motion / float2(Wide, -Tall) / Rate / r0, way1 = (c1.xy * 2.0 - 1.004) * Motion / float2(Wide, -Tall) / Rate / r1;
+float2 u0 = clamp(v0 - way0 * f, 0.004, 0.996), u1 = clamp(v1 + way1 * (1.0 - f), 0.004, 0.996);
+float4 a0 = Texture2DSampleGrad(Seen, SeenSampler, at0 + u0 * cell, dx, dy), a1 = Texture2DSampleGrad(Seen, SeenSampler, at1 + u1 * cell, dx, dy);
+float4 b = lerp(Texture2DSampleGrad(Lit, LitSampler, at0 + u0 * cell, dx, dy), Texture2DSampleGrad(Lit, LitSampler, at1 + u1 * cell, dx, dy), f);
+float2 c = lerp(Texture2DSampleGrad(Turn, TurnSampler, at0 + u0 * cell, dx, dy).zw, Texture2DSampleGrad(Turn, TurnSampler, at1 + u1 * cell, dx, dy).zw, f);
+a0.rg *= in0;
+a1.rg *= in1;
+float cover = lerp(a0.r, a1.r, f);
+// The black body's light, red as it is stored, green by its ratio, blue as such a body's follows from that.
+float2 red = float2(a0.g, a1.g);
+red = red * red * red * Glow;
+float2 ratio = float2(a0.b, a1.b) * 0.5;
+float3 glow = lerp(red.x * float3(1.0, ratio.x, saturate(ratio.x - 0.16) * 0.42), red.y * float3(1.0, ratio.y, saturate(ratio.y - 0.16) * 0.42), f) * Heat;
+// The sun's share by the side it comes from, the sky's and the land's from all of them. b: from the right, left, above, below; c: from behind, from the eye's side.
+float3 s = Towards * Towards;
+float sun = (Towards.x > 0.0 ? b.x : b.y) * s.x + (Towards.y > 0.0 ? b.z : b.w) * s.y + (Towards.z > 0.0 ? c.y : c.x) * s.z;
+float around = (b.x + b.y + c.x + c.y) * 0.5;
+float3 light = Sun.rgb * 0.53 * sun + (Sky.rgb * (b.z + around) + Ground.rgb * (b.w + around)) * 0.177;
+light += Fire.rgb * Flame * (b.w * 0.55 + around * 0.22);
+light *= Light * Tint;
+// Soft where it meets the ground or the car, and gone before it touches the eye.
+float whole = Alpha * saturate((Behind - Depth) / Soft) * saturate((Depth - 45.0) / 90.0);
+Cover = saturate(cover * whole);
+float3 made = (light + glow) * whole;
+float top = max(made.r, max(made.g, made.b));
+return made * min(1.0, Sun.a / max(top, 1e-4));"""
+
+HURT_HLSL = """// What a blow leaves of the paint (GlpDamage writes the car's vertex colours: red how sharply the sheet is creased, green whether something scraped it, blue soot, alpha how far the
+// sheet is strained): scuffed clear coat, then primer in chips along the creases, then the bare steel in scores along the way the car went.
+float3 n = normalize(Normal);
+float3 w = n * n;
+w *= w;
+w *= w;
+w /= w.x + w.y + w.z;
+float3 p = Local / 60.0;
+float2 a = float2(p.y, -p.z), b = float2(p.x, -p.z), c = float2(p.y, p.x);
+float4 t = float4(0.5, 0.5, 0.502, 0.502);
+#if !RAYHITGROUPSHADER
+t = w.x * Hurt.SampleGrad(HurtSampler, a, ddx(a), ddy(a)) + w.y * Hurt.SampleGrad(HurtSampler, b, ddx(b), ddy(b)) + w.z * Hurt.SampleGrad(HurtSampler, c, ddx(c), ddy(c));
+#endif
+float out_ = 1.0 - Lined;
+float crease = Took.r * out_, contact = Took.g * out_, soot = saturate(Took.b * 1.15 - 0.12 * t.g) * out_, strain = saturate(TookA) * out_;
+float scuffed = smoothstep(0.0, 0.25, contact * 1.35 - t.r);
+float chipped = smoothstep(0.0, 0.05, max(contact * 1.05, crease * 0.92) - 0.34 - 0.60 * t.g);
+float bare = smoothstep(0.0, 0.05, max(contact * 1.08, crease * 0.80) - 0.40 - 0.66 * t.r);
+float2 bend = (t.ba * 2.0 - 1.004) * (0.42 * strain + 0.12 * contact);
+Slope = w.x * float3(0.0, bend.x, -bend.y) + w.y * float3(bend.x, 0.0, -bend.y) + w.z * float3(bend.y, bend.x, 0.0);
+float3 colour = lerp(Colour, Colour * 0.82 + 0.05, scuffed * 0.7);
+colour = lerp(colour, float3(0.235, 0.228, 0.215), chipped);
+colour = lerp(colour, float3(0.47, 0.455, 0.43) * (0.75 + 0.4 * t.r), bare);
+Metallic = lerp(lerp(Metal, 0.0, chipped), 0.92, bare);
+Roughness = lerp(lerp(lerp(Rough, 0.58, scuffed), 0.72, chipped), 0.34 + 0.22 * t.g, bare);
+Specular = lerp(Shine, 0.4, max(chipped, bare));
+float left = (1.0 - chipped) * (1.0 - bare);
+Coat = CoatWas * left * (1.0 - 0.75 * scuffed);
+CoatRoughness = CoatRough + 0.35 * scuffed * left;
+colour = lerp(colour, float3(0.011, 0.0105, 0.010), soot * 0.97);
+Metallic *= 1.0 - soot;
+Roughness = lerp(Roughness, 0.95, soot);
+Specular = lerp(Specular, 0.12, soot);
+Coat *= 1.0 - soot;
+return colour;"""
+
+CRACK_HLSL = """// The web in the windscreen (crash_sheets.py, glass): laid on the pane round the place it was struck. A crack is a mirror a hair wide: it throws the sky or the sun back where it is
+// turned right and is dark where it is not.
+float3 off = Local - Hit;
+float2 at = 0.5 + float2(off.x, -(off.y * 0.86 + off.z * 0.51)) / 170.0;
+float2 dx = ddx(at), dy = ddy(at);
+if (any(at < 0.0) || any(at > 1.0)) { Cover = 0.0; return 0.0; }
+float4 t = Texture2DSampleGrad(Web, WebSampler, at, dx, dy);
+float crack = saturate(t.r * 1.5), crushed = t.b;
+float glint = t.g;
+float3 light = Sky.rgb * (0.10 + 1.25 * glint * glint) + Sun.rgb * pow(glint, 5.0) * 0.55 + Fire.rgb * 0.10 * glint;
+light = lerp(light, Sky.rgb * 0.75 + Sun.rgb * 0.18, saturate(crushed * 1.3));
+Cover = saturate(crack * (0.50 + 0.40 * glint) + crushed * 0.85);
+return light;"""
+
+SPARK_HLSL = """// A spark's streak: bright along its middle, thinning out towards its tail.
+float across = saturate(1.0 - abs(UV.x * 2.0 - 1.0));
+float along = smoothstep(0.0, 0.15, UV.y) * smoothstep(0.0, 0.5, 1.0 - UV.y);
+float3 made = Colour * across * along * 1.6;
+float top = max(made.r, max(made.g, made.b));
+return made * min(1.0, Sun.a / max(top, 1e-4));"""
+
+
+def collection():
+    """MPC_Crash: the light GlpCrash tells the sheets, the sparks and the cracks each frame (cd/m2 of something white; Sun's alpha the brightest anything is drawn)."""
+    path = f"{ue.GAME}/Crash/Materials/MPC_Crash"
+    wanted = {"Sun": (21000.0, 20500.0, 20000.0, 2.0e6), "Sky": (4300.0, 4600.0, 5100.0, 1.0), "Ground": (3400.0, 3100.0, 2500.0, 1.0), "Fire": (3600.0, 1300.0, 260.0, 1.0)}
+    if eal.does_asset_exist(path):
+        made = eal.load_asset(path)
+        if {str(p.get_editor_property("parameter_name")) for p in made.get_editor_property("vector_parameters")} == set(wanted):
+            return made      # its parameters keep the numbers the materials know them by
+    else:
+        made = ue.tools.create_asset("MPC_Crash", f"{ue.GAME}/Crash/Materials", unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+    parameters = []
+    for name, value in wanted.items():
+        parameter = unreal.CollectionVectorParameter()
+        parameter.set_editor_property("parameter_name", name)
+        parameter.set_editor_property("default_value", unreal.LinearColor(*value))
+        parameters.append(parameter)
+    made.set_editor_property("vector_parameters", parameters)
+    eal.save_loaded_asset(made, False)
+    return made
+
+
+def told(m, mpc, name, x, y):
+    return scene.node(m, unreal.MaterialExpressionCollectionParameter, x, y, collection=mpc, parameter_name=name)
+
+
+def number_texture(name, path, **options):
+    """A picture of numbers. A sheet keeps its whole size, and blocks that keep the channels apart."""
+    return ue.texture("Crash", f"T_Crash_{name}", path, "linear", limit=0, **options)
+
+
+def picture(m, name, asset, x, y):
+    return scene.node(m, unreal.MaterialExpressionTextureObjectParameter, x, y, parameter_name=name, texture=asset, sampler_type=SAMPLER.SAMPLERTYPE_LINEAR_COLOR)
+
+
+def carried(m, name, index, x, y):
+    """Four numbers the game sets on the component."""
+    return scene.node(m, unreal.MaterialExpressionVectorParameter, x, y, parameter_name=name, default_value=unreal.LinearColor(0.0, 1.0, 1.0, 1.0), use_custom_primitive_data=True, primitive_data_index=index)
+
+
+def sheets(mpc):
+    clamp = unreal.TextureAddress.TA_CLAMP
+    found = {}
+    for name in SHEETS:
+        if os.path.exists(os.path.join(FOLDER, f"{name}.json")):
+            found[name] = (json.load(open(os.path.join(FOLDER, f"{name}.json"))), [number_texture(f"{name}_{part}", os.path.join(FOLDER, f"{name}_{part}.png"), address=clamp) for part in "abc"])
+    if not found:
+        log("crash: no sheets yet (crash_sheets.py)")
+        return
+    m = ue.new_material("Crash", "M_CrashSheet", blend_mode=unreal.BlendMode.BLEND_ALPHA_COMPOSITE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
+    first = next(iter(found.values()))[1]
+    frame, tint, sun = carried(m, "Frame", 0, -1200, 0), carried(m, "Tint", 4, -1200, 200), carried(m, "Towards", 8, -1200, 400)
+    inputs = {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, -300), "Frame": frame, "Alpha": (frame, "B"), "Heat": (frame, "A"), "Tint": tint, "Soft": (tint, "A"), "Towards": sun, "Flame": (sun, "A"),
+              "Seen": picture(m, "Seen", first[0], -900, 600), "Lit": picture(m, "Lit", first[1], -900, 800), "Turn": picture(m, "Turn", first[2], -900, 1000),
+              "Behind": scene.node(m, unreal.MaterialExpressionSceneDepth, -900, -200), "Depth": scene.node(m, unreal.MaterialExpressionPixelDepth, -900, -100)}
+    for i, (name, value) in enumerate((("Pictures", 64.0), ("Rate", 30.0), ("Wide", 3.0), ("Tall", 3.0), ("Light", 1.0), ("Glow", 60000.0), ("Motion", 12.0), ("Narrow", 1.0))):
+        inputs[name] = ue.scalar(m, name, value, -900, 1200 + 80 * i)
+    for i, name in enumerate(("Sun", "Sky", "Ground", "Fire")):
+        inputs[name] = told(m, mpc, name, -900, 1800 + 100 * i)
+    made = ue.custom(m, SHEET_HLSL, inputs, {"Cover": 1}, description="GrudgeLap simulated smoke")
+    ue.finish(m, usages=(), emissive=made, opacity=(made, "Cover"))
+    for name, (info, textures) in found.items():
+        ue.instance("Crash", f"MI_Crash_{name}", m, scalars={"Pictures": info["pictures"], "Rate": info["rate"], "Wide": info["wide"], "Tall": info["tall"], "Light": info["light"], "Glow": info["glow"], "Motion": info["motion"], "Narrow": info["narrow"]},
+                    textures=dict(zip(("Seen", "Lit", "Turn"), textures)))
+    log(f"crash: sheets {', '.join(found)}")
+
+
+def hurt_paints():
+    """The cars' two paints once more, as M_HurtPaintSolid and M_HurtPaintTextured: the same functions make them (build_scene.py), so whatever the paint becomes there it becomes here, with the
+    scrapes laid over its clear coat. Only the crash files wear them, so a sound car's paint costs nothing more."""
+    texture = number_texture("hurt", os.path.join(FOLDER, "hurt.png"))
+    names = {"M_CarPaintSolid": "M_HurtPaintSolid", "M_CarPaintTextured": "M_HurtPaintTextured"}
+    blank, coat = scene.blank_material, scene.clear_coat
+
+    def clear_coat(material, local, camera, facing, colour, lined, finish):
+        pins = coat(material, local, camera, facing, colour, lined, finish)
+        took = scene.node(material, unreal.MaterialExpressionVertexColor, 100, 2600)
+        made = ue.custom(material, HURT_HLSL, {"Local": local, "Normal": facing, "Lined": lined, "Took": took, "TookA": (took, "A"), "Colour": pins["BaseColor"], "Metal": pins["Metallic"], "Rough": pins["Roughness"], "Shine": pins["Specular"],
+                                               "CoatWas": pins["ClearCoat"], "CoatRough": pins["ClearCoatRoughness"], "Hurt": ue.texture_object(material, texture, "linear", -200, 2700)},
+                         {"Slope": 3, "Metallic": 1, "Roughness": 1, "Specular": 1, "Coat": 1, "CoatRoughness": 1}, x=300, y=2400, description="GrudgeLap hurt paint")
+        turned = scene.node(material, unreal.MaterialExpressionTransform, 550, 2700, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
+                            transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
+        mel.connect_material_expressions(made, "Slope", turned, "")
+        normal = ue.custom(material, "return normalize(float3(Was.xy + Turned.xy, max(Was.z, 0.2)));", {"Was": pins["Normal"], "Turned": turned}, {}, x=700, y=2700, description="GrudgeLap hurt normal")
+        return {"BaseColor": (made, "return"), "Normal": (normal, ""), "Metallic": (made, "Metallic"), "Roughness": (made, "Roughness"), "Specular": (made, "Specular"), "ClearCoat": (made, "Coat"), "ClearCoatRoughness": (made, "CoatRoughness")}
+
+    try:
+        scene.blank_material = lambda name: ue.new_material("Crash", names[name])
+        scene.clear_coat = clear_coat
+        scene.paint_solid_material()
+        scene.paint_textured_material()
+    finally:
+        scene.blank_material, scene.clear_coat = blank, coat
+
+
+def small_things(mpc):
+    web = number_texture("cracks", os.path.join(FOLDER, "cracks.png"), address=unreal.TextureAddress.TA_CLAMP)
+    m = ue.new_material("Crash", "M_CrackedGlass", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
+    made = ue.custom(m, CRACK_HLSL, {"Local": scene.node(m, unreal.MaterialExpressionLocalPosition, -900, 0), "Hit": ue.vector(m, "Hit", (0.0, -90.0, 40.0, 0.0), -900, 150), "Web": ue.texture_object(m, web, "linear", -900, 300),
+                                     "Sun": told(m, mpc, "Sun", -900, 500), "Sky": told(m, mpc, "Sky", -900, 600), "Fire": told(m, mpc, "Fire", -900, 700)}, {"Cover": 1}, description="GrudgeLap cracks")
+    ue.finish(m, usages=(), emissive=made, opacity=(made, "Cover"))
+    m = ue.new_material("Crash", "M_CrashSpark", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
+    made = ue.custom(m, SPARK_HLSL, {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, 0), "Colour": scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -900, 150, data_index=0),
+                                     "Sun": told(m, mpc, "Sun", -900, 300)}, {}, description="GrudgeLap spark")
+    ue.finish(m, usages=("instances",), emissive=made)
+    m = ue.new_material("Crash", "M_CrashBit", two_sided=True)
+    ue.finish(m, usages=("instances",), base=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -500, 0, data_index=0), roughness=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData, -500, 200, data_index=3))
+
+
+def file(path):
+    """A crash file's meshes, for the processor to bend: no Nanite, their vertices kept in memory, normals fine enough for a clear coat's mirror."""
+    made = ue.meshes("Crash", path, nanite=False)
+    for mesh in made.values():
+        settings = unreal.EditorStaticMeshLibrary.get_lod_build_settings(mesh, 0) if hasattr(unreal, "EditorStaticMeshLibrary") else unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).get_lod_build_settings(mesh, 0)
+        fresh = not mesh.get_editor_property("allow_cpu_access")
+        if fresh or not settings.use_high_precision_tangent_basis:
+            settings.use_high_precision_tangent_basis = True
+            settings.recompute_normals = False
+            mesh.modify()
+            mesh.set_editor_property("allow_cpu_access", True)
+            try:
+                mesh.set_editor_property("support_ray_tracing", False)
+            except Exception as error:
+                log(f"crash: {mesh.get_name()}: ray tracing switch: {error}")
+            unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).set_lod_build_settings(mesh, 0, settings)
+            eal.save_loaded_asset(mesh, False)
+    return made
+
+
+def bodies():
+    """The tags by which the game finds a car's crash file and the actors it stands in for."""
+    placed = [a for a in ue.actor_sub.get_all_level_actors() if a is not None]
+    for index, key in enumerate(cars.KEYS):
+        path = os.path.join(FOLDER, f"crash_{key}.glb")
+        car = next((a for a in placed if a.actor_has_tag("GLP.Car" + (str(index) if index else ""))), None)
+        if car is None or not os.path.exists(path):
+            continue
+        made = file(path)
+        folder = next(iter(made.values())).get_path_name().rsplit("/", 1)[0]
+        tags = [t for t in car.get_editor_property("tags") if not str(t).startswith("GLP.Crash=")]
+        names = sorted(made, key=lambda n: (not n.startswith(("rest", "front")), n))
+        car.set_editor_property("tags", tags + [f"GLP.Crash={folder}|{','.join(names)}"])
+        marked = 0
+        for actor in scene.descendants(car):
+            label = actor.get_actor_label()
+            if label.startswith(("Mdl_Body", "Mdl_Blockers", "Mdl_Glass_Body")):
+                scene.tag(actor, "GLP.CrashBody")
+                marked += 1
+        log(f"crash: {key}: {len(made)} meshes, stands in for {marked} actors")
+
+
+def crash():
+    mpc = collection()
+    sheets(mpc)
+    hurt_paints()
+    small_things(mpc)
+    if os.path.exists(os.path.join(FOLDER, "crash_bits.glb")):
+        ue.meshes("Crash", os.path.join(FOLDER, "crash_bits.glb"), nanite=False)
+    bodies()

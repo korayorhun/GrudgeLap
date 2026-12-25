@@ -25,7 +25,7 @@ car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Silver", "metal_satin", (0.50, 0.50, 0.51), rough=1.15)
 car.material("C_Trim", "metal_satin", (0.265, 0.270, 0.280), rough=1.05, metal=0)      # silver paint on plastic: it stays light in the shade, bare metal does not
 car.material("C_Wheel", "leather_wheel", 0.031)
-car.material("C_Perf", "lining_vinyl", 0.031, rough=0.80, bump=0.8)
+car.material("C_Perf", "lining_vinyl", 0.031, rough=1.08, bump=0.8, specular=0.30)      # as dull as the leather beside it on the rim
 car.material("C_Pad", "leather_fine", 0.032, rough=1.05)
 car.material("C_Thread", "thread", (0.42, 0.018, 0.014))
 car.material("C_Pillar", "plastic_fine", (0.150, 0.150, 0.152), rough=1.1)
@@ -908,7 +908,7 @@ if "slice" in sys.argv:
     car.slice(x=X, name="new", low=(-0.75, -0.45), high=(0.95, 0.65))
     car.slice(y=0.10, name="new_doors", low=(-0.95, -0.45), high=(0.95, 0.65))
     car.slice(z=0.20, name="new_plan", low=(-0.95, -0.8), high=(0.95, 0.9))
-for name, size in {"Cabin_Dash": 0.017, "Cabin_Console": 0.022, "Cabin_Door_L": 0.026, "Cabin_Door_R": 0.026, "Cabin_Seats": 0.034, "Cabin_Roof": 0.032, "Cabin_Floor": 0.04}.items():
+for name, size in {"Cabin_Dash": 0.017, "Cabin_Console": 0.022, "Cabin_Door_L": 0.026, "Cabin_Door_R": 0.026, "Cabin_Seats": 0.039, "Cabin_Roof": 0.034, "Cabin_Floor": 0.04}.items():
     if name in car.nodes:
         car.nodes[name]["size"] = size                          # add() keeps the smallest size of all pieces, which makes the plain ones needlessly fine
 car.finish(occlusion=not QUICK, to=TO)

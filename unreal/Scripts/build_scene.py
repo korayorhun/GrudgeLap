@@ -440,7 +440,7 @@ def weather_assets():
 
 
 def rain_material():
-    """M_Rain, the rain's streaks (AGlpGame::FallRain): faint, gone within 1.2 m of the eye and whole from 4.5 m. A drop is a small
+    """M_Rain, the rain's streaks (AGlpGame::FallRain): many and faint, gone within 2.5 m of the eye and whole from 9 m (0.91; until then few and bright, single white pins). A drop is a small
     lens that shows the sky: its light is the deck's (0.90, MPC_Weather's AirLight; until then it was lit like a painted card). At night the player's two low beams light it here (0.77, RAIN_BEAMS_HLSL, MPC_Night):
     they are kept out of the translucency lighting volume, which lit every streak round the car, and the streaks took
     none of their light."""
@@ -463,7 +463,7 @@ def rain_material():
     fade.set_editor_property("description", "GrudgeLap rain streak")
     # A drop is thinner than a pixel from 6 m on: there it pales instead of growing. Soft across, thin at both ends (0.90).
     fade.set_editor_property("code", """float2 q = UV * 2.0 - 1.0;
-return 0.55 * (1.0 - q.x * q.x) * (1.0 - q.y * q.y * q.y * q.y) * smoothstep(120.0, 450.0, Reach) * min(1.0, 600.0 / Reach);""")
+return 0.20 * (1.0 - q.x * q.x) * (1.0 - q.y * q.y * q.y * q.y) * smoothstep(250.0, 900.0, Reach) * min(1.0, 900.0 / Reach);""")
     entries = []
     for name in ("Reach", "UV"):
         entry = unreal.CustomInput()
@@ -506,14 +506,15 @@ LOW_BEAM = {
     "cut_rise": 0.268,               # tan 15 degrees: the step's rise per degree right of the axis
     "cut_top": 2.0,                  # where the step levels off
     "edge": 0.2,                     # the cut-off's softness either side of it
-    "hot": (1.5, -1.6, 6.0, 1.8),    # the hot spot: gamma, beta, and their sigmas
-    "fill": (0.06, 18.0, -3.0, 8.0), # the broad fill: level, gamma width, beta centre, beta width
+    "hot": (1.5, -1.0, 6.0, 0.9),    # the hot spot: gamma, beta, and their sigmas
+    "fill": (0.012, 18.0, -3.0, 8.0),  # the broad fill: level, gamma width, beta centre, beta width
     "above": (0.012, 3.0),           # the glare over the cut-off and its fall per degree
     "side": (45.0, 90.0),            # gone towards the sides between these
 }
 # The hot spot plus the fill there, so the peak is 1. The first pattern (fill 0.15 centred 5 degrees down, the hot spot's
 # beta sigma 2.5) put 3600 cd on the road 5 m ahead, which came out white at the night's exposure while the road past
-# 20 m was in the dark: a real low beam keeps its foreground down so the eye can see far.
+# 20 m was in the dark: a real low beam keeps its foreground down so the eye can see far. (0.91: the hot spot at 1.0 degree down, from 1.6, its sigma 0.9, from 1.8,
+# and the fill 0.012, from 0.06: the pool before the bonnet was still white. Now the road is brightest between 10 and 30 m and half as bright at 40.)
 LOW_BEAM["norm"] = 1.0 + LOW_BEAM["fill"][0] * math.exp(-((LOW_BEAM["hot"][0] / LOW_BEAM["fill"][1]) ** 2
                                                          + ((LOW_BEAM["hot"][1] - LOW_BEAM["fill"][2]) / LOW_BEAM["fill"][3]) ** 2))
 
@@ -951,7 +952,8 @@ struct FGlpGlass
         return float2(cover, clamp(off / (w + b), -1.0, 1.0));
     }
     // One layer of drops on cells `cell` metres across: xy the pixel's place in the drop it lies in (from the drop's
-    // middle, metres), z the drop's cover there (0 to 1, soft at its rim), w its rim's shade. `way` is where the air
+    // middle, 1 at its rim), z the drop's cover there (0 to 1, soft at its rim: the driver looks at the road, not at the
+    // glass), w its rim's shade. `way` is where the air
     // drives the drops at speed: up the windscreen, back along a side window.
     float4 Drops(float2 g, float2 way, float cell, float rate, float cap, float seed, float since)
     {
@@ -982,8 +984,8 @@ struct FGlpGlass
                 float r = length(d) / radius;
                 if (r < 1.0)
                 {
-                    float cover = 1.0 - smoothstep(0.82, 1.0, r);
-                    if (cover > found.z) found = float4(d, cover, smoothstep(0.7, 1.0, r));
+                    float cover = 1.0 - smoothstep(0.60, 1.0, r);
+                    if (cover > found.z) found = float4(d / radius, cover, smoothstep(0.55, 1.0, r));
                 }
             }
         }
@@ -1109,16 +1111,29 @@ if (water > 0.0)
     drop.z *= room;
     if (drop.z > 0.0)
     {
-        // A drop is a lens: it shows the scene behind it upside down and drawn in from round it. The place it looks
-        // at is the point of the glass that far across the drop's middle, as the camera sees that point.
-        float3 other = spot - (across * drop.x + upward * drop.y) * (Light.w * 100.0);
-        float2 look = float2(other.x / (other.z * TanHalf.x), other.y / (other.z * TanHalf.y));
-        look = float2(look.x * 0.5 + 0.5, 0.5 - look.y * 0.5);
-        float3 lens = G.Behind(look);
-        // Darker at the rim, where the light bends off; a glint of the sky low in the drop, where the lens puts it, in
-        // the screen's own units (a quarter of its white by day).
-        lens *= lerp(1.0, 0.65, drop.w);
-        lens += 0.25 * Light.y / max(Exposure, 1.0e-8) * (1.0 - drop.w) * smoothstep(0.0021, 0.0, length(drop.xy - float2(0.0015, -0.0023)));
+        // A drop is a wide-angle lens: it holds the whole scene upside down, the dark land in its upper part and the bright sky in its lower one, whatever lies straight behind
+        // it. At its rim it looks some thirty degrees aside (0.91; until then one or two, and a drop before the sky was a ring drawn on it). Only what lies outside the glass
+        // shows in it: where the way aside ends on the cabin (the roof's edge, the mirror) it is drawn back towards the drop until it goes through a pane again.
+        float3 ahead = normalize(spot);
+        float3 aside = -(across * drop.x + upward * drop.y) * Light.w * (0.55 + 0.75 * dot(drop.xy, drop.xy));
+        float2 look = UV;
+        for (int s = 0; s < 5; s++)
+        {
+            float3 other = ahead + aside * (1.0 - 0.22 * s);
+            float2 there = float2(other.x / (max(other.z, 0.05) * TanHalf.x), other.y / (max(other.z, 0.05) * TanHalf.y));
+            there = clamp(float2(there.x * 0.5 + 0.5, 0.5 - there.y * 0.5), 0.002, 0.998);
+            if (abs(SceneTextureLookup((there * size + ResolvedView.ViewRectMin.xy) * ResolvedView.BufferSizeAndInvSize.zw, PPI_CustomStencil, false).r - 2.0) < 0.5)
+            {
+                look = there;
+                break;
+            }
+        }
+        // Out of focus, as the drop itself is: five reads round the place.
+        float2 blur = float2(0.0045 * TanHalf.y / TanHalf.x, 0.0045);
+        float3 lens = (G.Behind(look) * 2.0 + G.Behind(look + blur) + G.Behind(look - blur) + G.Behind(look + blur * float2(1.0, -1.0)) + G.Behind(look + blur * float2(-1.0, 1.0))) / 6.0;
+        // Darker along the upper rim, where the light bends off; a small glint of the sky low in the drop, where the lens puts it, in the screen's own units.
+        lens *= lerp(1.0, 0.62, drop.w * smoothstep(-0.35, 0.75, drop.y));
+        lens += 0.13 * Light.y / max(Exposure, 1.0e-8) * (1.0 - drop.w) * smoothstep(0.24, 0.0, length(drop.xy - float2(0.24, -0.42)));
         colour = lens * drop.z + colour * (1.0 - drop.z);
         alpha = drop.z + alpha * (1.0 - drop.z);
     }
@@ -1915,7 +1930,7 @@ def paint_finish(material, attributes, colour, share=None):
       the door frames, whichever skin of them the model drew. So is one under that edge that lies behind it (CabinMax's
       fourth value) and more than 50 cm from the middle line: the doors' inner faces. The bonnet, the scuttle and the
       wings, which the seat sees through the glass, lie under that edge and ahead of it and stay paint; the mirrors'
-      housings stand outside the box.
+      housings stand outside the box (CABIN_HALF where a car's do not).
     - From outside, a face in the box that looks into the cabin is lining: one whose normal points to a point low
       between the seats (30 cm behind the eye and 60 cm under it), or which looks at the eye from within 75 cm of it.
       That is the inner skin of the roof and the pillars and the door tops seen through the windows; the outer skins
@@ -2059,33 +2074,50 @@ float2 wb = Peel.SampleGrad(PeelSampler, b, ddx(b), ddy(b)).rg * 2.0 - 1.0;
 float2 wc = Peel.SampleGrad(PeelSampler, c, ddx(c), ddy(c)).rg * 2.0 - 1.0;
 slope = weight.x * float3(0.0, wa) + weight.y * float3(wb.x, 0.0, wb.y) + weight.z * float3(wc, 0.0);
 slope *= 0.05 * Waves * (1.0 - away) * (1.0 - Lined);
+// Rain stands on the coat in beads; what they cover they round, and from afar they are only a rougher sheen.
+float2 ra = Local.yz / 20.0, rb = Local.xz / 20.0, rc = Local.xy / 20.0;
+float2 rax = ddx(ra), ray = ddy(ra), rbx = ddx(rb), rby = ddy(rb), rcx = ddx(rc), rcy = ddy(rc);
+[branch] if (Wet > 0.01 && Lined < 0.5)
+{
+    float3 da = Beads.SampleGrad(BeadsSampler, ra, rax, ray).rgb, db = Beads.SampleGrad(BeadsSampler, rb, rbx, rby).rgb, dc = Beads.SampleGrad(BeadsSampler, rc, rcx, rcy).rgb;
+    float2 sa = da.rg * 4.0 - 2.0, sb = db.rg * 4.0 - 2.0, sc = dc.rg * 4.0 - 2.0;
+    slope += Wet * 0.55 * (weight.x * float3(0.0, sa) + weight.y * float3(sb.x, 0.0, sb.y) + weight.z * float3(sc, 0.0));
+}
 side /= 160.0;
 film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
 #endif
 // The car's frame has its origin at the centre of gravity, 45 cm over the road.
 float low = saturate(1.0 - (Local.z + 45.0) / 62.0);
 float lies = saturate(Dust * (low * low * (0.80 + 0.45 * film.x) + 0.008 * film.x + (0.02 + 0.5 * low) * film.y)) * (1.0 - Lined);
+lies *= 1.0 - 0.85 * Wet;      // washed down
 Slope = slope;
 Metallic = lerp(Metal * (1.0 - lies), 0.0, Lined);
 Roughness = lerp(lerp(Rough, 0.85, lies), 0.9, Lined);
 // Pigment lies in the same resin as the coat over it: a solid paint mirrors nothing of its own (flakes do, by Metallic). With the engine's usual 4 % the red was pink in the sun.
 Specular = 0.35 * max(lies, Lined);
 Coat = lerp(1.0 - 0.75 * lies, 0.0, Lined);
-CoatRoughness = lerp(0.03, 0.10, away) + 0.05 * Dust * film.x + 0.35 * lies;
+CoatRoughness = lerp(0.03, 0.10, away) + 0.05 * Dust * film.x * (1.0 - Wet) + 0.35 * lies + 0.10 * Wet * away;
 return lerp(Colour, float3(0.27, 0.225, 0.175), lies * 0.8);"""
 
 
+def car_wet(material, x, y):
+    """How wet a car is, 0 to 1: rained on, or only splashed on a wet road under a clear sky."""
+    collection = WEATHER.get("collection") or eal.load_asset(f"{GAME}/Materials/MPC_Weather")
+    rain, road = (node(material, unreal.MaterialExpressionCollectionParameter, x - 300, y + 100 * i, collection=collection, parameter_name=name) for i, name in enumerate(("Rain", "Wetness")))
+    return custom_node(material, "return saturate(max(Rain, 0.35 * Road));", [("Rain", rain), ("Road", road)], x, y, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="GrudgeLap car wet")
+
+
 def clear_coat(material, local, camera, facing, colour, lined, finish):
-    """The outer skin's outputs (0.90): pin of the material attributes -> (expression, output). local, camera, facing: the place, the eye and the normal in the car's own
+    """The outer skin's outputs (0.90; in the rain 0.91): pin of the material attributes -> (expression, output). local, camera, facing: the place, the eye and the normal in the car's own
     frame; lined: 1 where the cabin's lining is drawn in place of the paint; finish: the base coat's Metallic and Roughness. The waves come as a slope in the car's frame
     and are turned into the surface's own, so that a panel drawn from its back keeps the engine's turned normal. Parameters: Waves (1: a series car's coat), Dust."""
     picture = {}
-    for i, stem in enumerate(("peel", "film")):
+    for i, stem in enumerate(("peel", "film", "beads")):
         path = os.path.join(ROOT, "Import", "World", "Cars", f"{stem}.png")
         kind = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
         picture[stem] = node(material, unreal.MaterialExpressionTextureObject, -1100, 1800 + 200 * i, texture=number_map("Cars", stem, path), sampler_type=kind)
     inputs = {"Local": (local, ""), "Camera": (camera, ""), "Normal": (facing, ""), "Colour": (colour, ""), "Lined": (lined, ""), "Metal": (finish["Metallic"], ""),
-              "Rough": (finish["Roughness"], ""), "Peel": (picture["peel"], ""), "Film": (picture["film"], ""),
+              "Rough": (finish["Roughness"], ""), "Peel": (picture["peel"], ""), "Film": (picture["film"], ""), "Beads": (picture["beads"], ""), "Wet": (car_wet(material, -1100, 2500), ""),
               "Waves": (node(material, unreal.MaterialExpressionScalarParameter, -1100, 2200, parameter_name="Waves", default_value=1.0), ""),
               "Dust": (node(material, unreal.MaterialExpressionScalarParameter, -1100, 2300, parameter_name="Dust", default_value=0.55), "")}
     made = node(material, unreal.MaterialExpressionCustom, -500, 1900, code=CLEAR_COAT_HLSL, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3, description="GrudgeLap clear coat")
@@ -2308,6 +2340,7 @@ def brake_lamp_material():
     (0.77), each as the lens's part says (BRAKE_LAMP_HLSL). The glow is in the screen's light units (as the instruments'),
     so a lit lamp reads bright red in daylight at the level's fixed exposure."""
     m = asset_tools.create_asset("M_BrakeLamp", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("two_sided", True)   # some models' lenses are wound towards the car's inside (0.91: the Testarossa and the BRZ had no red glass from behind)
     texture = mel.create_material_expression(m, unreal.MaterialExpressionTextureSampleParameter2D, -800, -100)
     texture.set_editor_property("parameter_name", "Texture")
     lens = mel.create_material_expression(m, unreal.MaterialExpressionVectorParameter, -800, 150)
@@ -2483,12 +2516,13 @@ def screen_material(name, parameter, emissive_scale):
 
 
 MIRROR_HLSL = """// The road behind, from the camera over the inner mirror (AGlpGame): 26 degrees tall, 78.8 wide; its right is the car's left.
-// Side 0: the inner mirror, the whole picture across its glass, left and right changed over.
+// Side 0: the inner mirror, left and right changed over; without the outermost part on the car's left, which the outer mirror shows, so that the road behind stands on that part of
+// the glass that is inside the player's view (the picture's right edge cuts every car's inner mirror) and everything in it is a quarter larger.
 // Side -1 or 1: the left or the right outer mirror (car_mirrors.py: texture coordinates in metres from the glass's middle). A convex glass of 1.4 m radius a good metre
 // from the eye takes in 2.3 rad for every metre of it; a driver turns it outward until his own car is just out of it.
 if (Side == 0.0)
 {
-    return float2(1.0 - Uv.x, Uv.y);
+    return float2(0.8 - 0.8 * Uv.x, 0.1 + 0.8 * Uv.y);
 }
 float Left = -0.19 * Side - 2.3 * Uv.x;
 float Down = 2.3 * Uv.y;
@@ -2509,7 +2543,7 @@ def mirror_view_material():
                      unreal.CustomMaterialOutputType.CMOT_FLOAT2, "GrudgeLap mirror")
     view = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -700, 0, parameter_name="View", texture=eal.load_asset("/Engine/EngineResources/DefaultTexture"))
     link(at, view, "UVs")
-    kept = node(material, unreal.MaterialExpressionMultiply, -400, 0, const_b=0.85)
+    kept = node(material, unreal.MaterialExpressionMultiply, -400, 0, const_b=0.70)   # tinted glass: at a silver mirror's 0.85 it read as a lit screen
     link(view, kept, "A", "RGB")
     mel.connect_material_property(kept, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(material)
@@ -2536,7 +2570,7 @@ def game_materials(paint):
     mel.recompile_material(ghost)
     eal.save_loaded_asset(ghost)
     # CarView.MountInstruments: the panel as albedo with an emission of 0.45. The mirror: unshaded, u flipped, the
-    # light behind at the 85 % a silvered glass gives back.
+    # light behind at the 70 % a tinted glass gives back.
     instruments = screen_material("M_Instruments", "Panel", 0.45)
     mirror = mirror_view_material()
     return {"M_CarPaint": paint, "M_Ghost": ghost, "M_Instruments": instruments, "M_MirrorView": mirror}
@@ -2612,10 +2646,20 @@ FACTORY_PAINT = {
 }
 
 
+# How far from the middle line the cabin's box reaches (cm; paint_finish), where 86 is too much: the Testarossa's door mirrors stand 73.5 to 90 cm out, and from the seat two thirds of their housings
+# were drawn as dark lining, a grey cardboard box (0.92). tools/prepare_car_models.py keeps the same limit.
+CABIN_HALF = {"flat12": 73.0}
+
+
+def car_stem(label):
+    """A car's key out of its actor's label."""
+    return label[len("PlayerCar_"):] if label.startswith("PlayerCar_") else "flat12"
+
+
 def factory_paint(label, instance, colour):
     """The real paint for a car's flat paint: sets it on the material instance when the table has the colour the model came with (remembered on the instance, so that a
     changed table reaches a level that stands)."""
-    stem = label[len("PlayerCar_"):] if label.startswith("PlayerCar_") else "flat12"
+    stem = car_stem(label)
     said = eal.get_metadata_tag(instance, "GlpModelPaint")
     own = [float(v) for v in said.split(",")] if said else [colour.r, colour.g, colour.b]
     for model, real, metallic, roughness in FACTORY_PAINT.get(stem, ()):
@@ -2660,7 +2704,7 @@ def paint_key(label):
     glp_paint_key. Read from the model itself (game/assets/models/<car>.glb): the import brings no extras. The showroom
     shows it on the ORIGINAL swatch, since a paint in a texture has no one colour to read otherwise. None when the
     model has no such paint or cannot be read."""
-    stem = label[len("PlayerCar_"):] if label.startswith("PlayerCar_") else "flat12"
+    stem = car_stem(label)
     path = os.path.join(ROOT, "..", "game", "assets", "models", f"{stem}.glb")
     try:
         with open(path, "rb") as file:
@@ -2695,7 +2739,8 @@ def dress_prepared_model(car, parts, materials):
         if "Cowl" in parts:
             edge = car.get_actor_transform().inverse_transform_location(parts["Cowl"].get_actor_location())
             sill, behind = edge.z + 3.0, edge.y + 5.0
-        cabin = (unreal.LinearColor(-86.0, eye.y - 110.0, eye.z - 55.0, sill), unreal.LinearColor(86.0, eye.y + 75.0, eye.z + 60.0, behind))
+        half = CABIN_HALF.get(car_stem(car.get_actor_label()), 86.0)
+        cabin = (unreal.LinearColor(-half, eye.y - 110.0, eye.z - 55.0, sill), unreal.LinearColor(half, eye.y + 75.0, eye.z + 60.0, behind))
     paints = {}
     painted = glazed = plain = 0
     for component in mesh_components(car):
@@ -3075,9 +3120,10 @@ Roughness = max(lerp(0.45, 0.22, Wet), lerp(0.0, 0.6, far));
 // The coverage dithered in time: a per-pixel, per-frame threshold the temporal upscaler (DLSS or TSR) averages back to
 // the deck's opacity; the mask keeps the pixel where the coverage passes it (clip value 0.5).
 float dither = InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8);
-Coverage = solid + 0.5 - dither;
+// From afar some sky comes through at every angle: the bars' sides are bright zinc, not a wall.
+Coverage = min(solid, lerp(1.0, 0.86, far)) + 0.5 - dither;
 // The Godot shader's steel is sRGB (0.62, 0.63, 0.64): linear here.
-return float3(0.342, 0.354, 0.367) * lerp(1.0, 0.5, wall) * lerp(1.0, 0.72, Wet);'''
+return float3(0.342, 0.354, 0.367) * lerp(1.0, 0.8, wall) * lerp(1.0, 0.72, Wet);'''
 
 
 def grating_material():
@@ -3131,7 +3177,7 @@ def grating_material():
     mel.connect_material_property(custom, "Roughness", unreal.MaterialProperty.MP_ROUGHNESS)
     mel.connect_material_property(custom, "Coverage", unreal.MaterialProperty.MP_OPACITY_MASK)
     metallic = mel.create_material_expression(m, unreal.MaterialExpressionConstant, -150, 350)
-    metallic.set_editor_property("r", 0.85)
+    metallic.set_editor_property("r", 0.25)   # old zinc is a dull oxide (0.91; as bare metal the deck mirrored its own dark inside and stood black in the land)
     mel.connect_material_property(metallic, "", unreal.MaterialProperty.MP_METALLIC)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)

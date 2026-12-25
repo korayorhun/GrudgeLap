@@ -1,6 +1,6 @@
 """Where the shoulder's real stones lie: gravel patches along the strip, single stones on the asphalt's rim, rocks on the outer verge.
 Usage: python road_place.py
-Reads Import/World/Data (world.json, frames.f32), Plan/plan.npz and Terrain/heights.npz; writes into Import/World/Road:
+Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz and Terrain/heights.npz; writes into Import/World/Road:
   place_<mesh>.f32     rows of 9 floats as scatter.py's: x east, height, z south, yaw (degrees), scale, normal x, normal z, tint 0..1, variant 0..1; metres
   placements.json      for every mesh its .glb, its table, how far it is drawn (metres) and whether it throws the sun's shadow
 Nothing lies on bridges, ramps and the loop, nor on another road's asphalt where two part. What stands higher than a hand keeps eight metres from the asphalt:
@@ -9,6 +9,7 @@ import json
 import os
 
 from road_lib import *
+from road_fork import Track
 
 WORLD = os.path.dirname(OUT)
 EARTH = {"Straight", "Curve", "Hill", "Dip", "BankedCurve", "Spline"}
@@ -92,7 +93,13 @@ def main():
 
     how = {"gravel": (70, True), "stone_s": (22, False), "stone_m": (40, True), "stone_l": (60, True), "rock": (220, True)}
     entries, triangles = {}, 0
+    # Between two branches the gravel lies where road_fork.py puts it.
+    junctions = Track(os.path.join(os.path.dirname(WORLD), "track.glb"), os.path.join(WORLD, "Terrain", "heights.npz")).junctions
     for name, rows in sorted(tables.items()):
+        for j in junctions:
+            y = j.seat(rows[:, [0, 2]].astype(np.float64))
+            rows[:, 1] = np.where(np.isfinite(y), y - 0.003, rows[:, 1])
+            rows = rows[y != -np.inf]
         rows.tofile(os.path.join(OUT, f"place_{name}.f32"))
         cull, shadow = how[name.split("_")[0] if not name.startswith("stone") else "stone_" + name[-1]]
         entries[name] = {"file": f"{name}.glb", "rows": f"place_{name}.f32", "count": len(rows), "cull": cull, "shadow": shadow}

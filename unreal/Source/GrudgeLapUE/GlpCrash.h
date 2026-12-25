@@ -1,0 +1,245 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GlpCamera.h"
+#include "GlpDamage.h"
+#include "Math/RandomStream.h"
+#include "UObject/StrongObjectPtr.h"
+#include "grudgelap_physics.h"
+
+class AActor;
+class FGlpCarView;
+class FGlpLibrary;
+class UInstancedStaticMeshComponent;
+class UMaterialInterface;
+class UMaterialParameterCollection;
+class UPointLightComponent;
+class UStaticMeshComponent;
+
+namespace GlpCrashScene
+{
+	/**
+	 * False while the crash scene and the damage are being made (0.92): the game then has no FGlpCrash, and every place that asks for one goes 0.90.0's way (the replay's crane, the
+	 * traffic, the train and the herd as the simulation has them, no gauge). The switch -GlpCrashScene shows them in a build that ships without.
+	 */
+	constexpr bool Ready = false;
+	bool On();
+}
+
+/** The light a frame's smoke and dust stand in (AGlpGame's hour and weather). */
+struct FGlpCrashLight
+{
+	FVector Towards = FVector::UpVector;       // the sun or the moon
+	FLinearColor Air = FLinearColor::Black;    // cd/m2, FGlpLook::AirLight
+	bool bSun = true;                          // a light with a direction; false under a closed deck
+	float Ev = 14.f;                           // the hour's exposure, EV100
+	float Shutter = 0.1f;                      // the share of a thirtieth of a second
+};
+
+/**
+ * The crash (T5) and the knocks before one (T6): what is seen of them.
+ *
+ * The simulation gives a crash two seconds in which the wreck slides on (its phase is already the replay's), then plays the last ten seconds back. It hands out only the player's
+ * recorded pose, so everything else is recorded here, every frame: the car with its wheels, the traffic, the train and the herd. The replay is this recording, with the
+ * first second after the blow at a third of its speed; what flies and burns is not recorded but played again from the blow, which is why all of it comes from the blow's own seed.
+ *
+ * From the seat the two seconds are the driver's: the head thrown forward, the bonnet folding up before the glass, the glass a web of cracks, fire behind it.
+ *
+ * Command line for automated runs: -GlpCrashAt=<seconds of driving> steers the car into the next solid thing at full throttle from that moment, -GlpKnockAt=<seconds> at a speed it survives;
+ * -GlpBlow=<kind>:<m/s>[:<bearing>] strikes the car by itself at that moment instead (trunk, wall, car, corner; the bearing in degrees from the nose, clockwise), for pictures of the same blow again and again.
+ */
+class FGlpCrash
+{
+public:
+	FGlpCrash(AActor* Owner, const FGlpLibrary* Library);
+	~FGlpCrash();
+
+	/** A new credit in this car. */
+	void Begin(glp_session Session, int32 Car, FGlpCarView* View, const glp_car_spec& Spec);
+	/** The session is about to go. */
+	void End();
+
+	/** The test switches' hands on the wheel, before the simulation's step. */
+	void Drive(glp_inputs& Controls, const glp_state& State, float Driven);
+
+	/** After the simulation's step: records the frame, takes its knocks and its crash. */
+	void Watch(const glp_state& State, float DeltaSeconds);
+
+	/** The two seconds in which the wreck slides on, seen as the drive was. */
+	bool Wrecked() const { return bWrecked; }
+	/** The replay is on screen. */
+	bool Replays() const { return bReplays; }
+	/** The state to draw: in the replay the recorded car. */
+	void Fill(glp_state& State) const;
+	/** The others as they were (the replay); false: ask the simulation. */
+	bool Others(int32 Kind, TArray<glp_body>& Out, int32& Count) const;
+	enum : int32 { Drones, Wagons, Herd, Kinds };
+
+	/** The replay's camera: the crane until just before the blow, then one that stood by the road. */
+	FGlpShot Shot(const FGlpCameraRig& Rig, const glp_state& State);
+
+	/** Everything that is seen moves on. After the car is placed and the camera. */
+	void Tick(float DeltaSeconds, const FGlpShot& Eye, bool bInside, const FGlpCrashLight& Light);
+
+	/** The head's throw for the rig: true once for a crash (the car's Godot frame: right, up, back). */
+	bool TakeThrow(FVector3f& Push, float& Speed);
+
+	/** 0..1 for the gauge. */
+	float Damage() const { return Gauge; }
+	/** The red edge a knock leaves for a third of a second, 1..0. */
+	float Flash() const { return KnockFlash; }
+	/** The cut from the wreck to the replay, and to the road again: how black the picture is. */
+	float Black() const { return Dark; }
+	/** The exposure the fire asks for, EV100: a camera stops down before a fire at night. The hour's own when nothing burns. */
+	float Ev(float Hours) const;
+	/** The lamps of the struck end are gone. */
+	bool LampsBroken() const { return bLamps; }
+
+	FGlpDamage& Body() { return Metal; }
+
+private:
+	struct FRecord
+	{
+		double Time = 0.0;
+		FVector Position = FVector::ZeroVector;     // the simulation's, m
+		FQuat Turn = FQuat::Identity;               // the simulation's
+		FVector Velocity = FVector::ZeroVector;
+		float Speed = 0.f, Steer = 0.f, Damage = 0.f, Rpm = 0.f;
+		float Spin[4] = {}, Travel[4] = {};
+		int32 Contact[4] = {};
+		bool bTrain = false;
+		TArray<glp_body> Bodies[3];
+	};
+	/** A sheet of pictures of one simulated fire, smoke or dust (Scripts/world/crash_fluid.py), as its material says. */
+	struct FSheet
+	{
+		TStrongObjectPtr<UMaterialInterface> Material;
+		int32 Pictures = 0;
+		float Rate = 30.f, Wide = 1.f, Tall = 1.f;
+	};
+	enum ESheet : int32 { Burst, Engine, Puff, Dirt, Steam, Sheets };
+	struct FCloud
+	{
+		int32 Sheet = 0;
+		FVector Foot = FVector::ZeroVector;        // cm; the middle of the picture's lower edge
+		FVector Velocity = FVector::ZeroVector;    // cm/s
+		float Halt = 0.4f;                         // s in which the air takes the speed away
+		FVector Drift = FVector::ZeroVector;       // cm/s it goes on with
+		FVector Lean = FVector::UpVector;          // the way it rises
+		float Age = 0.f, Life = 1.f, Wait = 0.f;
+		float Pace = 1.f;                          // of the pictures
+		float Start = 0.f;                         // the first picture, s
+		float Size = 1.f, Grow = 0.f;              // of the sheet's own; more a second
+		float Opacity = 1.f, Heat = 1.f, In = 0.05f, Away = 0.3f;
+		FLinearColor Tint = FLinearColor::White;
+		bool bFlip = false, bLoops = false;
+		bool bOnCar = false;
+		FVector3f Seat = FVector3f::ZeroVector;    // in the car's frame, cm, when it rides on the car
+	};
+	struct FSpark
+	{
+		FVector Position, Velocity;
+		float Age = 0.f, Life = 0.f, Heat = 2000.f, Wide = 0.1f;
+	};
+	struct FBit
+	{
+		FVector Position, Velocity;
+		FQuat Turn;
+		FVector Spin;                              // rad/s
+		FVector Size;                              // cm
+		FLinearColor Colour;
+		float Rough = 0.5f, Bounce = 0.35f, Age = 0.f;
+		bool bRests = false;
+	};
+	struct FPart
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		FVector Centre;                            // of mass, world cm
+		FQuat Turn;
+		FVector Velocity, Spin;
+		FVector Middle;                            // the mesh's own frame: its middle and half its size
+		FVector Half;
+		float Still = 0.f;
+	};
+
+	void LoadSheets();
+	void Record(const glp_state& State, float DeltaSeconds);
+	const FRecord* At(double Time, FRecord& Between) const;
+	double Recorded(float ReplayTime) const;
+	FTransform CarNow() const;
+	FGlpBlow FindBlow(const glp_state& State) const;
+	void Take(const FGlpBlow& Blow, bool bAgain);
+	void Play(const FGlpBlow& Blow);
+	void Clear(bool bAll);
+	double Floor(const FVector& Point) const;
+	void AddCloud(const FCloud& Cloud) { Clouds.Add(Cloud); }
+	void ThrowSparks(const FVector& From, const FVector& Along, float Speed, int32 Count, float Spread);
+	void ThrowBits(const FVector& From, const FVector3f& Spread, const FVector& Along, float Speed, int32 Count, int32 Kind);
+	void ThrowParts(const FGlpBlow& Blow, const FTransform& Car, const FVector& Velocity);
+	void MoveParts(float DeltaSeconds);
+	void MoveBits(float DeltaSeconds);
+	void MoveSparks(float DeltaSeconds, const FGlpShot& Eye, const FGlpCrashLight& Light);
+	void MoveClouds(float DeltaSeconds, const FGlpShot& Eye, bool bInside, const FGlpCrashLight& Light);
+	void Smoulder(float DeltaSeconds, const FGlpCrashLight& Light);
+	void Shine(float DeltaSeconds, const FGlpCrashLight& Light);
+
+	TWeakObjectPtr<AActor> Owner;
+	const FGlpLibrary* Library = nullptr;
+	glp_session Session = 0;
+	FGlpCarView* View = nullptr;
+	glp_car_spec Spec{};
+	FGlpDamage Metal;
+
+	// The recording: a ring of the last quarter of a minute.
+	TArray<FRecord> Ring;
+	int32 Next = 0, Held = 0;
+	double Clock = 0.0;                  // s of recorded time
+	double Struck = -1.0;                // the crash, on that clock
+	double Shown = 0.0;                  // where the replay stands
+	float Lead = 8.f;                    // s of the replay before the blow
+	TArray<FGlpBlow> Blows;              // the credit's, repaired after a replay
+	int32 Replayed = 0;                  // how many of them the replay has come past
+	bool bWrecked = false, bReplays = false, bWasReplay = false, bBlowKnown = false;
+	FRecord Now;                         // the replay's frame
+
+	// What flies.
+	FSheet Pictures[Sheets];
+	bool bSheets = false;
+	TArray<FCloud> Clouds;
+	TArray<TStrongObjectPtr<UStaticMeshComponent>> Cards;
+	TArray<FSpark> Sparks;
+	TArray<FBit> Bits;
+	TArray<FPart> Parts;
+	TStrongObjectPtr<UInstancedStaticMeshComponent> SparkMesh, ShardMesh, CrumbMesh;
+	TStrongObjectPtr<UPointLightComponent> FireLight;
+	TStrongObjectPtr<UMaterialParameterCollection> Collection;
+	FRandomStream Chance;
+
+	// The fire on the car.
+	float Fire = 0.f;                    // how much of it burns, 0..1
+	float FireAge = -1.f;                // s since it caught, < 0: none
+	FVector3f FireSeat = FVector3f::ZeroVector;
+	FVector FirePlace = FVector::ZeroVector;
+	float Flicker = 1.f, SmokeDue = 0.f, SteamDue = 0.f, ScrapeDue = 0.f;
+	float FireLit = 0.f;                 // the light it throws, share of its full
+
+	float Gauge = 0.f, KnockFlash = 0.f, Dark = 0.f;
+	float LastDamage = 0.f;
+	bool bLamps = false, bThrow = false;
+	FVector3f ThrowPush = FVector3f::ZeroVector;
+	float ThrowSpeed = 0.f;
+	FVector CarVelocity = FVector::ZeroVector;   // cm/s, of the car on screen
+	double DeckHeight = -1e9;
+	FVector Site = FVector::ZeroVector;          // where the car was struck, cm
+	bool bShardsShown = false, bSparksShown = false;
+
+	// The camera by the road.
+	TOptional<FVector> Stand;
+	FVector Watched = FVector::ZeroVector;
+	bool bWatched = false;
+
+	// The test switches.
+	float CrashAt = -1.f, KnockAt = -1.f, BlowSpeed = 0.f, BlowBearing = 0.f, Driven = 0.f;
+	EGlpStruck BlowKind = EGlpStruck::Trunk;
+	bool bBlowDone = false, bTestTold = false;
+};

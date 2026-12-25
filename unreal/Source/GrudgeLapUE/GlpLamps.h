@@ -27,6 +27,9 @@ namespace GlpLamps
 {
 	/** The low beam's peak in candelas (build_scene.py LOW_BEAM["peak_cd"]); the profile is the pattern over it. */
 	constexpr float LowBeamCandela = 20000.f;
+	/** The player's main beam (0.91): the same lamps lifted by so many degrees and so many times as strong: 100 m of road. Lifted, the pattern's foot falls off as fast as the gain adds, so the road's first metres do not go white. */
+	constexpr float MainBeamLift = 1.25f;
+	constexpr float MainBeamGain = 2.75f;
 
 	/** How a glow shows round its lamp (M_LampGlow's Kind). */
 	enum class EGlow : uint8

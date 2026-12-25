@@ -250,13 +250,18 @@ def glb_names(path):
 # metres, where a pixel covers more; the far land begins three kilometres out, where it covers two metres. What the camera does come close to (the cars, the road, its stones, the grass) is kept whole, and so are the trees: of
 # needles and leaves the trim finds next to nothing to leave out. GLP_NO_TRIM=1 leaves the trim out, for work on single steps: a mesh whose trim changes is built again.
 TRIM = {} if os.environ.get("GLP_NO_TRIM") else {"Buildings": 1.5, "Rural": 3.0, "Steel": 1.0, "Range": 500.0}
+# The bits a component of a normal is kept in, where the engine's own 8 are too few: they step by 0.45 degrees, and the wet road mirrored the steps along its length
+# as a ladder of bright and dark bars.
+NORMALS = {"Road": 14}
 
 
-def nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim=0.0):
+def nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim=0.0, normals=0):
     # A copy: the property itself is a reference into the mesh, and a mesh given back its own settings is not built again (until something loads it anew).
     settings = mesh.get_editor_property("nanite_settings").copy()
     settings.enabled = nanite
     settings.lerp_u_vs = lerp_uvs
+    if normals:
+        settings.normal_precision = normals
     # The engine takes the error in hundredths of the root of a quarter of the box's surface (FBounds3::GetSurfaceArea), or of twice the mesh's own where that is
     # less: then less is left out.
     box = mesh.get_bounding_box()
@@ -282,7 +287,8 @@ def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=Tr
     folder = f"{package}/Meshes/{stem}"
     dest = f"{GAME}/{folder}"
     trim = TRIM.get(package, 0.0) if nanite else 0.0
-    recipe = f"{int(nanite)}-{preserve}-{fallback}-{int(lerp_uvs)}" + (f"-{trim}" if trim else "")
+    normals = NORMALS.get(package, 0) if nanite else 0
+    recipe = f"{int(nanite)}-{preserve}-{fallback}-{int(lerp_uvs)}" + (f"-{trim}" if trim else "") + (f"-n{normals}" if normals else "")
     record = stale.load()
     entry = record.get(folder)
     t0 = time.time()
@@ -297,7 +303,7 @@ def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=Tr
         found = imported()
         if entry["recipe"] != recipe:
             for mesh in found:
-                nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim)
+                nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim, normals)
             entry["recipe"] = recipe
             stale.save(record)
             log(f"{folder}: {len(found)} mesh(es) rebuilt in {time.time() - t0:.0f} s")
@@ -333,7 +339,7 @@ def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=Tr
         raise RuntimeError(f"no mesh came out of {path}")
     t1 = time.time()
     for mesh in found:
-        nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim)
+        nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim, normals)
     record = stale.load()
     record[folder] = {"source": path, "stamp": stamp(path), "recipe": recipe}
     stale.save(record)

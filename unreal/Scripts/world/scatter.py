@@ -66,7 +66,7 @@ def main():
     # ---- grass: patches two metres wide to 70 m from a road, four-metre ones beyond to 330 m. The scale is the stand's height; the level build keeps a
     # patch as wide as its place (ue.transforms, wide). Tall kinds where it is wet and along the road, which gives its verge the rain that falls on the
     # asphalt; bunchgrass where it is dry, with thin taller grass between, as the sagebrush flats of the valley have it: bare soil hardly shows.
-    damp = p["wet"] + 0.24 * smooth(17.0, 4.0, road) + 0.07 * small
+    damp = p["wet"] + 0.06 * smooth(17.0, 4.0, road) + 0.07 * small
 
     def lay(step, low, high, chance, shrink=1.0, kinds=("grass_tall", "grass_dry", "grass_mown"), between=0.0):
         x, z = lattice(step, 0.2)

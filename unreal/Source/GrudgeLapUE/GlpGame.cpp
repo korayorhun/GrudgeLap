@@ -26,11 +26,13 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "GlpAudio.h"
+#include "GlpCrash.h"
 #include "GlpHud.h"
 #include "GlpInstance.h"
 #include "GlpInstruments.h"
 #include "GlpLibrary.h"
 #include "GlpSpace.h"
+#include "GlpStorm.h"
 #include "HAL/FileManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "HAL/PlatformMisc.h"
@@ -570,6 +572,10 @@ void AGlpGame::BeginPlay()
 		Puffs->AddInstances(PuffTransforms, false, true);
 		PuffRandom.Initialize(1989);
 	}
+	if (GlpCrashScene::On())
+	{
+		Crash = MakeShared<FGlpCrash>(this, Library);
+	}
 
 	LoadSettings();
 	// The upscaler's mode (0.78): the player's (the settings), -GlpUpscaling for a run.
@@ -654,7 +660,7 @@ void AGlpGame::BeginPlay()
 			UE_LOG(LogGlpGame, Error, TEXT("self test failed: %s"), *Failure);
 		}
 		UE_LOG(LogGlpGame, Display, TEXT("self test: %d checks, %d failed"), Checks, Failures.Num());
-		FPlatformMisc::RequestExitWithStatus(false, Failures.IsEmpty() ? 0 : 3);
+		GlpInstance::Leave(Failures.IsEmpty() ? 0 : 3);
 		return;
 	}
 	SyncPaints();
@@ -695,6 +701,10 @@ void AGlpGame::ApplyWeather()
 	if (!World)
 	{
 		return;
+	}
+	if (Storm)
+	{
+		Storm->Rest();   // it may hold the light this sets
 	}
 	const int32 Weather = Current.weather;
 	const bool bOvercast = Weather != GLP_WEATHER_DRY;
@@ -951,11 +961,14 @@ void AGlpGame::ApplyWeather()
 		Volume->Settings.BloomIntensity = Look.Bloom >= 0.f ? Look.Bloom : DayBloom;
 		Volume->Settings.LensFlareIntensity = Look.Flare >= 0.f ? Look.Flare : DayFlare;
 		Volume->Settings.FilmGrainIntensity = Look.Grain >= 0.f ? Look.Grain : DayGrain;
+		Volume->Settings.bOverride_ColorGainHighlights = true;
+		Volume->Settings.ColorGainHighlights = FVector4(Look.Highlights, Look.Highlights, Look.Highlights, 1.0);
 		// The camera's white balance and shutter follow the light, as a photographer sets them.
 		Volume->Settings.bOverride_WhiteTemp = true;
 		Volume->Settings.WhiteTemp = Look.WhiteTemp > 0.f ? Look.WhiteTemp : DayWhite;
 		Volume->Settings.bOverride_MotionBlurAmount = true;
-		Volume->Settings.MotionBlurAmount = Look.Shutter >= 0.f ? Look.Shutter : DayShutter;
+		LookShutter = Look.Shutter >= 0.f ? Look.Shutter : DayShutter;
+		Volume->Settings.MotionBlurAmount = LookShutter;
 		// Only while the lamps are lit; the day keeps the project's lighting path.
 		Volume->Settings.bOverride_bMegaLights = bMegaLights;
 		Volume->Settings.bMegaLights = bMegaLights;
@@ -1003,7 +1016,7 @@ void AGlpGame::ApplyWeather()
 		Rain->SetupAttachment(GetRootComponent());
 		Rain->RegisterComponent();
 		Rain->SetWorldTransform(FTransform::Identity);
-		Drops.SetNum(4800);
+		Drops.SetNum(9000);
 		DropTransforms.Init(FTransform(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector), Drops.Num());
 		Rain->AddInstances(DropTransforms, false, true);
 		DropRandom.Initialize(1965);
@@ -1052,14 +1065,17 @@ void AGlpGame::ApplyViewLook()
 	// pillars and a black wheel round a bright windscreen (the owner's report of 14 November 2026: "very dark from some
 	// angles"). The eye sees both at once, so the seat gets local exposure, the engine's local tone mapping, which
 	// scales the contrast below middle grey (the cabin comes up, the road stays), and a quarter of a stop more
-	// exposure. The night keeps its picture: it lies far under middle grey as a whole, and lifting it greys the dark.
+	// exposure. The night keeps its exposure and gets a gentler lift: it lies far under middle grey as a whole, and the day's lift greys the dark; without any (until 0.91) a
+	// third of the picture was pure black, the cabin above all.
 	UWorld* World = GetWorld();
 	if (!World)
 	{
 		return;
 	}
 	bViewLookInside = InCockpit();
-	const bool bLift = bViewLookInside && Hour != EGlpHour::Night;
+	bViewLookFilm = Rig.View == EGlpView::Film;
+	const bool bNight = Hour == EGlpHour::Night;
+	const bool bLift = bViewLookInside && !bNight;
 	for (APostProcessVolume* Volume : TActorRange<APostProcessVolume>(World))
 	{
 		if (!Volume->bUnbound)
@@ -1073,16 +1089,17 @@ void AGlpGame::ApplyViewLook()
 		Settings.bOverride_LocalExposureMethod = true;
 		Settings.LocalExposureMethod = ELocalExposureMethod::Bilateral;
 		Settings.bOverride_LocalExposureShadowContrastScale = true;
-		Settings.LocalExposureShadowContrastScale = bLift ? CabinShadow : Hour != EGlpHour::Night ? OpenShadow : 1.f;
+		Settings.LocalExposureShadowContrastScale = bViewLookInside ? (bNight ? NightCabinShadow : CabinShadow) : bNight ? NightOpenShadow : OpenShadow;
 		Settings.bOverride_LocalExposureHighlightContrastScale = true;
-		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : Hour != EGlpHour::Night ? OpenHighlight : 1.f;
+		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : bNight ? 1.f : OpenHighlight;
 		Settings.bOverride_LocalExposureDetailStrength = true;
 		Settings.LocalExposureDetailStrength = bLift ? CabinDetail : 1.f;
+		Settings.MotionBlurAmount = bViewLookFilm ? FMath::Max(LookShutter, FilmShutter) : LookShutter;
 	}
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather")))
 	{
 		// The hour's light on what floats in the air (the rain, the wheels' spray, dust and smoke) and, by its fourth number, on the cabins' surfaces.
-		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, TEXT("AirLight"), FLinearColor(AirLight.R, AirLight.G, AirLight.B, bViewLookInside ? CabinFill : ShutCabinFill));
+		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, TEXT("AirLight"), FLinearColor(AirLight.R, AirLight.G, AirLight.B, bViewLookInside ? CabinFill * (bNight ? NightCabinFill : 1.f) : ShutCabinFill));
 	}
 }
 
@@ -1229,6 +1246,28 @@ void AGlpGame::ShowNightLamps()
 	}
 }
 
+void AGlpGame::DipBeams(FGlpCarView& Car, float DeltaSeconds)
+{
+	if (!LampsLit() || !Car.Root())
+	{
+		return;
+	}
+	// In the rain a main beam lights the drops, not the road.
+	bool bAlone = Current.weather != GLP_WEATHER_RAIN;
+	const FTransform& Body = Car.Root()->GetActorTransform();
+	const double Reach = MainBeam > 0.5f ? 25000.0 : 28000.0;
+	for (const TUniquePtr<FGlpCarView>& Drone : TrafficCars)
+	{
+		if (const AActor* Other = Drone ? Drone->Root() : nullptr)
+		{
+			const FVector To = Other->GetActorLocation() - Body.GetLocation();
+			bAlone &= To.SizeSquared() > FMath::Square(Reach) || FVector::DotProduct(To, -Body.GetUnitAxis(EAxis::Y)) < 0.7 * To.Size();
+		}
+	}
+	MainBeam = FMath::FInterpConstantTo(MainBeam, bAlone ? 1.f : 0.f, DeltaSeconds, 5.f);
+	Car.AimBeams(MainBeam);
+}
+
 void AGlpGame::SyncRetroreflection(const FGlpCarView* Car)
 {
 	// The marker posts' reflectors and the road paint's glass beads return the player's beams to them (M_Reflector,
@@ -1248,6 +1287,7 @@ void AGlpGame::SyncRetroreflection(const FGlpCarView* Car)
 	if (bOn)
 	{
 		auto Vector = [](const FVector& V) { return FLinearColor(static_cast<float>(V.X), static_cast<float>(V.Y), static_cast<float>(V.Z), 0.f); };
+		UKismetMaterialLibrary::SetScalarParameterValue(World, NightCollection, TEXT("LampCandela"), Left->Intensity);
 		UKismetMaterialLibrary::SetVectorParameterValue(World, NightCollection, TEXT("LampLeft"), Vector(Left->GetComponentLocation()));
 		UKismetMaterialLibrary::SetVectorParameterValue(World, NightCollection, TEXT("LampRight"), Vector(Right->GetComponentLocation()));
 		UKismetMaterialLibrary::SetVectorParameterValue(World, NightCollection, TEXT("LampForward"), Vector(Left->GetForwardVector()));
@@ -1262,6 +1302,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Updater.Shutdown();
 	// The live gauges' pictures are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
+	Crash.Reset();
 	if (LightHurry > 0.f)
 	{
 		// Ended while the light was still being hurried: the switches are the engine's, not this world's.
@@ -1280,6 +1321,10 @@ void AGlpGame::CloseSession(bool bDestroyCopies)
 {
 	TrafficCars.Reset();
 	Ghost.Reset();
+	if (Crash)
+	{
+		Crash->End();
+	}
 	if (Session && Library)
 	{
 		Library->Destroy(Session);
@@ -1739,6 +1784,10 @@ void AGlpGame::NewSession()
 		BuildGhost();
 	}
 	FitOutCockpit();
+	if (Crash)
+	{
+		Crash->Begin(Session, CarIndex, PlayerCar(), CarSpec);
+	}
 	if (Audio)
 	{
 		Audio->SetCar(CarSpec.style);
@@ -1880,6 +1929,15 @@ void AGlpGame::FitOutCockpit()
 	const FVector Look = Back * FMath::Cos(0.03f) - Up * FMath::Sin(0.03f);
 	Mirror->AttachToComponent(Root->GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 	Mirror->SetWorldLocationAndRotation(Glass->GetActorLocation(), FRotationMatrix::MakeFromXZ(Look, Up).ToQuat());
+	// The outside mirrors borrow the same picture of the road behind, each its own part of it (M_MirrorView): in Lumen's
+	// reflections their polished glass showed a dark, noisy smear from the seat, and a model's glass is turned as its maker
+	// left it, not to the driver. Outside, where the picture is not kept current, all three keep their glass: a picture last
+	// taken by day blazed in the car like a lamp when the next credit was a night's (0.91).
+	ShowSideMirrors(false);
+	SideMirrors.Reset();
+	SideMirrorGlass.Reset();
+	SideMirrorView = UMaterialInstanceDynamic::Create(GlassBase, this);
+	SideMirrorView->SetTextureParameterValue(TEXT("View"), Mirror->TextureTarget);
 	TArray<UStaticMeshComponent*> Meshes;
 	Glass->GetComponents<UStaticMeshComponent>(Meshes);
 	for (UStaticMeshComponent* Mesh : Meshes)
@@ -1888,19 +1946,10 @@ void AGlpGame::FitOutCockpit()
 		{
 			continue;
 		}
-		UMaterialInstanceDynamic* View = UMaterialInstanceDynamic::Create(GlassBase, Mesh);
-		View->SetTextureParameterValue(TEXT("View"), Mirror->TextureTarget);
-		Mesh->SetMaterial(0, View);
+		SideMirrors.Add(Mesh);
+		SideMirrorGlass.Add(Mesh->GetMaterial(0));
+		Mesh->SetCustomPrimitiveDataFloat(0, 0.f);
 	}
-
-	// The outside mirrors borrow the same picture of the road behind, each its own part of it (M_MirrorView): in Lumen's
-	// reflections their polished glass showed a dark, noisy smear from the seat, and a model's glass is turned as its maker
-	// left it, not to the driver. Outside, where the picture is not kept current, they keep their glass.
-	ShowSideMirrors(false);
-	SideMirrors.Reset();
-	SideMirrorGlass.Reset();
-	SideMirrorView = UMaterialInstanceDynamic::Create(GlassBase, this);
-	SideMirrorView->SetTextureParameterValue(TEXT("View"), Mirror->TextureTarget);
 	for (AActor* Side : Car->FindAll(TEXT("GLP.SideMirror")))
 	{
 		TArray<UStaticMeshComponent*> SideMeshes;
@@ -1939,12 +1988,12 @@ bool AGlpGame::WantsGearOnScreen() const
 bool AGlpGame::InCockpit() const
 {
 	// The showroom looks at the car from outside whatever view the credit is driven in.
-	return Rig.Cockpit() && Current.phase != GLP_PHASE_REPLAY && !Room.bOpen;
+	return Rig.Cockpit() && (Current.phase != GLP_PHASE_REPLAY || (Crash && Crash->Wrecked())) && !Room.bOpen;
 }
 
 bool AGlpGame::InFilmView() const
 {
-	return Rig.View == EGlpView::Film && Current.phase != GLP_PHASE_REPLAY && !FixedCamera && !Orbit && !Room.bOpen;
+	return Rig.View == EGlpView::Film && (Current.phase != GLP_PHASE_REPLAY || (Crash && Crash->Wrecked())) && !FixedCamera && !Orbit && !Room.bOpen;
 }
 
 const UGlpInstruments* AGlpGame::InstrumentPanel() const
@@ -2066,6 +2115,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 	{
 		Library->Abort(Session);
 	}
+	if (Crash)
+	{
+		Crash->Drive(Controls, Current, DriveTime);
+	}
 	const bool bSettling = bHold && HeldSeconds < 2.5f;
 	if (bSettling)
 	{
@@ -2085,6 +2138,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 	}
 	Library->GetState(Session, &Current);
 	MessageText = Library->Message(Session);
+	if (Crash)
+	{
+		Crash->Watch(Current, DeltaSeconds);
+	}
 	if (Current.phase == GLP_PHASE_FINISHED)
 	{
 		if (!bScoreOffered)
@@ -2118,6 +2175,15 @@ void AGlpGame::Tick(float DeltaSeconds)
 		// knock_normal is in the simulation's car frame (z forward), the rig's in Godot's (z back).
 		Rig.AddJolt(FVector3f(Current.knock_normal[0], Current.knock_normal[1], -Current.knock_normal[2]), Current.knock_speed);
 	}
+	FVector3f Thrown;
+	if (float ThrownAt = 0.f; Crash && Crash->TakeThrow(Thrown, ThrownAt))
+	{
+		// Held by the belt alone: three times what a knock does at most.
+		for (int32 i = 0; i < 3; i++)
+		{
+			Rig.AddJolt(Thrown, ThrownAt);
+		}
+	}
 	if (Current.events & ((1u << GLP_EVENT_SIGN_HIT) | (1u << GLP_EVENT_COW_HIT) | (1u << GLP_EVENT_CRASHED)))
 	{
 		UE_LOG(LogGlpGame, Log, TEXT("%s%s%s (prop %d, crash reason %d)"), Event(Current, GLP_EVENT_SIGN_HIT) ? TEXT("sign hit ") : TEXT(""),
@@ -2148,10 +2214,8 @@ void AGlpGame::Tick(float DeltaSeconds)
 
 	SyncViews(DeltaSeconds);
 	UpdateTipping();
-	if (Audio)
-	{
-		Audio->Update(Current, TrainDistance, InCockpit(), DeltaSeconds);
-	}
+	SyncSound(Current, InCockpit(), DeltaSeconds);
+	SyncStorm(DeltaSeconds);
 	glp_state Shown = Current;
 	if (const FGlpStill* Still = StillClock >= 0.f && !Stills.IsEmpty() ? &Stills[0] : nullptr; Still && Still->Drive)
 	{
@@ -2391,7 +2455,7 @@ void AGlpGame::ShowInside(bool bInside)
 		ShowSideMirrors(bInside);
 		bInsideShown = bInside;
 	}
-	if (bInside != bViewLookInside)
+	if (bInside != bViewLookInside || (Rig.View == EGlpView::Film) != bViewLookFilm)
 	{
 		ApplyViewLook();
 	}
@@ -2479,7 +2543,16 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 		Mirror->CaptureSceneDeferred();
 	}
 	FGlpShot Shot;
-	if (Current.phase == GLP_PHASE_REPLAY)
+	if (Crash && Crash->Replays())
+	{
+		// The recording (FGlpCrash), wheels and all.
+		glp_state Then = Current;
+		Crash->Fill(Then);
+		Car->SetPose(Then.position, Then.orientation);
+		Car->SetWheels(Then);
+		Shot = Crash->Shot(Rig, Then);
+	}
+	else if (!Crash && Current.phase == GLP_PHASE_REPLAY)
 	{
 		Car->SetPose(Current.replay_position, Current.replay_orientation);
 		Shot = Rig.Replay(FVector(Current.replay_position[0], Current.replay_position[1], Current.replay_position[2]), GlpSpace::SimForward(Current.replay_orientation));
@@ -2529,11 +2602,21 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 	SyncWindscreen(DeltaSeconds);
 
 	// The player's lamps (0.77), lit dusk to dawn, the glows also in the rain; the drones' in SyncTrafficAndTrain.
-	Car->SetLamps(LampState(CarIndex, true), LampAssets);
+	FGlpLampState Lamps = LampState(CarIndex, true);
+	if (Crash && Crash->LampsBroken())
+	{
+		Lamps.bCards = Lamps.bBeams = false;
+	}
+	Car->SetLamps(Lamps, LampAssets);
 	SyncTrafficAndTrain(DeltaSeconds);
+	DipBeams(*Car, DeltaSeconds);
 	SyncRetroreflection(Car);
 	LaySkidMarks();
 	ThrowPuffs(DeltaSeconds, Shot.Location);
+	if (Crash)
+	{
+		SyncCrash(DeltaSeconds, Shot);
+	}
 	FallRain(DeltaSeconds, Shot.Location, Shot.Rotation);
 	if (Ghost)
 	{
@@ -2555,7 +2638,11 @@ void AGlpGame::SyncCows(float DeltaSeconds)
 	{
 		return;
 	}
-	const int32 Count = FMath::Min(Library->Cows(Session, CowBodies.GetData(), CowBodies.Num()), CowBodies.Num());
+	int32 Count = 0;
+	if (!Crash || !Crash->Others(FGlpCrash::Herd, CowBodies, Count))
+	{
+		Count = FMath::Min(Library->Cows(Session, CowBodies.GetData(), CowBodies.Num()), CowBodies.Num());
+	}
 	const FVector Player = GlpSpace::SimToUnreal(Current.position);
 	for (FCow& Cow : Cows)
 	{
@@ -2595,8 +2682,12 @@ void AGlpGame::SyncCows(float DeltaSeconds)
 void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 {
 	SyncCows(DeltaSeconds);
-	const int32 Drones = Library->Traffic(Session, Bodies.GetData(), Bodies.Num());
-	const bool bMoving = Current.phase == GLP_PHASE_DRIVING || Current.phase == GLP_PHASE_START_ENGINE;
+	int32 Drones = 0;
+	if (!Crash || !Crash->Others(FGlpCrash::Drones, Bodies, Drones))
+	{
+		Drones = Library->Traffic(Session, Bodies.GetData(), Bodies.Num());
+	}
+	const bool bMoving = Current.phase == GLP_PHASE_DRIVING || Current.phase == GLP_PHASE_START_ENGINE || (Crash && Current.phase == GLP_PHASE_REPLAY);
 	for (int32 i = 0; i < Drones && i < Bodies.Num() && i < TrafficCars.Num(); i++)
 	{
 		TrafficCars[i]->SetPose(Bodies[i].position, Bodies[i].orientation);
@@ -2623,12 +2714,21 @@ void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 		return;
 	}
 	TrainBodies.SetNum(TrainCars.Num());
-	const int32 Count = Library->Train(Session, TrainBodies.GetData(), TrainBodies.Num());
+	int32 Count = 0;
+	glp_state Then = Current;
+	if (Crash)
+	{
+		Crash->Fill(Then);
+	}
+	if (!Crash || !Crash->Others(FGlpCrash::Wagons, TrainBodies, Count))
+	{
+		Count = Library->Train(Session, TrainBodies.GetData(), TrainBodies.Num());
+	}
 	const FVector Player(Current.position[0], Current.position[1], Current.position[2]);
 	for (int32 i = 0; i < TrainCars.Num(); i++)
 	{
 		AActor* Car = TrainCars[i].Get();
-		const bool bShown = Current.train_running && i < Count;
+		const bool bShown = Then.train_running && i < Count;
 		if (Car)
 		{
 			// The train waits off the circuit between runs; it is only drawn while it runs (TrainView).
@@ -2659,6 +2759,88 @@ void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 			TrainDistance = FMath::Min(TrainDistance, static_cast<float>(FVector::Dist(Where, Player)));
 		}
 	}
+}
+
+void AGlpGame::SyncCrash(float DeltaSeconds, const FGlpShot& Shot)
+{
+	FGlpCrashLight Light;
+	Light.Towards = LightTowards;
+	Light.Air = AirLight;
+	Light.bSun = Current.weather == GLP_WEATHER_DRY;
+	Light.Ev = Crash->Ev(LookEv);
+	Light.Shutter = LookShutter;
+	Crash->Tick(DeltaSeconds, Shot, InCockpit(), Light);
+	// A fire at night: the camera's own exposure over the level's, for as long as it burns.
+	const float Ev = Crash->Ev(LookEv);
+	const bool bExposed = Ev > LookEv + 0.02f;
+	if (bExposed || bFireExposed)
+	{
+		FPostProcessSettings& Settings = Camera->PostProcessSettings;
+		Settings.bOverride_AutoExposureMinBrightness = Settings.bOverride_AutoExposureMaxBrightness = bExposed;
+		Settings.AutoExposureMinBrightness = Settings.AutoExposureMaxBrightness = Ev;
+		bFireExposed = bExposed;
+	}
+}
+
+void AGlpGame::SyncStorm(float DeltaSeconds)
+{
+	if (!Storm)
+	{
+		Storm = MakeShared<FGlpStorm>();
+		Storm->ReadSwitches();
+	}
+	FGlpStrike Stroke;
+	float Seconds = 0.f;
+	// Never on a stopped clock: a flash would stand for as long as the menu stays open.
+	const bool bStorm = Audio && DeltaSeconds > 0.f && Audio->NextStroke(Stroke, Seconds);
+	Storm->Update(GetWorld(), Camera->GetComponentTransform(), bStorm ? &Stroke : nullptr, Seconds, DeltaSeconds, Hour);
+}
+
+void AGlpGame::SyncSound(const glp_state& State, bool bInside, float DeltaSeconds)
+{
+	if (!Audio)
+	{
+		return;
+	}
+	auto ToSim = [](const FVector& V) { return FVector3f(V.X, V.Z, -V.Y); };   // the way back of GlpSpace::SimToUnreal
+	if (!bPostsHeard)
+	{
+		// The marker posts are the level's own; the simulation, whose props the sound knows, has none.
+		bPostsHeard = true;
+		TArray<FVector3f> Posts;
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		{
+			It->ForEachComponent<UInstancedStaticMeshComponent>(false, [&](const UInstancedStaticMeshComponent* Rows)
+			{
+				if (!Rows->GetStaticMesh() || !Rows->GetStaticMesh()->GetName().StartsWith(TEXT("SM_Delineator")))
+				{
+					return;
+				}
+				for (int32 i = 0; i < Rows->GetInstanceCount(); i++)
+				{
+					FTransform At;
+					Rows->GetInstanceTransform(i, At, true);
+					Posts.Add(ToSim(At.GetLocation()) * 0.01f);
+				}
+			});
+		}
+		Audio->SetPosts(MoveTemp(Posts));
+	}
+	FGlpSoundScene Scene;
+	Scene.Library = Library;
+	Scene.Session = Session;
+	Scene.Car = CarSpec;
+	Scene.TrafficModels = &TrafficModels;
+	const FTransform& Eye = Camera->GetComponentTransform();
+	Scene.Eye = ToSim(Eye.GetLocation()) * 0.01f;
+	Scene.EyeRight = ToSim(Eye.GetUnitAxis(EAxis::Y));
+	Scene.EyeAhead = ToSim(Eye.GetUnitAxis(EAxis::X));
+	Scene.Hour = static_cast<int32>(Hour);
+	Scene.bInside = bInside;
+	Scene.bWipers = bWindscreenShown && Wipers.bOn;
+	Scene.WiperPhase = Wipers.Phase();
+	Scene.bRain = State.weather == GLP_WEATHER_RAIN;
+	Audio->Update(State, Scene, DeltaSeconds);
 }
 
 void AGlpGame::UpdateTipping()
@@ -2850,6 +3032,10 @@ void AGlpGame::ShowStill()
 		NewSession();
 	}
 	ApplyViewLook();
+	for (const FString& Command : Still.Commands)
+	{
+		GEngine->Exec(GetWorld(), *Command);
+	}
 	StillClock = 0.f;
 	bStillShot = false;
 }
@@ -3382,6 +3568,7 @@ void AGlpGame::CloseShowroom(bool bTake)
 	Room.Close();
 	RoomCar = INDEX_NONE;
 	LightShowroom(false);
+	FillShowroom(false);
 	// A car out of the line-up can be looked at (-GlpShowroom=) but not driven: taking it keeps the car driven.
 	const bool bAnother = bTake && Shown != CarIndex && Cars.IsValidIndex(Shown) && Cars[Shown] && IsDrivable(Shown);
 	if (bAnother)
@@ -3638,11 +3825,11 @@ void AGlpGame::RunShowroom(APlayerController* Player, float DeltaSeconds)
 	SyncShowroom(DeltaSeconds);
 	// Over the title screen the sound goes on (the menu holds it; under the menu it is held already): the day's air,
 	// and the chime of a step. The state is the title's last, without its events: they have sounded.
-	if (Audio && !PauseMenu.bOpen)
+	if (!PauseMenu.bOpen)
 	{
 		glp_state Still = Current;
 		Still.events = 0;
-		Audio->Update(Still, TrainDistance, false, DeltaSeconds);
+		SyncSound(Still, false, DeltaSeconds);
 	}
 }
 
@@ -3700,6 +3887,45 @@ void AGlpGame::LightShowroom(bool bOn, const FVector& Foot, const FVector& Nose,
 	}
 }
 
+void AGlpGame::FillShowroom(bool bOn, const FVector& Foot, double MiddleCm)
+{
+	USpotLightComponent* Light = RoomFill.Get();
+	if (!Light)
+	{
+		if (!bOn)
+		{
+			return;
+		}
+		// A quarter of the sun on the flank it does not reach, as wide as a sheet held up beside the car. No shadow and no patch of its own in the paint; the road and Lumen's
+		// bounce know nothing of it.
+		Light = GlpLamps::Spot(this, GetRootComponent(), FTransform::Identity, 1.f, FLinearColor::FromSRGBColor(FColor(255, 250, 242)), 30.f, 45.f, 3000.f, false, nullptr, false);
+		if (!Light)
+		{
+			return;
+		}
+		Light->SetUsingAbsoluteLocation(true);
+		Light->SetUsingAbsoluteRotation(true);
+		Light->SetVolumetricScatteringIntensity(0.f);
+		Light->SetIndirectLightingIntensity(0.f);
+		Light->SetSourceRadius(150.f);
+		Light->SetSpecularScale(0.12f);
+		Light->SetLightingChannels(false, true, false);
+		RoomFill = Light;
+	}
+	if (bOn)
+	{
+		const FVector Away = -FVector(LightTowards.X, LightTowards.Y, 0.0).GetSafeNormal();
+		const FVector At = Foot + Away * 700.0 + FVector::UpVector * 260.0;
+		Light->SetWorldLocationAndRotation(At, FRotationMatrix::MakeFromX(Foot + FVector::UpVector * MiddleCm - At).ToQuat());
+		// The low suns' hours are exposed for a tenth of the day's light.
+		Light->SetIntensity(1.05e6f * FMath::Pow(2.f, LookEv - 14.f));
+	}
+	if (Light->IsVisible() != bOn)
+	{
+		Light->SetVisibility(bOn);
+	}
+}
+
 void AGlpGame::SyncShowroom(float DeltaSeconds)
 {
 	FGlpCarView* Car = Cars.IsValidIndex(Room.Index) ? Cars[Room.Index].Get() : nullptr;
@@ -3728,11 +3954,37 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 		{
 			Ghost->SetVisible(false);
 		}
-		const float Position[3] = { StartPosition[0], StartGround + Specs[Room.Index].cg_height, StartPosition[2] };
-		Car->SetPose(Position, StartOrientation);
+		// Some way on from where a credit starts: the start gantry's post stood out of the car's roof there (0.91). The nose follows the road under the wheels.
+		constexpr float Onward = 18.f, Reach = 1.3f;
+		const FQuat4f Start(StartOrientation[0], StartOrientation[1], StartOrientation[2], StartOrientation[3]);
+		const FVector3f Ahead = Start.RotateVector(FVector3f(0.f, 0.f, 1.f));   // the simulation's forward axis (GlpSpace::SimForward)
+		auto Under = [this, &Ahead](float Along)
+		{
+			float Height = StartGround;
+			const bool bKnown = Session && Library && Library->GroundHeight(Session, StartPosition[0] + Ahead.X * Along, StartPosition[2] + Ahead.Z * Along, &Height) == 0;
+			return bKnown ? Height : StartGround;
+		};
+		const float Fore = Under(Onward + Reach), Aft = Under(Onward - Reach);
+		// About the car's right, x, a positive turn takes z, ahead, down.
+		const FQuat4f Nod(Start.RotateVector(FVector3f(1.f, 0.f, 0.f)), FMath::Asin(FMath::Clamp(Ahead.Y, -1.f, 1.f)) - FMath::Atan2(Fore - Aft, 2.f * Reach));
+		const FQuat4f Stands = Nod * Start;
+		const float Position[3] = { StartPosition[0] + Ahead.X * Onward, 0.5f * (Fore + Aft) + Specs[Room.Index].cg_height, StartPosition[2] + Ahead.Z * Onward };
+		const float Orientation[4] = { Stands.X, Stands.Y, Stands.Z, Stands.W };
+		Car->SetPose(Position, Orientation);
 		Car->SetWheelsAtRest(Specs[Room.Index]);
 		Car->SetBraking(0.f);
 		RoomCar = Room.Index;
+		// Into the fill's own channel beside the world's (FillShowroom).
+		TArray<AActor*> Parts = { Car->Root() };
+		Car->Root()->GetAttachedActors(Parts, false, true);
+		for (const AActor* Part : Parts)
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Meshes(Part);
+			for (UStaticMeshComponent* Mesh : Meshes)
+			{
+				Mesh->SetLightingChannels(true, true, false);
+			}
+		}
 	}
 	// The car's lamps as the hour and the weather light them, but out at night, when the showroom's floodlights light
 	// the car (see RoomLights).
@@ -3762,6 +4014,7 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	const FVector Nose = (-Body.GetUnitAxis(EAxis::Y)).GetSafeNormal2D();
 	const FVector Right = Body.GetUnitAxis(EAxis::X).GetSafeNormal2D();
 	LightShowroom(bFloodlit, Foot, Nose, Right, Middle * 100.0);
+	FillShowroom(Hour != EGlpHour::Night && Current.weather == GLP_WEATHER_DRY, Foot, Middle * 100.0);
 	float SinYaw = 0.f, CosYaw = 1.f, SinPitch = 0.f, CosPitch = 1.f;
 	FMath::SinCos(&SinYaw, &CosYaw, Room.Yaw);
 	FMath::SinCos(&SinPitch, &CosPitch, FMath::DegreesToRadians(FGlpShowroom::CameraPitch));

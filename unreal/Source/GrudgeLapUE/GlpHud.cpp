@@ -2,6 +2,7 @@
 
 #include "Engine/Canvas.h"
 #include "EngineUtils.h"
+#include "GlpCrash.h"
 #include "GlpDraw.h"
 #include "GlpGame.h"
 #include "GlpInstruments.h"
@@ -232,7 +233,7 @@ const TCHAR* GlpHudLines::WeatherLabel(int32 Weather)
 
 float GlpHudLines::First(bool bFilm)
 {
-	return bFilm ? 66.f : 84.f;
+	return bFilm ? 66.f : 98.f;   // under the clock and, outside the film view, the score
 }
 
 int32 GlpHudLines::SelfTest(TArray<FString>& Failures)
@@ -345,6 +346,11 @@ void AGlpHud::DrawHUD()
 	const glp_state& S = G->State();
 	const float Flash = GetWorld()->GetRealTimeSeconds();
 	const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f);
+	if (const FGlpCrash* Crash = G->CrashSeen(); Crash && Crash->Black() > 0.003f)
+	{
+		// The cuts from the wreck to the replay and back to the road go through black.
+		P.Rect(0.f, 0.f, Size.X, Size.Y, FLinearColor(0.f, 0.f, 0.f, Crash->Black()));
+	}
 
 	// ---- the film view's frame (0.78) -------------------------------------------------------------------
 	// A film's black bars (2.25 to 1 on a 16:9 screen) with the readouts set in them as plain type: the speed, the gear
@@ -398,12 +404,22 @@ void AGlpHud::DrawHUD()
 	// ---- top readouts -------------------------------------------------------------------------
 	if (!bFilm)
 	{
-		// The sky a little darker behind the readouts, fading out, in place of the band that lay over it until 0.90.
-		P.Shade(0.f, 0.f, Size.X, 110.f, 1, 8, [](float, float Down) { return FLinearColor(0.f, 0.f, 0.f, 0.30f * FMath::Square(1.f - Down)); });
+		// The sky a little darker behind the readouts, fading out, in place of the band that lay over it until 0.90. (0.91: 12 %, from 30: every line has its own dark edge, and
+		// a summer sky is not dark at the top.)
+		P.Shade(0.f, 0.f, Size.X, 110.f, 1, 8, [](float, float Down) { return FLinearColor(0.f, 0.f, 0.f, 0.12f * FMath::Square(1.f - Down)); });
 	}
 	const bool bHurry = S.time_remaining < 10.f && static_cast<int32>(Flash * 4.f) % 2 == 0;
 	P.Text(FString::Printf(TEXT("TIME %04.1f"), FMath::Max(S.time_remaining, 0.f)), 20.f, 44.f, EAlign::Left, -1.f, 34.f, bHurry ? FGlpPainter::Srgb(1.f, 0.3f, 0.25f) : White, true);
-	P.Text(TEXT("SCORE ") + Thousands(S.score), Size.X * 0.5f - 200.f, 44.f, EAlign::Centre, 400.f, 30.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f), true);
+	// The score under the clock, small and white: in the middle, in large yellow, it was printed over the gantries' signs just when they had to be read (0.91). A film's bar has
+	// room for it.
+	if (bFilm)
+	{
+		P.Text(TEXT("SCORE ") + Thousands(S.score), Size.X * 0.5f - 200.f, 44.f, EAlign::Centre, 400.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
+	}
+	else
+	{
+		P.Text(TEXT("SCORE ") + Thousands(S.score), 20.f, 74.f, EAlign::Left, -1.f, 20.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
+	}
 	P.Text(FString::Printf(TEXT("LAP %d  %.1fs"), S.lap, S.lap_time), Size.X - 320.f, 44.f, EAlign::Right, 300.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
 	const TCHAR* Route = S.route == GLP_ROUTE_SPEED ? TEXT("SPEED TRACK") : S.route == GLP_ROUTE_STUNT ? TEXT("STUNT TRACK") : TEXT("");
 	P.Text(Route, Size.X - 320.f, 62.f, EAlign::Right, 300.f, 14.f, FGlpPainter::Srgb(0.7f, 0.85f, 1.f), true);
@@ -443,7 +459,20 @@ void AGlpHud::DrawHUD()
 	{
 		LeftLines.Add({ Weather, FGlpPainter::Srgb(0.75f, 0.85f, 1.f) });
 	}
-	const float LeftFirst = GlpHudLines::First(bFilm);
+	float LeftFirst = GlpHudLines::First(bFilm);
+	if (const FGlpCrash* Crash = G->CrashSeen())
+	{
+		// The damage gauge (T6, the Godot version's Hud.cs): not there while the car is sound; green, amber, red, and the lines under it make room.
+		if (const float Damage = Crash->Damage(); Damage > 0.004f && (S.phase == GLP_PHASE_DRIVING || S.phase == GLP_PHASE_START_ENGINE))
+		{
+			const float Y = LeftFirst - 13.f;
+			const FLinearColor Colour = Damage < 0.5f ? FMath::Lerp(FGlpPainter::Srgb(0.35f, 0.80f, 0.35f), FGlpPainter::Srgb(1.f, 0.75f, 0.2f), Damage * 2.f) : FMath::Lerp(FGlpPainter::Srgb(1.f, 0.75f, 0.2f), FGlpPainter::Srgb(1.f, 0.25f, 0.2f), Damage * 2.f - 1.f);
+			P.Rect(19.f, Y - 1.f, 172.f, 11.f, FLinearColor(0.f, 0.f, 0.f, 0.45f));
+			P.Rect(20.f, Y, 170.f * FMath::Clamp(Damage, 0.02f, 1.f), 9.f, Colour);
+			P.Text(TEXT("DAMAGE"), 198.f, Y + 10.f, EAlign::Left, -1.f, 13.f, FGlpPainter::Srgb(0.9f, 0.9f, 0.9f), true);
+			LeftFirst += 22.f;
+		}
+	}
 	for (int32 i = 0; i < LeftLines.Num(); i++)
 	{
 		P.Text(LeftLines[i].Text, 20.f, LeftFirst + i * GlpHudLines::Pitch, EAlign::Left, -1.f, 16.f, LeftLines[i].Colour, true);
@@ -457,8 +486,36 @@ void AGlpHud::DrawHUD()
 		const bool bBlink = Message.StartsWith(TEXT("WRONG WAY"), ESearchCase::CaseSensitive) || Message.StartsWith(TEXT("OFF ROAD"), ESearchCase::CaseSensitive);
 		if (!bBlink || static_cast<int32>(Flash * 3.f) % 2 == 0)
 		{
-			P.Text(Message, 0.f, Size.Y * 0.28f, EAlign::Centre, Size.X, 44.f, FGlpPainter::Srgb(1.f, 0.95f, 0.6f), true);
+			if (Message != ShownMessage)
+			{
+				ShownMessage = Message;
+				MessageSince = Flash;
+			}
+			if (bBlink)
+			{
+				P.Text(Message, 0.f, Size.Y * 0.28f, EAlign::Centre, Size.X, 44.f, FGlpPainter::Srgb(1.f, 0.95f, 0.6f), true);
+			}
+			else
+			{
+				// News, not a warning: a caption over the sky, or in the film view's lower bar, gone after two seconds. In large yellow type across the middle it lay for three
+				// seconds on whatever the road was leading to (0.91).
+				const float Shown = 1.f - FMath::SmoothStep(1.7f, 2.3f, static_cast<float>(Flash - MessageSince));
+				const FLinearColor Ink = FGlpPainter::Srgb(1.f, 1.f, 1.f, Shown);
+				if (Shown > 0.01f && bFilm)
+				{
+					P.Text(Message, 24.f, Size.Y - FilmBar * 0.5f + 8.f, EAlign::Left, -1.f, 24.f, Ink, true);
+				}
+				else if (Shown > 0.01f)
+				{
+					// Under the clock's lines: in the middle of the top edge pass the gantries' signs.
+					P.Text(Message, 20.f, LeftFirst + LeftLines.Num() * GlpHudLines::Pitch + 10.f, EAlign::Left, -1.f, 24.f, Ink, true);
+				}
+			}
 		}
+	}
+	else
+	{
+		ShownMessage.Reset();
 	}
 
 	// The Esc menu stands in the same place as the title's and the game-over panel: they wait behind it undrawn (their

@@ -40,6 +40,7 @@ def scan(name, size, rot=0):
     """A scan at `size` pixels: linear colour, slopes (x right, y up), roughness, occlusion. rot: quarter turns counter-clockwise."""
     def load(kind, mode): return np.asarray(Image.open(path_of(name, kind)).convert(mode).resize((size, size), Image.LANCZOS), np.float32) / 255
     col = lin(load("diff", "RGB")); n = load("nor_gl", "RGB") * 2 - 1
+    n[..., :2] -= n[..., :2].mean((0, 1))   # without the scan's own tilt (ground_maps.py)
     nz = np.clip(n[..., 2], 0.2, 1); sx, sy = n[..., 0] / nz, n[..., 1] / nz
     try: rough = load("rough", "L")
     except FileNotFoundError: rough = np.full((size, size), 0.8, np.float32)

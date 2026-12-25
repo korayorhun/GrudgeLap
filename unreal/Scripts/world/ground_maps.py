@@ -106,6 +106,9 @@ def main():
         colour = to_srgb(colour)
         save(os.path.join(out, f"layer_{i}_colour.png"), [colour[..., 0], colour[..., 1], colour[..., 2], (height - low) / max(high - low, 1e-3)])
         normal = load("nor_gl", "RGB")
+        # A scan's own tilt is taken out: the gravel's leaned to one corner by some thirty degrees, so that level ground took three times its share of the sun from one side and
+        # almost none from the other: cream wedges beside the road at dusk, a black strip at sunrise.
+        normal[..., :2] += 0.5 - normal[..., :2].mean((0, 1))
         # OpenGL normals to Unreal's (green points down the picture).
         save(os.path.join(out, f"layer_{i}_surface.png"), [normal[..., 0], 1.0 - normal[..., 1], load("rough", "L"), load("ao", "L")])
     print("ground maps:", ", ".join(sorted(os.listdir(out))))

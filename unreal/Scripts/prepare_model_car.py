@@ -441,7 +441,8 @@ class Merger:
             attributes["TEXCOORD_0"] = builder.accessor(np.vstack(bucket["uv0"]).astype(np.float32), "VEC2", 5126, 34962)
             if bucket["uv1s"]:
                 attributes["TEXCOORD_1"] = builder.accessor(np.vstack(bucket["uv1"]).astype(np.float32), "VEC2", 5126, 34962)
-            if bucket["colours"]:
+            # All surfaces of a mesh or none: the engine fills a surface that has no colours, beside one that has, with pure red.
+            if any(other["colours"] for other in self.buckets.values()):
                 attributes["COLOR_0"] = builder.accessor(np.vstack(bucket["colour"]).astype(np.float32), "VEC4", 5126, 34962)
             primitive = {"attributes": attributes, "indices": builder.accessor(np.concatenate(bucket["indices"]).astype(np.uint32).reshape(-1, 1), "SCALAR", 5125, 34963)}
             if material >= 0:

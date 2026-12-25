@@ -479,12 +479,13 @@ def turn_pieces(model, blob, nodes, sources, name_of, words):
             print(f"  {node.get('name', '?')}: {pieces} piece(s) facing into the car turned outwards ({area_turned:.3f} m2)")
 
 
-def split_lining(model, blob, nodes, eye, wheel, masks=None):
+def split_lining(model, blob, nodes, eye, wheel, masks=None, half=0.85):
     """The painted faces inside the cabin that face into it (the pillars' and the door frames' inner sides, the roof's
     underside, the screen header) take a dark trim, GLP_Lining: models paint whole shells, and from the seat the
     pillars showed in the body colour, with the sun's shadow flickering on them. A face counts when its centre is in
-    the glasshouse (over the beltline, between the dashboard and the seats' backs) and it faces the cabin; on a paint
-    texture (masks, by material) only where its texture is paint, so the trim and the seals the texture draws stay."""
+    the glasshouse (over the beltline, between the dashboard and the seats' backs, within half metres of the middle: the
+    entry's lining_half) and it faces the cabin; on a paint texture (masks, by material) only where its texture is
+    paint, so the trim and the seals the texture draws stay."""
     masks = masks or {}
     parents = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
     materials = model["materials"]
@@ -522,7 +523,7 @@ def split_lining(model, blob, nodes, eye, wheel, masks=None):
             fn = n[triangles].sum(axis=1)
             fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
             # In the glasshouse: between the dashboard and the seats' backs, inside the doors, over the beltline.
-            inside = (np.abs(c[:, 0]) < 0.85) & (c[:, 2] > z_from) & (c[:, 2] < z_to) & (c[:, 1] > eye[1] - 0.25)
+            inside = (np.abs(c[:, 0]) < half) & (c[:, 2] > z_from) & (c[:, 2] < z_to) & (c[:, 1] > eye[1] - 0.25)
             # The pillars' and the doors' frames inner sides (facing the centre line), the roof's underside (facing
             # down, over the eyes), the screen header's back (facing the driver) and the rear bulkhead's front;
             # never a face looking up, so the bonnet, the beltline and the roof's top keep their paint.
@@ -1229,7 +1230,7 @@ def prepare(car, entry, inspect=False, config=None):
     if entry.get("turn"):
         turn_pieces(model, blob, out_nodes, body_sources, name_of, [s.lower() for s in entry["turn"]])
     if interior and (steering or entry.get("eye_at")):
-        split_lining(model, blob, out_nodes, eye, centre, masks)
+        split_lining(model, blob, out_nodes, eye, centre, masks, entry.get("lining_half", 0.85))
 
     model["nodes"] = out_nodes
     model["scenes"] = [{"nodes": [root]}]

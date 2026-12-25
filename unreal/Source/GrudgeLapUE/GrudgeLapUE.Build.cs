@@ -9,7 +9,7 @@ public class GrudgeLapUE : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore" });
 		// EngineSettings: the project's version (GeneralProjectSettings), which is the game's.
-		PrivateDependencyModuleNames.AddRange(new[] { "AudioMixer", "EngineSettings", "RenderCore", "Slate", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "AudioMixer", "EngineSettings", "RenderCore", "RHI", "Slate", "SlateCore" });
 
 		// NVIDIA's DLSS plugin, when it is installed (README step 4): the game asks it whether the card can run Ray
 		// Reconstruction and switches it on (AGlpGame::BeginPlay). Without the plugin the game builds and runs on TSR.

@@ -1,6 +1,9 @@
 """One whole photographed sky for an hour or a weather: Import/World/Sky/<name>.png (rgb: its light) and <name>.json (where its sun or moon stands).
 
 Usage: python sky_photo.py <the .hdr of a "pure sky", upper half used> <name> <out folder> [contrast]
+       python sky_photo.py range <name> <out folder> <degrees>      "horizon" again, of a finished picture: the haze before the range takes the colour of the sky behind it
+degrees: round from the picture's sun or moon to where the range stands. The horizon's whole ring holds the glow about a low sun, which laid cream before mountains that
+stand on the far side of the sky; under a closed deck the ring is even and stays.
 contrast: an exponent on the light over its mean (1: as photographed); a closed deck, seen in a picture made for the land under it, is nearly white, and 1.4 brings its
 folds back, as a photographer's grey graduated filter does.
 
@@ -23,7 +26,26 @@ from scipy import ndimage
 import hdr
 
 
+def of_the_range(name, out, degrees):
+    """The middle light of the finished picture 5 to 10 degrees up, within 40 degrees of where the range stands, in the picture's own unit."""
+    path = os.path.join(out, f"{name}.json")
+    about = json.load(open(path))
+    q = np.asarray(Image.open(os.path.join(out, about["picture"])).convert("RGB"), np.float32) / 255.0
+    h, w, _ = q.shape
+    up = 90.0 - (np.arange(h) + 0.5) / h * 90.0
+    away = np.abs((((np.arange(w) + 0.5) / w - about["sun_u"]) * 360.0 - degrees + 180.0) % 360.0 - 180.0)
+    q = q[(up > 5.0) & (up < 10.0)][:, away < 40.0].reshape(-1, 3)
+    q = np.where(q <= 0.04045, q / 12.92, ((q + 0.055) / 1.055) ** 2.4)
+    p = np.median(q / np.maximum(1.0 - q, 1e-3), 0)
+    print(name, "horizon", about["horizon"], "->", p.round(4).tolist())
+    about["horizon"], about["range"] = p.round(4).tolist(), degrees
+    json.dump(about, open(path, "w"), indent=1)
+
+
 def main():
+    if sys.argv[1] == "range":
+        of_the_range(sys.argv[2], sys.argv[3], float(sys.argv[4]))
+        return
     source, name, out = sys.argv[1:4]
     contrast = float(sys.argv[4]) if len(sys.argv) > 4 else 1.0
     width = 8192
