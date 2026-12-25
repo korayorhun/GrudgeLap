@@ -82,7 +82,7 @@ internal enum UpdateRetry
 }
 
 /// <summary>What <see cref="UpdateSession.Poll"/> tells the host, every frame.</summary>
-/// <param name="PackageSize">The size of the available release's package for this copy; 0 when the release does not state it.</param>
+/// <param name="PackageSize">The size of the available release's package for this copy, all its files together; 0 when the release does not state it.</param>
 /// <param name="Latest">The version of the release the last check found, "" before one.</param>
 /// <param name="Status">One line for the menu, without key hints: what the updater is doing, offering or failed at.</param>
 /// <param name="Page">
@@ -177,9 +177,10 @@ internal sealed class UpdateState
 /// state machine of that game's Updater node without the engine, and with the owner's rule of 14 November 2026 that
 /// nothing is downloaded unless the player asks. <see cref="Check"/> looks for a newer release on GitHub and says
 /// what it found; only <see cref="DownloadAndInstall"/> downloads the package for this copy (the installer for an
-/// installed copy, the zip for a portable one), resumably, and checks its SHA-256; <see cref="Apply"/> then starts the
-/// installer or the unpack script and, once that has stayed alive for a moment, tells the host to quit so that the
-/// game can be replaced and started again.
+/// installed copy, with its second file when it has one; the zip for a portable copy, or all the parts it comes in),
+/// resumably, and checks the SHA-256 of every file; <see cref="Apply"/> then starts the installer or the unpack script
+/// and, once that has stayed alive for a moment, tells the host to quit so that the game can be replaced and started
+/// again.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -267,7 +268,7 @@ internal sealed class UpdateSession
     private long _bytesTotal;
 
     private Task<UpdateRelease>? _check;
-    private Task<string>? _download;
+    private Task<IReadOnlyList<string>>? _download;
     private UpdateClient? _client;
     private (DownloadPhase Phase, long Megabytes, long Percent, long Total, string Note) _shown;
     private CancellationTokenSource? _cancel;
@@ -282,7 +283,8 @@ internal sealed class UpdateSession
     private TimeSpan? _retryAt;
     private Operation _retryOperation;
 
-    private string? _packagePath;
+    // The verified files of the package, in the order of UpdateRelease.FilesFor: the installer or the first zip in front.
+    private IReadOnlyList<string>? _packagePaths;
     // The start of the installer or the unpack script, running off the host's thread, with the clock's time at which
     // the process was there.
     private Task<(Process? Process, TimeSpan At)>? _starting;
@@ -348,7 +350,7 @@ internal sealed class UpdateSession
             try
             {
                 // After a confirmed update nothing in the folder is needed; otherwise the packages of this version and older go.
-                var deleted = updated ? UpdateFolder.Clean(folder, keep: null, logsToo: true) : UpdateFolder.CleanApplied(folder, current);
+                var deleted = updated ? UpdateFolder.Clean(folder, keep: [], logsToo: true) : UpdateFolder.CleanApplied(folder, current);
                 foreach (var name in deleted) Log($"deleted {name} (this copy is v{ReleaseVersion.Text(current)})");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -443,8 +445,8 @@ internal sealed class UpdateSession
         if (_ended) return Refuse("the session has ended");
         if (_phase is UpdatePhase.Starting or UpdatePhase.QuitNow) return Refuse("the installer has been started");
         var ready = _phase == UpdatePhase.Ready || _phase == UpdatePhase.Failed && _retry == UpdateRetry.Apply;
-        if (!ready || _available is not { } release || _packagePath is null) return Refuse("no downloaded update is ready to install");
-        StartInstaller(release, _packagePath);
+        if (!ready || _available is not { } release || _packagePaths is null) return Refuse("no downloaded update is ready to install");
+        StartInstaller(release, _packagePaths);
         return true;
     }
 
@@ -570,7 +572,9 @@ internal sealed class UpdateSession
         }
         SetAvailable(release);
         LogPackage("installer", release.Setup);
-        LogPackage("portable", release.Portable);
+        if (release.SetupData is { } data) LogPackage("installer's second file", data);
+        if (release.PortableParts.Count == 0) LogPackage("portable", release.Portable);
+        foreach (var part in release.PortableParts) LogPackage("portable, in parts", part);
         Offer(release);
     }
 
@@ -585,7 +589,7 @@ internal sealed class UpdateSession
         if (DryRun) Enter(UpdatePhase.Available, $"v{version} available (dry run: nothing downloaded)");
         else if (_gaveUp == version) Enter(UpdatePhase.Failed, GaveUpText(version, _gaveUpReason), page: release.Page);
         else if (_blocked == version) Enter(UpdatePhase.Failed, "update failed: " + UpdateTexts.Fit(_blockedReason), page: release.Page);
-        else if (PackageFor(release) is null) Enter(UpdatePhase.Failed, $"v{version} has no {(_installed ? "installer" : "portable zip")} for this copy", page: release.Page);
+        else if (release.FilesFor(_installed).Count == 0) Enter(UpdatePhase.Failed, $"v{version} has no {(_installed ? "installer" : "portable zip")} for this copy", page: release.Page);
         else Enter(UpdatePhase.Available, $"v{version} available");
     }
 
@@ -612,15 +616,14 @@ internal sealed class UpdateSession
             Offer(release);
             return Refuse($"v{release.VersionText} is not downloaded again this session: {_blockedReason}");
         }
-        if (PackageFor(release) is not { } package)
+        var files = release.FilesFor(_installed);
+        if (files.Count == 0)
         {
             Log($"v{release.VersionText} has no {(_installed ? "installer" : "portable zip")}");
             Offer(release);
             return Refuse($"v{release.VersionText} has no {(_installed ? "installer" : "portable zip")} for this copy");
         }
-        // The portable copy also unpacks the zip beside it, to half as much again (the executable packs well), before copying, and the new version may be the larger one:
-        // room for the package three times over.
-        var options = _options.Client ?? new UpdateClientOptions { Reserve = _installed ? 64L << 20 : Math.Max(2 * (package.Size ?? 0), 600L << 20) };
+        var options = _options.Client ?? new UpdateClientOptions { Reserve = ReserveFor(_installed, files) };
         var client = new UpdateClient(_http, options, Log);
         _client = client;
         _shown = default;
@@ -639,17 +642,25 @@ internal sealed class UpdateSession
             await cleanup.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await stopped.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             ct.ThrowIfCancellationRequested();
-            foreach (var name in UpdateFolder.Clean(folder, keep: package.Name)) Log($"deleted {name} (left by an earlier update)");
+            foreach (var name in UpdateFolder.Clean(folder, keep: [.. files.Select(file => file.Name)])) Log($"deleted {name} (left by an earlier update)");
             if (!installed && !UpdateDiagnostics.CanWrite(gameDir))
             {
                 throw new UpdateException(UpdateFailure.Disk, "the game's folder cannot be written: move the portable copy to a folder of your own, or use the installer");
             }
-            return await client.DownloadAsync(package, folder, ct).ConfigureAwait(false);
+            return await client.DownloadAsync(files, folder, ct).ConfigureAwait(false);
         }, ct);
         return true;
     }
 
-    private void OnDownloaded(Task<string> task)
+    /// <summary>
+    /// The room asked for beyond the download itself. The portable copy also unpacks its zips beside them, to half as
+    /// much again (the executable packs well), before copying, and the new version may be the larger one: room for the
+    /// package, whatever number of files it comes in, three times over.
+    /// </summary>
+    internal static long ReserveFor(bool installedCopy, IReadOnlyList<UpdatePackage> files) =>
+        installedCopy ? 64L << 20 : Math.Max(2 * UpdatePackage.SizeOf(files), 600L << 20);
+
+    private void OnDownloaded(Task<IReadOnlyList<string>> task)
     {
         if (task.IsCanceled)
         {
@@ -671,7 +682,7 @@ internal sealed class UpdateSession
             FailWithRetry(Operation.Download, "update failed: " + UpdateTexts.Fit(reason), error.InnerException);
             return;
         }
-        _packagePath = task.Result;
+        _packagePaths = task.Result;
         if (_client is { } client)
         {
             _bytesDone = client.BytesDone;
@@ -733,8 +744,9 @@ internal sealed class UpdateSession
         Enter(UpdatePhase.Failed, text, again);
     }
 
-    private void StartInstaller(UpdateRelease release, string package)
+    private void StartInstaller(UpdateRelease release, IReadOnlyList<string> files)
     {
+        var package = files[0];
         var folder = Path.GetDirectoryName(package)!;
         _installerKind = _installed ? "setup" : "portable";
         _installerLog = Path.Combine(folder, _installed ? $"setup-{release.VersionText}.log" : "apply.log");
@@ -744,6 +756,7 @@ internal sealed class UpdateSession
         if (_installed)
         {
             // The installer itself, by its full path. /UPDATE=1: it waits for the game to exit and starts it again.
+            // Its second file is not named to it: it looks in its own folder for the one its release has.
             start = new ProcessStartInfo(package, UpdateCommands.InstallerArguments(_installerLog, relaunch: !Unattended, unattended: Unattended))
             {
                 UseShellExecute = true,
@@ -764,7 +777,7 @@ internal sealed class UpdateSession
             }
             // The script waits for this process (the game itself, whatever started it), unpacks over the root folder
             // and starts the launcher: in the Unreal package the running executable sits two folders below the root.
-            var args = UpdateCommands.UnpackArguments(script, Environment.ProcessId, package, _rootDir, _launcher, release.VersionText, relaunch: !Unattended);
+            var args = UpdateCommands.UnpackArguments(script, Environment.ProcessId, files, _rootDir, _launcher, release.VersionText, relaunch: !Unattended);
             start = new ProcessStartInfo(UpdateCommands.PowerShell, UpdateCommands.CommandLine(args))
             {
                 UseShellExecute = true,
@@ -778,7 +791,7 @@ internal sealed class UpdateSession
         state.Set("applying_from", _currentText);
         state.Set("applying_kind", _installerKind);
         state.Set("applying_log", _installerLog);
-        state.Set("applying_package", package);
+        state.Set("applying_package", string.Join('|', files));
         state.Set("applying_at", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         Save(state);
         // A log left by an earlier try would speak for an installer that never ran; the review reads only this try's.
@@ -1010,16 +1023,13 @@ internal sealed class UpdateSession
         if (state.Save() is { } error) Log($"{StateFileName} could not be written: {error}");
     }
 
-    /// <summary>The package this copy takes from a release: the installer for an installed copy, the zip for a portable one.</summary>
-    private UpdatePackage? PackageFor(UpdateRelease release) => _installed ? release.Setup : release.Portable;
-
     private void SetAvailable(UpdateRelease? release)
     {
         // A package downloaded for another release is not this one's to apply.
-        if (release?.VersionText != _latest) _packagePath = null;
+        if (release?.VersionText != _latest) _packagePaths = null;
         _available = release;
         _latest = release?.VersionText ?? "";
-        _packageSize = release is null ? 0 : PackageFor(release)?.Size ?? 0;
+        _packageSize = release is null ? 0 : UpdatePackage.SizeOf(release.FilesFor(_installed));
     }
 
     private void Enter(UpdatePhase phase, string status, UpdateRetry retry = UpdateRetry.None, Uri? page = null)

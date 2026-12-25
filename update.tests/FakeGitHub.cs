@@ -269,7 +269,7 @@ internal sealed class FakeGitHub : IAsyncDisposable
         {
             ["name"] = a.Key,
             ["size"] = a.Value.Content.Length,
-            ["state"] = "uploaded",
+            ["state"] = a.Value.Uploading ? "starter" : "uploaded",
             ["browser_download_url"] = Download(release, a.Key).AbsoluteUri,
             ["digest"] = a.Value.PublishDigest ? "sha256:" + Sha(a.Value.Content) : null,
         }).ToList(),
@@ -332,15 +332,34 @@ internal sealed class FakeRelease(string tag)
         return asset;
     }
 
-    /// <summary>The release's update.json for its setup and portable packages, as tools/release.ps1 writes it.</summary>
+    /// <summary>
+    /// The release's update.json for its setup and portable packages, as tools/release.ps1 writes it: with the
+    /// installer's second file inside "setup" when the release has one, and with "portableParts" in the place of
+    /// "portable" when the release has a second zip.
+    /// </summary>
     public FakeAsset AddManifest(string? setupSha = null, bool bom = false)
     {
         var version = Tag.TrimStart('v');
         var setupName = $"GrudgeLap-Setup-{version}.exe";
+        var dataName = $"GrudgeLap-Data-{version}.ucas";
         var portableName = $"GrudgeLap-Portable-{version}.zip";
-        object? Entry(string name, string? sha) => Assets.TryGetValue(name, out var a) ? new { name, size = a.Content.Length, sha256 = sha ?? FakeGitHub.Sha(a.Content) } : null;
-        var json = JsonSerializer.Serialize(new { version, tag = Tag, published = "2026-11-09T02:00:00Z", setup = Entry(setupName, setupSha), portable = Entry(portableName, null), notes = "notes" });
-        var bytes = Encoding.UTF8.GetBytes(json);
+        string PartName(int part) => $"GrudgeLap-Portable-{version}-part{part}.zip";
+        Dictionary<string, object?>? Entry(string name, string? sha = null) => Assets.TryGetValue(name, out var a)
+            ? new() { ["name"] = name, ["size"] = a.Content.Length, ["sha256"] = sha ?? FakeGitHub.Sha(a.Content) } : null;
+        var setup = Entry(setupName, setupSha);
+        if (setup is not null && Entry(dataName) is { } data) setup["data"] = data;
+        var manifest = new Dictionary<string, object?> { ["version"] = version, ["tag"] = Tag, ["published"] = "2026-11-09T02:00:00Z", ["setup"] = setup, ["notes"] = "notes" };
+        if (Assets.ContainsKey(PartName(2)))
+        {
+            var parts = new List<object?> { Entry(PartName(1)) ?? Entry(portableName) };
+            while (Entry(PartName(parts.Count + 1)) is { } part) parts.Add(part);
+            manifest["portableParts"] = parts;
+        }
+        else
+        {
+            manifest["portable"] = Entry(portableName);
+        }
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(manifest));
         if (bom) bytes = [.. Encoding.UTF8.Preamble, .. bytes];
         var asset = new FakeAsset(bytes);
         Assets["update.json"] = asset;
@@ -365,6 +384,8 @@ internal sealed class FakeAsset(byte[] content)
     /// <summary>The first signed URL handed out has already expired when it is used.</summary>
     public bool ExpireFirstSignature { get; set; }
     public bool PublishDigest { get; set; } = true;
+    /// <summary>Listed by the API as an asset whose upload has not ended.</summary>
+    public bool Uploading { get; set; }
     public int Requests;
     public int FaultDone;
     public int FirstSignatureIssued;

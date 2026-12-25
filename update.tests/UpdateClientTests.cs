@@ -516,5 +516,207 @@ public sealed class UpdateClientTests(ITestOutputHelper output) : IDisposable
 
         Assert.Equal(UpdateFailure.BadData, error.Kind);
         Assert.Empty(server.Hits);
+        // Nor as the second of two: nothing is fetched of a package with such a file in it.
+        var (files, _, _) = InTwoFiles(server);
+        await Assert.ThrowsAsync<UpdateException>(() => Client().DownloadAsync([files[0], package], _folder, Within(5)));
+        Assert.Empty(server.Hits);
+    }
+
+    private const string DataName = "GrudgeLap-Data-0.77.0.ucas";
+    private string SetupPath => Path.Combine(_folder, SetupName);
+    private string DataPath => Path.Combine(_folder, DataName);
+
+    /// <summary>A package in two files, as the installer of a game over GitHub's limit for one file is published.</summary>
+    private static (UpdatePackage[] Files, FakeAsset First, FakeAsset Second) InTwoFiles(FakeGitHub server, int first = 1_000_000, int second = 1_000_000)
+    {
+        var release = server.AddRelease("v0.77.0");
+        var setup = release.Add(SetupName, Payload(first, 30));
+        var data = release.Add(DataName, Payload(second, 31));
+        return ([Package(server, release, SetupName, setup.Content), Package(server, release, DataName, data.Content)], setup, data);
+    }
+
+    private static List<string?> Ranges(FakeGitHub server, string name) => BlobHits(server).Where(h => h.Path.EndsWith("/" + name, StringComparison.Ordinal)).Select(h => h.Range).ToList();
+
+    [Fact]
+    public async Task Downloads_the_two_files_of_a_package_as_one()
+    {
+        await using var server = new FakeGitHub();
+        var (files, first, second) = InTwoFiles(server, 3_000_000, 5_000_000);
+        const long both = 8_000_000;
+        var client = Client(Fast with { BufferSize = 8 * 1024 });
+        var seen = new Dictionary<DownloadPhase, SortedSet<long>>();
+
+        var download = client.DownloadAsync(files, _folder, Within(30));
+        while (!download.IsCompleted)
+        {
+            // The counters as the game reads them, one after the other and without a lock.
+            var (total, done, phase) = (client.BytesTotal, client.BytesDone, client.Phase);
+            Assert.True(total is both or 0, $"a total of {total} during {phase}");
+            Assert.InRange(done, 0, both);
+            if (!seen.TryGetValue(phase, out var counts)) seen[phase] = counts = [];
+            counts.Add(done);
+            await Task.Yield();
+        }
+        var paths = await download;
+
+        Assert.Equal([SetupPath, DataPath], paths);
+        Assert.Equal(first.Content, await File.ReadAllBytesAsync(SetupPath));
+        Assert.Equal(second.Content, await File.ReadAllBytesAsync(DataPath));
+        Assert.Equal(2, Directory.GetFiles(_folder).Length);
+        Assert.Equal(DownloadPhase.Done, client.Phase);
+        Assert.Equal((both, both), (client.BytesDone, client.BytesTotal));
+        // Both kinds of work were seen in both files, counted on from the first into the second.
+        foreach (var phase in new[] { DownloadPhase.Downloading, DownloadPhase.Verifying })
+        {
+            Assert.Contains(seen[phase], count => count is > 0 and < 3_000_000);
+            Assert.Contains(seen[phase], count => count is > 3_000_000 and < both);
+        }
+        // One request for each, the second only once the first had been checked and stood under its real name.
+        Assert.Equal([null], Ranges(server, SetupName));
+        Assert.Equal([null], Ranges(server, DataName));
+        Assert.InRange(_log.IndexOf($"verified package ready: {SetupPath}"), 0, _log.FindIndex(l => l.StartsWith($"downloading {DataName}", StringComparison.Ordinal)));
+        Assert.Contains("the package is in 2 files, 7.6 MB together", _log);
+    }
+
+    [Fact]
+    public async Task Resumes_in_the_second_file_and_counts_the_first()
+    {
+        await using var server = new FakeGitHub();
+        var (files, _, second) = InTwoFiles(server);
+        second.DropAt = 0.5;
+        var client = Client(Fast with { Backoff = [TimeSpan.FromMilliseconds(400)] });
+        var notes = new HashSet<string>();
+
+        var download = client.DownloadAsync(files, _folder, Within(30));
+        while (!download.IsCompleted)
+        {
+            notes.Add(client.Note);
+            await Task.Delay(5);
+        }
+        await download;
+
+        Assert.Equal(second.Content, await File.ReadAllBytesAsync(DataPath));
+        // The first file came once and whole; the second went on from where its connection dropped.
+        Assert.Equal([null], Ranges(server, SetupName));
+        var ranges = Ranges(server, DataName);
+        Assert.Equal(2, ranges.Count);
+        Assert.InRange(long.Parse(ranges[1]!["bytes=".Length..].TrimEnd('-')), 1, second.Content.Length - 1);
+        // Half of the second of two equal files is three quarters of the package.
+        var lost = Assert.Single(notes, n => n.StartsWith("connection lost at ", StringComparison.Ordinal));
+        Assert.InRange(int.Parse(lost["connection lost at ".Length..lost.IndexOf('%')]), 51, 75);
+    }
+
+    [Fact]
+    public async Task Keeps_the_first_file_when_the_second_is_missing_or_damaged()
+    {
+        await using var server = new FakeGitHub();
+        var (files, first, second) = InTwoFiles(server);
+        second.FailWith = 404;
+
+        var missing = await Assert.ThrowsAsync<UpdateException>(() => Client().DownloadAsync(files, _folder, Within(30)));
+
+        Assert.Equal(UpdateFailure.NotFound, missing.Kind);
+        Assert.Equal([SetupPath], Directory.GetFiles(_folder));
+
+        // There, but not what the release describes: fetched once, deleted, and named as such.
+        second.FailWith = null;
+        var damaged = await Assert.ThrowsAsync<UpdateException>(() => Client().DownloadAsync([files[0], files[1] with { Sha256 = FakeGitHub.Sha([1]) }], _folder, Within(30)));
+
+        Assert.Equal(UpdateFailure.Checksum, damaged.Kind);
+        Assert.Equal([SetupPath], Directory.GetFiles(_folder));
+        Assert.Equal([null], Ranges(server, DataName));
+
+        // And once it is right, only the second file is fetched: the first was reused each time.
+        Assert.Equal([SetupPath, DataPath], await Client().DownloadAsync(files, _folder, Within(30)));
+        Assert.Equal(1, first.Requests);
+        Assert.Equal(first.Content, await File.ReadAllBytesAsync(SetupPath));
+    }
+
+    [Fact]
+    public async Task Cancelling_in_the_second_file_keeps_the_first_and_what_came()
+    {
+        await using var server = new FakeGitHub();
+        var (files, first, second) = InTwoFiles(server, 600_000, 2_000_000);
+        second.BytesPerSecond = 500_000;
+        var client = Client();
+        using var quit = new CancellationTokenSource();
+
+        var download = client.DownloadAsync(files, _folder, quit.Token);
+        await WaitForAsync(() => client.Phase == DownloadPhase.Downloading && client.BytesDone >= 900_000);
+        var watch = Stopwatch.StartNew();
+        quit.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+
+        Assert.True(watch.Elapsed.TotalSeconds < 3, $"cancel took {watch.Elapsed.TotalSeconds:0.0} s");
+        Assert.Equal([DataPath + ".part", SetupPath], Directory.GetFiles(_folder).Order(StringComparer.Ordinal));
+
+        second.BytesPerSecond = 0;
+        await Client().DownloadAsync(files, _folder, Within(30));
+
+        Assert.Equal(second.Content, await File.ReadAllBytesAsync(DataPath));
+        Assert.Equal(1, first.Requests);
+        Assert.InRange(long.Parse(Ranges(server, DataName)[1]!["bytes=".Length..].TrimEnd('-')), 300_000, second.Content.Length - 1);
+    }
+
+    [Fact]
+    public async Task Asks_for_room_for_every_file_of_the_package()
+    {
+        await using var server = new FakeGitHub();
+        var (files, _, second) = InTwoFiles(server, 2 << 20, 3 << 20);
+        var options = Fast with { Reserve = 64L << 20 };
+        // Room for the first file and what follows the download, not for the second.
+        long Free(string folder) => 67L << 20;
+
+        var error = await Assert.ThrowsAsync<UpdateException>(() => Client(options, Free).DownloadAsync(files, _folder, Within(30)));
+
+        Assert.Equal(UpdateFailure.Disk, error.Kind);
+        Assert.EndsWith("(67 MB free, the update needs 69 MB)", error.Message);
+        Assert.Empty(server.Hits);
+
+        // What lies there already takes no more room: two thirds of the second file are enough to make the rest fit.
+        await File.WriteAllBytesAsync(DataPath + ".part", second.Content[..(2 << 20)]);
+        await Client(options, Free).DownloadAsync(files, _folder, Within(30));
+
+        Assert.Equal(second.Content, await File.ReadAllBytesAsync(DataPath));
+        Assert.Equal([$"bytes={2 << 20}-"], Ranges(server, DataName));
+    }
+
+    [Fact]
+    public async Task Notices_that_the_first_file_was_taken_while_the_second_came()
+    {
+        await using var server = new FakeGitHub();
+        var (files, _, second) = InTwoFiles(server, 300_000, 900_000);
+        second.BytesPerSecond = 900_000;
+        var client = Client(Fast with { Antivirus = () => "Test Antivirus" });
+
+        var download = client.DownloadAsync(files, _folder, Within(30));
+        await WaitForAsync(() => client.Phase == DownloadPhase.Downloading && client.BytesDone > 400_000);
+        // What a quarantine leaves of an installer that was downloaded and verified a minute ago.
+        File.Delete(SetupPath);
+        var error = await Assert.ThrowsAsync<UpdateException>(() => download);
+
+        Assert.Equal(UpdateFailure.Blocked, error.Kind);
+        Assert.Equal("the downloaded installer vanished as soon as it was saved: Test Antivirus most likely removed it", error.Message);
+    }
+
+    [Fact]
+    public async Task Gives_no_total_while_the_size_of_a_file_is_not_known()
+    {
+        await using var server = new FakeGitHub();
+        var (files, _, _) = InTwoFiles(server);
+        var client = Client();
+        var totals = new HashSet<long>();
+
+        // The server states only the size of the file it sends: a percentage of that would start over with the second.
+        var download = client.DownloadAsync([.. files.Select(file => file with { Size = null })], _folder, Within(30));
+        while (!download.IsCompleted)
+        {
+            totals.Add(client.BytesTotal);
+            await Task.Yield();
+        }
+        await download;
+
+        Assert.Equal([0], totals);
+        Assert.Equal(2_000_000, client.BytesDone);
     }
 }

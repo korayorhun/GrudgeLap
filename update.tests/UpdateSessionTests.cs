@@ -88,6 +88,21 @@ public sealed class UpdateSessionTests(ITestOutputHelper output) : IDisposable
         return (release, setupAsset, portableAsset);
     }
 
+    private const string DataName = "GrudgeLap-Data-0.79.0.ucas";
+    private const string SecondZipName = "GrudgeLap-Portable-0.79.0-part2.zip";
+
+    /// <summary>The same release with its packages over GitHub's limit for one file: the installer has a second one, the portable game comes in two zips.</summary>
+    private static (FakeRelease Release, FakeAsset Setup, FakeAsset Data, FakeAsset FirstZip, FakeAsset SecondZip) PublishInParts(FakeGitHub server, bool manifest = true, int dataSize = 1_800_000, string firstZip = PortableName)
+    {
+        var release = server.AddRelease("v0.79.0");
+        var setup = release.Add(SetupName, Payload(1_200_000, 1));
+        var data = release.Add(DataName, Payload(dataSize, 3));
+        var first = release.Add(firstZip, Payload(700_000, 2));
+        var second = release.Add(SecondZipName, Payload(900_000, 4));
+        if (manifest) release.AddManifest();
+        return (release, setup, data, first, second);
+    }
+
     /// <summary>
     /// A session for a copy in the test's own folders. Nothing of it touches the computer's: the download folder and
     /// the data folder are the test's, the copy's kind is given (the registry is not asked), the environment is empty
@@ -588,6 +603,204 @@ public sealed class UpdateSessionTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(Path.Combine(Downloads, "apply.log"), state["applying_log"]);
         _skipped += TimeSpan.FromSeconds(2);
         Assert.Equal(UpdatePhase.QuitNow, session.Poll().Phase);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_installer_with_a_second_file_is_started_once_both_are_there(bool manifest)
+    {
+        await using var server = new FakeGitHub();
+        // The same through the API, where the second file is found by its name.
+        var (_, setup, data, first, second) = PublishInParts(server, manifest, dataSize: 6_800_000);
+        var both = setup.Content.Length + data.Content.Length;
+        var session = Session(server, client: Fast with { BufferSize = 8 * 1024 });
+        var found = await CheckAsync(session);
+        Assert.Equal(manifest ? "update.json" : "api", session.Available!.Source);
+        Assert.Equal(both, found.PackageSize);
+        var lines = new HashSet<string>();
+
+        Assert.True(session.DownloadAndInstall(), session.Refusal);
+        var ready = await PollUntilAsync(session, s => s.Phase is not (UpdatePhase.Downloading or UpdatePhase.Verifying), s =>
+        {
+            Assert.InRange(s.BytesDone, 0, both);
+            Assert.True(s.BytesTotal is 0 || s.BytesTotal == both, $"a total of {s.BytesTotal}");
+            lines.Add(s.Status);
+        }, tight: true);
+
+        Assert.Equal(UpdatePhase.Ready, ready.Phase);
+        Assert.Equal((both, both), (ready.BytesDone, ready.BytesTotal));
+        // The percentage and the megabytes are those of both files, all the way: 8,000,000 bytes, the first 15 % of them the installer's.
+        Assert.Contains(lines, l => Regex.IsMatch(l, @"^downloading v0\.79\.0 ([0-9]|1[0-4])% \([01] of 7 MB\)$"));
+        Assert.Contains(lines, l => Regex.IsMatch(l, @"^downloading v0\.79\.0 [2-9]\d% \([1-7] of 7 MB\)$"));
+        Assert.Contains(lines, l => Regex.IsMatch(l, @"^verifying v0\.79\.0 [2-9]\d%$"));
+        Assert.Equal([DataName, SetupName], DownloadedFiles());
+        Assert.Equal(setup.Content, await File.ReadAllBytesAsync(Path.Combine(Downloads, SetupName)));
+        Assert.Equal(data.Content, await File.ReadAllBytesAsync(Path.Combine(Downloads, DataName)));
+        Assert.Equal((0, 0), (first.Requests, second.Requests));
+
+        Assert.True(session.Apply(), session.Refusal);
+        await session.HandOver;
+
+        // The installer finds the second file beside it under its own name: its command line is that of any other.
+        var start = Assert.Single(_starts);
+        Assert.Equal(Path.Combine(Downloads, SetupName), start.FileName);
+        Assert.Equal($"/SILENT /NORESTART /SP- /NOCANCEL /UPDATE=1 /LOG=\"{Path.Combine(Downloads, "setup-0.79.0.log")}\"", start.Arguments);
+        Assert.Equal($"{Path.Combine(Downloads, SetupName)}|{Path.Combine(Downloads, DataName)}", State()["applying_package"]);
+        Assert.Contains(LogLines(), l => l.Contains($"  installer's second file: {DataName}, 6.5 MB, SHA-256 {FakeGitHub.Sha(data.Content)}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_installer_whose_second_file_cannot_be_checked_is_started_alone()
+    {
+        await using var server = new FakeGitHub();
+        var (release, _, data, _, _) = PublishInParts(server, manifest: false);
+        data.PublishDigest = false;
+        release.Assets.Remove(DataName + ".sha256");
+        var session = Session(server);
+        await CheckAsync(session);
+
+        Assert.Equal(UpdatePhase.Ready, (await DownloadAsync(session)).Phase);
+        Assert.True(session.Apply(), session.Refusal);
+        await session.HandOver;
+
+        // It fetches what does not lie beside it. A file nobody could check is not laid there.
+        Assert.Equal(Path.Combine(Downloads, SetupName), Assert.Single(_starts).FileName);
+        Assert.Equal([SetupName], DownloadedFiles());
+        Assert.Equal(0, data.Requests);
+    }
+
+    [Fact]
+    public async Task Starts_no_installer_whose_second_file_is_missing_or_damaged()
+    {
+        await using var server = new FakeGitHub();
+        var (release, setup, data, _, _) = PublishInParts(server);
+        var session = Session(server);
+        await CheckAsync(session);
+        data.FailWith = 404;
+
+        var missing = await DownloadAsync(session);
+
+        Assert.Equal(UpdatePhase.Failed, missing.Phase);
+        Assert.Equal("update failed: the package is not on 127.0.0.1 (HTTP 404)", missing.Status);
+        Assert.Equal(UpdateRetry.Download, missing.Retry);
+        Assert.False(session.Apply());
+        Assert.Equal([SetupName], DownloadedFiles());
+
+        // Another file of the same size under its name.
+        release.Assets[DataName] = new FakeAsset(Payload(data.Content.Length, 99));
+        var damaged = await DownloadAsync(session);
+
+        Assert.Equal(UpdatePhase.Failed, damaged.Phase);
+        Assert.Equal("update failed: the download does not match its published SHA-256 checksum", damaged.Status);
+        Assert.False(session.Apply());
+        Assert.Equal([SetupName], DownloadedFiles());
+        Assert.Empty(_starts);
+        Assert.False(File.Exists(StatePath));
+
+        // Put right, it is all that is still to fetch.
+        data.FailWith = null;
+        release.Assets[DataName] = data;
+        Assert.Equal(UpdatePhase.Ready, (await DownloadAsync(session)).Phase);
+        Assert.Equal((1, 1), (setup.Requests, data.Requests));
+        Assert.True(session.Apply(), session.Refusal);
+    }
+
+    [Fact]
+    public async Task A_download_stopped_in_the_second_file_goes_on_there()
+    {
+        await using var server = new FakeGitHub();
+        var (_, setup, data, _, _) = PublishInParts(server);
+        data.BytesPerSecond = 600_000;
+        var session = Session(server);
+        await CheckAsync(session);
+
+        // Cancelled by the player: at once, back to the offer, with the first file whole and the second begun.
+        Assert.True(session.DownloadAndInstall(), session.Refusal);
+        await PollUntilAsync(session, s => s.Phase == UpdatePhase.Downloading && s.BytesDone >= setup.Content.Length + 300_000);
+        session.Cancel();
+        Assert.Equal(UpdatePhase.Available, session.Poll().Phase);
+        await PollForAsync(session, 300);
+        Assert.Equal([DataName + ".part", SetupName], DownloadedFiles());
+
+        // Asked for again while the server is out of order: the session waits and tries by itself, and keeps both.
+        data.BytesPerSecond = 0;
+        data.FailWith = 503;
+        Assert.True(session.DownloadAndInstall(), session.Refusal);
+        var waiting = await PollUntilAsync(session, s => s.Retry != UpdateRetry.None);
+        Assert.Equal("update failed: 127.0.0.1 answered HTTP 503 - trying again in 30 s", waiting.Status);
+        Assert.Equal([DataName + ".part", SetupName], DownloadedFiles());
+        data.FailWith = null;
+        _skipped += TimeSpan.FromSeconds(31);
+        var ready = await PollUntilAsync(session, s => s.Phase is UpdatePhase.Ready or UpdatePhase.Failed);
+
+        Assert.Equal(UpdatePhase.Ready, ready.Phase);
+        Assert.Equal(data.Content, await File.ReadAllBytesAsync(Path.Combine(Downloads, DataName)));
+        Assert.Equal(1, setup.Requests);
+        var blobs = BlobHits(server, DataName);
+        Assert.Equal(2, blobs.Count);
+        Assert.InRange(long.Parse(blobs[1].Range!["bytes=".Length..].TrimEnd('-')), 300_000, data.Content.Length - 1);
+    }
+
+    [Theory]
+    [InlineData(PortableName, true)]
+    [InlineData(PortableName, false)]
+    [InlineData("GrudgeLap-Portable-0.79.0-part1.zip", true)]
+    [InlineData("GrudgeLap-Portable-0.79.0-part1.zip", false)]
+    public async Task A_portable_copy_hands_every_part_to_the_unpack_script(string firstZip, bool manifest)
+    {
+        await using var server = new FakeGitHub();
+        var (_, setup, data, first, second) = PublishInParts(server, manifest, firstZip: firstZip);
+        var session = Session(server, installed: false);
+        var found = await CheckAsync(session);
+        Assert.Equal(first.Content.Length + second.Content.Length, found.PackageSize);
+        Assert.Equal(UpdatePhase.Ready, (await DownloadAsync(session)).Phase);
+
+        Assert.True(session.Apply(), session.Refusal);
+        await session.HandOver;
+
+        Assert.Equal(first.Content, await File.ReadAllBytesAsync(Path.Combine(Downloads, firstZip)));
+        Assert.Equal(second.Content, await File.ReadAllBytesAsync(Path.Combine(Downloads, SecondZipName)));
+        Assert.Equal((0, 0), (setup.Requests, data.Requests));
+        // The whole package in one argument, for the one script.
+        Assert.Contains($" -Zip \"{Path.Combine(Downloads, firstZip)}|{Path.Combine(Downloads, SecondZipName)}\" -Dir ", Assert.Single(_starts).Arguments);
+        Assert.Equal(Path.Combine(Downloads, "apply.log"), State()["applying_log"]);
+    }
+
+    [Fact]
+    public async Task A_portable_copy_never_takes_one_part_for_the_game()
+    {
+        await using var server = new FakeGitHub();
+        var (release, _, _, first, second) = PublishInParts(server, manifest: false);
+        second.Uploading = true;
+        var session = Session(server, installed: false);
+
+        var throughTheApi = await CheckAsync(session);
+        server.ApiRateLimited = true;
+        var throughTheTag = await CheckAsync(session);
+
+        foreach (var state in new[] { throughTheApi, throughTheTag })
+        {
+            Assert.Equal(UpdatePhase.Failed, state.Phase);
+            Assert.Equal("v0.79.0 has no portable zip for this copy", state.Status);
+            Assert.Equal(server.Endpoints.Page(release.Tag).AbsoluteUri, state.Page);
+        }
+        Assert.False(session.DownloadAndInstall());
+        Assert.Equal((0, 0), (first.Requests, second.Requests));
+    }
+
+    [Fact]
+    public void Keeps_room_for_unpacking_every_part()
+    {
+        static UpdatePackage[] Files(params long?[] sizes) => [.. sizes.Select(size => new UpdatePackage("x", new Uri("https://example.invalid/x"), size, null, null))];
+
+        // With the download itself, a portable package takes its size three times, in one zip or in two.
+        Assert.Equal(4_000_000_000, UpdateSession.ReserveFor(installedCopy: false, Files(2_000_000_000)));
+        Assert.Equal(7_600_000_000, UpdateSession.ReserveFor(installedCopy: false, Files(1_900_000_000, 1_900_000_000)));
+        Assert.Equal(600L << 20, UpdateSession.ReserveFor(installedCopy: false, Files(1000, 1000)));
+        Assert.Equal(600L << 20, UpdateSession.ReserveFor(installedCopy: false, Files((long?)null)));
+        // The installer asks for its own room.
+        Assert.Equal(64L << 20, UpdateSession.ReserveFor(installedCopy: true, Files(1_600_000_000, 1_900_000_000)));
     }
 
     [Theory]

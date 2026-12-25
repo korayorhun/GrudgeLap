@@ -146,7 +146,7 @@ public sealed class UpdateApplyTests : IDisposable
         foreach (var name in files) File.WriteAllText(Path.Combine(_folder, name), name);
         Directory.CreateDirectory(Path.Combine(_folder, "unpack-0123456789abcdef", "data"));
 
-        var deleted = UpdateFolder.Clean(_folder, keep: "GrudgeLap-Setup-0.77.0.exe");
+        var deleted = UpdateFolder.Clean(_folder, keep: ["GrudgeLap-Setup-0.77.0.exe"]);
 
         Assert.Equal(["GrudgeLap-Setup-0.77.0.exe", "GrudgeLap-Setup-0.77.0.exe.part", "apply.log", "notes.txt", "setup-0.76.0.log"],
             Directory.GetFiles(_folder).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
@@ -154,7 +154,7 @@ public sealed class UpdateApplyTests : IDisposable
         Assert.Equal(7, deleted.Count);
 
         // After a confirmed update: no package at all, and the logs go too (their last lines are in update.log by then).
-        UpdateFolder.Clean(_folder, keep: null, logsToo: true);
+        UpdateFolder.Clean(_folder, keep: [], logsToo: true);
         Assert.Equal(["notes.txt"], Directory.GetFiles(_folder).Select(f => Path.GetFileName(f)).ToArray());
     }
 
@@ -310,6 +310,151 @@ public sealed class UpdateApplyTests : IDisposable
         Assert.False(InstallerOutcome.Unfinished("portable", applyLog));
     }
 
+    /// <summary>
+    /// The copy of <see cref="PortableCopy"/> and its next version in two parts, split as a release does it: the second
+    /// zip holds the largest container and nothing else, so that all there is at its root is the folder GrudgeLapUE.
+    /// </summary>
+    private (string Game, string Launcher, string GameExe, string Downloads, string[] Zips) PortableCopyInParts(params (string Name, string Text)[] alsoInTheSecond)
+    {
+        var (game, launcher, gameExe, downloads, whole) = PortableCopy();
+        File.Delete(whole);
+        Directory.CreateDirectory(Path.Combine(game, "GrudgeLapUE", "Content", "Paks"));
+        File.WriteAllText(Path.Combine(game, "GrudgeLapUE", "Content", "Paks", "GrudgeLapUE-Windows.ucas"), "old container");
+        string[] zips = [Path.Combine(downloads, "GrudgeLap-Portable-0.91.0.zip"), Path.Combine(downloads, "GrudgeLap-Portable-0.91.0-part2.zip")];
+        using (var first = ZipFile.Open(zips[0], ZipArchiveMode.Create))
+        {
+            Add(first, "GrudgeLap.exe", "new launcher");
+            Add(first, "GrudgeLapUE/Binaries/Win64/GrudgeLapUE.exe", "new game");
+            Add(first, "GrudgeLapUE/Content/Paks/GrudgeLapUE-Windows.utoc", "new index");
+            Add(first, "README.md", "new readme");
+        }
+        using var second = ZipFile.Open(zips[1], ZipArchiveMode.Create);
+        Add(second, "GrudgeLapUE/Content/Paks/GrudgeLapUE-Windows.ucas", "new container");
+        foreach (var (name, text) in alsoInTheSecond) Add(second, name, text);
+        return (game, launcher, gameExe, downloads, zips);
+    }
+
+    /// <summary>Every file of the copy as it was before the update, and no other.</summary>
+    private static void AssertNothingReplaced(string game)
+    {
+        var files = Directory.GetFiles(game, "*", SearchOption.AllDirectories);
+        Assert.Equal(4, files.Length);
+        Assert.All(files, file => Assert.StartsWith("old ", File.ReadAllText(file)));
+    }
+
+    [Fact]
+    public void Unpacks_a_portable_update_in_two_parts_over_the_game_folder()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (game, launcher, gameExe, downloads, zips) = PortableCopyInParts();
+        File.WriteAllText(Path.Combine(game, "settings-of-mine.txt"), "kept");
+
+        Assert.Equal(0, RunUnpackScript(downloads, zips, game));
+
+        Assert.Equal("new launcher", File.ReadAllText(launcher));
+        Assert.Equal("new game", File.ReadAllText(gameExe));
+        Assert.Equal("new index", File.ReadAllText(Path.Combine(game, "GrudgeLapUE", "Content", "Paks", "GrudgeLapUE-Windows.utoc")));
+        // The one folder at the second zip's root is a folder of the game and not one around it: its file went to its place.
+        Assert.Equal("new container", File.ReadAllText(Path.Combine(game, "GrudgeLapUE", "Content", "Paks", "GrudgeLapUE-Windows.ucas")));
+        Assert.Equal(["GrudgeLap.exe", "GrudgeLapUE", "README.md", "settings-of-mine.txt"], Directory.GetFileSystemEntries(game).Select(e => Path.GetFileName(e)).Order(StringComparer.Ordinal));
+        Assert.Equal("kept", File.ReadAllText(Path.Combine(game, "settings-of-mine.txt")));
+        // Both zips are used up, and nothing unpacked is left beside them.
+        Assert.Empty(Directory.GetFiles(downloads, "*.zip"));
+        Assert.Empty(Directory.GetDirectories(downloads));
+        var log = File.ReadAllLines(Path.Combine(downloads, "apply.log"));
+        Assert.EndsWith(" done", log[^1]);
+        Assert.Contains(log, l => l.EndsWith(" unpacked the part GrudgeLap-Portable-0.91.0-part2.zip", StringComparison.Ordinal));
+        Assert.False(InstallerOutcome.Unfinished("portable", Path.Combine(downloads, "apply.log")));
+    }
+
+    [Fact]
+    public void Replaces_nothing_when_one_of_the_parts_cannot_be_unpacked()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        // The README is in both: which of the two is right nobody can tell.
+        var (game, _, _, downloads, zips) = PortableCopyInParts(("README.md", "another readme"));
+        var applyLog = Path.Combine(downloads, "apply.log");
+
+        Assert.Equal(0, RunUnpackScript(downloads, zips, game));
+        AssertNothingReplaced(game);
+        Assert.Contains("ExtractToDirectory", InstallerOutcome.Reason("portable", applyLog));
+
+        // The second part damaged on the disk since it was verified.
+        File.WriteAllText(zips[1], "no zip");
+        Assert.Equal(0, RunUnpackScript(downloads, zips, game));
+        AssertNothingReplaced(game);
+
+        // And gone: the first part, whole and with the launcher in it, is not taken for the game.
+        File.Delete(zips[1]);
+        Assert.Equal(0, RunUnpackScript(downloads, zips, game));
+        AssertNothingReplaced(game);
+        Assert.Contains("ExtractToDirectory", InstallerOutcome.Reason("portable", applyLog));
+
+        // The part that is there stays for the next try; what was unpacked of it does not.
+        Assert.Equal([zips[0]], Directory.GetFiles(downloads, "*.zip"));
+        Assert.Empty(Directory.GetDirectories(downloads));
+    }
+
+    [Fact]
+    public void Replaces_nothing_when_the_launcher_is_in_none_of_the_parts()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (game, _, _, downloads, zips) = PortableCopyInParts();
+        var third = Path.Combine(downloads, "GrudgeLap-Portable-0.91.0-part3.zip");
+        using (var archive = ZipFile.Open(third, ZipArchiveMode.Create)) Add(archive, "NOTICES.txt", "new notices");
+
+        // The parts without the first: alone, the second one's folder would have been taken for a folder around the game.
+        Assert.Equal(0, RunUnpackScript(downloads, [zips[1], third], game));
+        AssertNothingReplaced(game);
+        Assert.Equal("GrudgeLap.exe is missing from the unpacked package: nothing was replaced", InstallerOutcome.Reason("portable", Path.Combine(downloads, "apply.log")));
+        Assert.Equal(0, RunUnpackScript(downloads, [zips[1]], game));
+        AssertNothingReplaced(game);
+        Assert.Equal(3, Directory.GetFiles(downloads, "*.zip").Length);
+        Assert.Empty(Directory.GetDirectories(downloads));
+    }
+
+    [Fact]
+    public void Replaces_nothing_while_a_program_of_the_second_part_runs()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        const string tool = "Engine/Binaries/Win64/CrashReportClient.exe";
+        var (game, _, _, downloads, zips) = PortableCopyInParts((tool, "new tool"));
+        var toolPath = Path.Combine(game, tool.Replace('/', '\\'));
+        Directory.CreateDirectory(Path.GetDirectoryName(toolPath)!);
+        File.WriteAllText(toolPath, "old tool");
+
+        using (new FileStream(toolPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Equal(0, RunUnpackScript(downloads, zips, game, closeWait: 2));
+        }
+
+        Assert.Equal(5, Directory.GetFiles(game, "*", SearchOption.AllDirectories).Count(file => File.ReadAllText(file).StartsWith("old ", StringComparison.Ordinal)));
+        Assert.StartsWith("the game was started again and still runs", InstallerOutcome.Reason("portable", Path.Combine(downloads, "apply.log")));
+        Assert.Equal(2, Directory.GetFiles(downloads, "*.zip").Length);
+    }
+
+    [Fact]
+    public void Cleans_packages_in_two_files_as_it_does_whole_ones()
+    {
+        string[] files =
+        [
+            "GrudgeLap-Data-0.90.0.ucas", "GrudgeLap-Data-0.91.0.ucas.part", "GrudgeLap-Data-0.92.0.ucas", "GrudgeLap-Portable-0.90.0-part2.zip", "GrudgeLap-Portable-0.91.0-part2.zip.part",
+            "GrudgeLap-Portable-0.92.0-part1.zip", "GrudgeLap-Setup-0.91.0.exe", "GrudgeLap-Setup-0.92.0.exe", "GrudgeLap-Database.ucas", "GrudgeLap-Data-notes.txt",
+        ];
+        foreach (var name in files) File.WriteAllText(Path.Combine(_folder, name), name);
+        string[] Left() => Directory.GetFiles(_folder).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray();
+
+        // At a start of 0.91.0: what it runs already or has passed goes, the next version's files stay.
+        UpdateFolder.CleanApplied(_folder, new Version(0, 91, 0, 0));
+        Assert.Equal(["GrudgeLap-Data-0.92.0.ucas", "GrudgeLap-Data-notes.txt", "GrudgeLap-Database.ucas", "GrudgeLap-Portable-0.92.0-part1.zip", "GrudgeLap-Setup-0.92.0.exe"], Left());
+
+        // At a download: every file of the package that is fetched stays, begun or whole, and nothing else of ours.
+        File.WriteAllText(Path.Combine(_folder, "GrudgeLap-Setup-0.93.0.exe"), "whole");
+        File.WriteAllText(Path.Combine(_folder, "GrudgeLap-Data-0.93.0.ucas.part"), "begun");
+        UpdateFolder.Clean(_folder, keep: ["GrudgeLap-Setup-0.93.0.exe", "GrudgeLap-Data-0.93.0.ucas"]);
+        Assert.Equal(["GrudgeLap-Data-0.93.0.ucas.part", "GrudgeLap-Data-notes.txt", "GrudgeLap-Database.ucas", "GrudgeLap-Setup-0.93.0.exe"], Left());
+    }
+
     [Fact]
     public void An_installer_s_log_without_its_last_line_is_a_run_that_has_not_ended()
     {
@@ -339,14 +484,16 @@ public sealed class UpdateApplyTests : IDisposable
     /// The game's own command line for the script, run to its end; -NoRestart as no game is there to start.
     /// <paramref name="closeWait"/> shortens the script's wait for the game's programs to close (three minutes).
     /// </summary>
-    private static int RunUnpackScript(string downloads, string zip, string game, int? closeWait = null)
+    private static int RunUnpackScript(string downloads, string zip, string game, int? closeWait = null) => RunUnpackScript(downloads, [zip], game, closeWait);
+
+    private static int RunUnpackScript(string downloads, IReadOnlyList<string> zips, string game, int? closeWait = null)
     {
         var script = Path.Combine(downloads, "apply.ps1");
         File.WriteAllText(script, UpdateCommands.UnpackScript);
         // A process that has ended: the script's wait for the game returns at once.
         using var gone = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit 0") { CreateNoWindow = true, UseShellExecute = false })!;
         gone.WaitForExit();
-        var args = UpdateCommands.UnpackArguments(script, gone.Id, zip, game, Path.Combine(game, "GrudgeLap.exe"), "0.77.0", relaunch: false).ToList();
+        var args = UpdateCommands.UnpackArguments(script, gone.Id, zips, game, Path.Combine(game, "GrudgeLap.exe"), "0.77.0", relaunch: false).ToList();
         if (closeWait is { } seconds) args.AddRange(["-CloseWait", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         using var run = Process.Start(new ProcessStartInfo(UpdateCommands.PowerShell, UpdateCommands.CommandLine(args)) { CreateNoWindow = true, UseShellExecute = false })!;
         Assert.True(run.WaitForExit(120_000), "the unpack script did not finish within two minutes");

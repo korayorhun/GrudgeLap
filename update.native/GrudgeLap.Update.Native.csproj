@@ -3,9 +3,11 @@
   <!-- The self-updater as a native library with a C interface (NativeAOT), for the Unreal Engine version, which
        does not host .NET: the game loads GrudgeLap.Update.Native.dll and calls the glp_update_* functions declared
        in include/grudgelap_update.h. `dotnet publish -c Release -r win-x64` builds it (needs the MSVC linker);
-       nothing of .NET has to be installed where it runs. The release feed, the download client, the log and the
-       apply helpers are the Godot version's own files, compiled in here as update.tests does; UpdateSession.cs is
-       the engine-free port of that version's Updater node, and nothing in it downloads without being asked. -->
+       nothing of .NET has to be installed where it runs. UpdateSession.cs is the engine-free port of the Godot
+       version's Updater node, and nothing in it downloads without being asked. The release feed, the download client
+       and the apply helpers (UpdateFeed.cs, UpdateClient.cs, UpdateApply.cs) began as that version's files too. It is
+       frozen and keeps its own, which know a release only with each package in one file; these are the ones that go
+       on. The log is the same for both and is still compiled from there. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -24,10 +26,7 @@
   <Import Project="..\native-runtime.props" />
 
   <ItemGroup>
-    <Compile Include="..\game\src\UpdateClient.cs" Link="Game\UpdateClient.cs" />
-    <Compile Include="..\game\src\UpdateFeed.cs" Link="Game\UpdateFeed.cs" />
     <Compile Include="..\game\src\UpdateLog.cs" Link="Game\UpdateLog.cs" />
-    <Compile Include="..\game\src\UpdateApply.cs" Link="Game\UpdateApply.cs" />
   </ItemGroup>
 
 </Project>

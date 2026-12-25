@@ -53,6 +53,7 @@ $setup = Join-Path $dist "GrudgeLap-Setup-$Version.exe"
 $portable = Join-Path $dist "GrudgeLap-Portable-$Version.zip"
 # There only when the content came in two files.
 $data = Join-Path $dist "GrudgeLap-Data-$Version.ucas"
+$portable1 = Join-Path $dist "GrudgeLap-Portable-$Version-part1.zip"
 $portable2 = Join-Path $dist "GrudgeLap-Portable-$Version-part2.zip"
 $manifest = Join-Path $dist 'update.json'
 # One package as update.json names it.
@@ -84,7 +85,7 @@ if ($Built) {
     $iscc = Get-ChildItem "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $iscc) { throw "Inno Setup not found (winget install JRSoftware.InnoSetup)" }
     New-Item -ItemType Directory -Force $dist | Out-Null
-    foreach ($old in $setup, $portable, $data, $portable2) { foreach ($file in $old, "$old.sha256") { if (Test-Path $file) { Remove-Item $file -Force } } }
+    foreach ($old in $setup, $data, $portable, $portable1, $portable2) { foreach ($file in $old, "$old.sha256") { if (Test-Path $file) { Remove-Item $file -Force } } }
     # The content's second file, if the engine made one. A third would need this script, the installer and the updater to know more names.
     $more = @(Get-ChildItem (Join-Path $stage 'GrudgeLapUE\Content\Paks') -Filter 'GrudgeLapUE-Windows_s*.ucas')
     if ($more.Count -gt 1) { throw "the content came in $($more.Count + 1) files: raise MaxIoStorePartitionSizeMB in unreal\Config\DefaultGame.ini" }
@@ -103,25 +104,34 @@ if ($Built) {
     if (-not (Test-Path $setup)) { throw "Installer not produced: $setup" }
 
     python (Join-Path $PSScriptRoot 'portable_zip.py') $stage $portable
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $portable) -or ($more.Count -and -not (Test-Path $portable2))) { throw "the portable zip was not produced: $portable" }
+    $zips = if ($more.Count) { $portable1, $portable2 } else { , $portable }
+    foreach ($zip in $zips) { if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { throw "the portable zip was not produced: $zip" } }
 }
 # Everything the release holds, as update.json tells it.
-$packages = [ordered]@{ setup = (Get-Told $setup); portable = (Get-Told $portable) }
-if (Test-Path $data) { $packages.data = Get-Told $data }
-if (Test-Path $portable2) { $packages.portable2 = Get-Told $portable2 }
-if ([bool]$packages.data -ne [bool]$packages.portable2) { throw "one of the two second files is missing in $dist" }
+$parts = @($portable1, $portable2 | Where-Object { Test-Path $_ })
+if ($parts.Count -ne $(if (Test-Path $data) { 2 } else { 0 })) { throw "a file of the game in two parts is missing in $dist" }
+$packages = [ordered]@{ setup = (Get-Told $setup) }
+if ($parts.Count) {
+    $packages.data = Get-Told $data
+    $packages.portable1 = Get-Told $portable1
+    $packages.portable2 = Get-Told $portable2
+} else { $packages.portable = Get-Told $portable }
 $uploads = @()
 foreach ($kind in $packages.Keys) {
     $told = $packages[$kind]
     $file = Join-Path $dist $told.name
     # A package over GitHub's limit could not be published at all.
     if ($told.size -ge 2GB) { throw "$file is over GitHub's 2 GiB for a release file" }
-    "$($told.sha256.ToUpperInvariant())  $($told.name)" | Set-Content "$file.sha256" -Encoding ASCII -NoNewline
     Write-Host ("{0,-10} {1}  {2:N0} MB  SHA256={3}" -f $kind, $file, ($told.size / 1MB), $told.sha256)
-    $uploads += $file, "$file.sha256"
+    $uploads += $file
+    # Not for the zips of a game in two parts: a portable copy up to 0.76 takes any GrudgeLap-Portable zip that has such a file, and one part alone does not start.
+    if ($kind -notmatch '^portable\d') {
+        "$($told.sha256.ToUpperInvariant())  $($told.name)" | Set-Content "$file.sha256" -Encoding ASCII -NoNewline
+        $uploads += "$file.sha256"
+    }
 }
 $setupSha = $packages.setup.sha256.ToUpperInvariant()
-$zipSha = $packages.portable.sha256.ToUpperInvariant()
+$zips = @($packages.portable, $packages.portable1, $packages.portable2 | Where-Object { $_ })
 
 # ---- update.json: what the game's updater reads first ---------------------------------------------------
 # Read through github.com's releases/latest/download/ route, outside the REST API's 60 calls an hour per address
@@ -129,7 +139,8 @@ $zipSha = $packages.portable.sha256.ToUpperInvariant()
 # sizes and SHA-256. The Godot game's copies (0.77) read the same file and take the same two packages: the installer
 # for an installed copy, the zip for a portable one. Games up to 0.76 read the API and ignore this asset.
 # A game in two files: "data" beside the setup's own numbers (the updaters up to 0.81 pass over it, and the installer fetches the file itself), and the zips under
-# "portableParts" in the place of "portable", or those updaters would unpack the first zip alone and leave a copy that does not start.
+# "portableParts" in the place of "portable", or those updaters would unpack the first zip alone and leave a copy that does not start. For the same reason the first
+# zip is not called by the whole one's name: without update.json they ask GitHub for exactly GrudgeLap-Portable-<version>.zip.
 $setupTold = [ordered]@{} + $packages.setup
 if ($packages.data) { $setupTold.data = $packages.data }
 $told = [ordered]@{
@@ -138,7 +149,7 @@ $told = [ordered]@{
     published = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     setup     = $setupTold
 }
-if ($packages.portable2) { $told.portableParts = @($packages.portable, $packages.portable2) } else { $told.portable = $packages.portable }
+if ($zips.Count -gt 1) { $told.portableParts = $zips } else { $told.portable = $packages.portable }
 $manifestText = $told | ConvertTo-Json -Depth 5
 # Without a byte-order mark, whatever PowerShell runs this (Windows PowerShell's UTF8 writes one; the game reads either).
 [System.IO.File]::WriteAllText($manifest, $manifestText, [System.Text.UTF8Encoding]::new($false))
@@ -230,14 +241,18 @@ if ($NoStores) { Write-Host "NoStores: Scoop and winget left as they were."; exi
 
 # ---- scoop: personal bucket (korayorhun/scoop-bucket) ---------------------------------------------
 try {
+    # Scoop unpacks every address of a list into the same folder.
+    $urls = ConvertTo-Json -Compress @($zips | ForEach-Object { "https://github.com/korayorhun/GrudgeLap/releases/download/v$Version/$($_.name)" })
+    $hashes = ConvertTo-Json -Compress @($zips | ForEach-Object { $_.sha256 })
+    $later = $urls.Replace($Version, '$version')
     $json = @"
 {
     "version": "$Version",
     "description": "GrudgeLap - a photorealistic homage to the 1989 arcade driving simulators: stunt track with loop and drawbridge, traffic, ghost lap, real cars with real engine recordings.",
     "homepage": "https://github.com/korayorhun/GrudgeLap",
     "license": "MIT",
-    "url": "https://github.com/korayorhun/GrudgeLap/releases/download/v$Version/GrudgeLap-Portable-$Version.zip",
-    "hash": "$($zipSha.ToLower())",
+    "url": $urls,
+    "hash": $hashes,
     "shortcuts": [
         [
             "GrudgeLap.exe",
@@ -246,7 +261,7 @@ try {
     ],
     "checkver": "github",
     "autoupdate": {
-        "url": "https://github.com/korayorhun/GrudgeLap/releases/download/v`$version/GrudgeLap-Portable-`$version.zip"
+        "url": $later
     }
 }
 "@

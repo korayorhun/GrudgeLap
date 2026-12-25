@@ -5,8 +5,8 @@
 
 The zip holds the packaged game (tools/package.ps1's build/unreal) with its files at the zip's root, GrudgeLap.exe
 first among them: a portable copy's updater unpacks it over the game's folder and starts that launcher again. Content
-that came in two files (GrudgeLapUE-Windows_s1.ucas, tools/release.ps1) goes into a second zip, <first zip's
-name>-part2.zip, to be unpacked over the same folder: one file of a release may have 2 GiB. Until
+that came in two files (GrudgeLapUE-Windows_s1.ucas, tools/release.ps1) makes two zips of it, <name>-part1.zip and
+<name>-part2.zip, to be unpacked over the same folder: one file of a release may have 2 GiB. Until
 0.77 the portable zip was the Godot game's and this script, as unreal/Scripts/preview_zip.py, packed the Unreal
 version's preview beside it.
 """
@@ -36,18 +36,16 @@ def pack(source, target):
     if not os.path.exists(os.path.join(source, "GrudgeLap.exe")):
         sys.exit(f"{source} has no GrudgeLap.exe: not the packaged game (tools/package.ps1)")
     os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-    parts = {target: [], re.sub(r"\.zip$", "", target) + "-part2.zip": []}
-    first, second = parts
+    first, second = [], []
     for folder, dirs, names in os.walk(source):
         dirs[:] = sorted(d for d in dirs if d != "Saved")
         relative = os.path.relpath(folder, source)
         for name in sorted(names):
             if name.endswith(".pdb") or name.startswith("Manifest_"):
                 continue
-            parts[second if re.search(r"_s\d+\.ucas$", name) else first].append((os.path.join(folder, name), os.path.normpath(os.path.join(relative, name))))
-    for zip_name, files in parts.items():
-        if not files:
-            continue
+            (second if re.search(r"_s\d+\.ucas$", name) else first).append((os.path.join(folder, name), os.path.normpath(os.path.join(relative, name))))
+    stem = re.sub(r"\.zip$", "", target)
+    for zip_name, files in ({f"{stem}-part1.zip": first, f"{stem}-part2.zip": second} if second else {target: first}).items():
         # Level 6: the cooked content is compressed already and the executable is not; 1 left the zip 15 % larger.
         with zipfile.ZipFile(zip_name, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path, inside in files:
