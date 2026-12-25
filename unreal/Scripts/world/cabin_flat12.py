@@ -27,6 +27,7 @@ car.material("C_Spoke", "metal_satin", 0.032, rough=1.20, metal=0)
 car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Thread", "thread", (0.42, 0.41, 0.37))
 car.material("C_Hood", "leather_fine", 0.032, rough=1.08)
+car.material("C_Pillar", "plastic_fine", 0.032, rough=1.3, bump=0.6, specular=0.12)   # the pillars' trims, seen edge-on against the light: the leather's sheen made them brown bars at dusk
 car.material("C_Shroud", "plastic_fine", 0.034, rough=1.1, bump=1.2)
 car.material("C_Face", "plastic_fine", 0.042, rough=1.0, bump=0.5)
 car.material("C_Mirror", "plastic_fine", 0.032, rough=0.85, bump=0.4)
@@ -227,10 +228,19 @@ def rear_mirror():
     car.glass(shifted(M, z=0.0002), glass)
 
 
+# From a to b the blade lies, from the pivot over the knee to the hook the arm (places in the plan, car.wiper); then the axis the wiper turns about. The glass is curved: each axis is the one that
+# keeps the blade within 14 mm of the glass over its whole sweep, 80 degrees for L and 40 for R, both up the glass and towards the middle. At one and the same share of their sweeps the two stay
+# 14 mm clear of each other; further round, or out of step, their arms cross.
+WIPERS = {"L": ((-0.085, 1.052), (-0.560, 0.940), (-0.015, 1.120), (-0.110, 1.036), (-0.255, 0.984), (0.0265, 0.5067, 0.8617)),
+          "R": ((0.225, 1.012), (0.590, 0.806), (0.080, 1.128), (0.170, 1.028), (0.340, 0.922), (-0.0306, 0.5745, 0.8180))}
+
+
 def wipers():
-    """Two, as in the photographs: the driver's along the foot of the glass, the other one from the middle up to the right-hand pillar."""
-    car.add("Cabin_Dash", car.wiper((-0.085, 1.052), (-0.560, 0.940), (-0.015, 1.120), (-0.110, 1.036), (-0.255, 0.984), "C_Shroud")
-            + car.wiper((0.225, 1.012), (0.590, 0.806), (0.080, 1.128), (0.170, 1.028), (0.340, 0.922), "C_Shroud"))
+    """Two, as in the photographs: the driver's along the foot of the glass, the other one from the middle up to the right-hand pillar. Each is a node of its own, Wiper_L and Wiper_R, which the
+    game turns as it turns the needles: its origin the spindle, its local z the axis (out of the glass), y up the glass."""
+    for side, (a, b, pivot, knee, hook, axis) in WIPERS.items():
+        f = frame(car.on_glass(*pivot, 0.008)[0], axis, (0, -0.86, 0.51))
+        car._single(f"Wiper_{side}", f, car.wiper(a, b, pivot, knee, hook, "C_Shroud").at(np.linalg.inv(f)), True)
 
 
 # --- the dashboard ------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -429,7 +439,7 @@ def pillars():
         path.append((c3[0] + gs[0] * 0.0020, y, c3[1] + gs[1] * 0.0020))
         cage.append([(c[0], y, c[1]) for c in (c0, c1, c2, c3)])
     skin = loft(cage, [0, 0.0085, 0.010, 0], 0.012, (0.0, 0.1, 0.35)).lifted(wave(0.0004, 0.16, 41))
-    trim = skin.sheet(0.012, "C_Hood")
+    trim = skin.sheet(0.012, "C_Pillar")
     rubber = pipe(spline(np.array(path), 0.012), 0.0058, 10, mat="C_Rubber", ends="round")
     car.add("Cabin_Roof", both(trim + rubber), 0.02)
     # The black border baked into the windscreen: along the pillars and along the dash.
@@ -884,4 +894,4 @@ def age(made, *rest):
 
 if "Cabin_Binnacle" in car.nodes and not QUICK:
     car._age = age
-car.finish(occlusion=not QUICK, windows=1.0, floor=0.12)
+car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.45})

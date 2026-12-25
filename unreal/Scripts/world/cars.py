@@ -8,6 +8,7 @@ occlusion of the cabin round it (alpha). The needles (Needle_<gauge>) and the li
 GLP_CARS=<key,...> limits a run to those cars."""
 import json
 import os
+import zlib
 
 import unreal
 
@@ -69,8 +70,11 @@ def live_master():
     return ue.finish(m, usages=("nanite",), base=(panel, "RGB"), roughness=0.32, specular=0.4, emissive=both(m, shining(m, light, -150, 300), day, 50, 300))
 
 
-def cabin_master():
-    m = ue.new_material("Cars", "M_Cabin")
+def cabin_master(name="M_Cabin", bones=False):
+    """bones: a copy for the driver's arms (arms()); a mesh with bones needs shaders of its own, which the cabins' surfaces are spared."""
+    m = ue.new_material("Cars", name)
+    if bones:
+        mel.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH)
     node = scene.node
     uv = node(m, unreal.MaterialExpressionMultiply, -1300, 0)
     mel.connect_material_expressions(node(m, unreal.MaterialExpressionTextureCoordinate, -1500, 0), "", uv, "A")
@@ -130,6 +134,11 @@ def surfaces(package, path, master):
     return made
 
 
+# A windscreen's real wipers (nodes Wiper_L, Wiper_R): how far each turns about its spindle over a sweep, degrees, clockwise seen from outside, and how much
+# longer it is than its model, whose driver's blade stopped six degrees under the horizon; GlpWindscreen::Blades has the fans they clear.
+WIPERS = {"flat12": {"L": (-80.0, 1.36), "R": (40.0, 1.20)}}
+
+
 def gauges(key, package, car, path, live):
     """The tags of the needles, the live pictures and the seat (cars_prepare.py puts <key>.json into the level file); returns what was found."""
     _, doc = ue.glb_names(path)
@@ -145,6 +154,15 @@ def gauges(key, package, car, path, live):
             continue
         scene.tag(actor, f"GLP.Needle.{gauge}=" + ",".join(f"{v:g}:{d:g}" for v, d in scale))
         found.append(gauge)
+    for side, (degrees, longer) in WIPERS.get(key, {}).items():
+        actor = part(f"Wiper_{side}")
+        if actor is None:
+            log(f"cars: {key} has no node Wiper_{side}")
+            continue
+        scene.tag(actor, f"GLP.Needle.wiper_{side.lower()}=0:0,1:{degrees:g}")
+        scene.tag(actor, "GLP.Exterior")   # the copies in the traffic and the ghost have them too
+        actor.set_actor_relative_scale3d(unreal.Vector(longer, longer, longer))
+        found.append(f"wiper {side}")
     for name, colour in said.get("live", {}).items():
         holder = part(f"Live_{name}")
         if holder is None:
@@ -159,6 +177,56 @@ def gauges(key, package, car, path, live):
     if said.get("seat"):
         scene.tag(car, f"GLP.Seat={said['seat']}")
     return found
+
+
+def arms_file(key):
+    return os.path.join(os.path.dirname(SOURCES), "Cars", "driver", f"arms_{key}.glb")
+
+
+def arms(key, package, car):
+    """The driver's arms with bones in them (driver_arms.py) on the car's root, tagged GLP.Arms: the game turns the hands with the steering wheel (GlpArms.cpp). Returns what the log says."""
+    path = arms_file(key)
+    if not os.path.exists(path):
+        return "none"
+    figure = [part.get_actor_label() for part in scene.descendants(car) if part.get_actor_label().startswith("Mdl_Driver")]
+    if figure and not any(label.startswith("Mdl_DriverArms") for label in figure):
+        return "none, the figure in the car's file is of one piece with its arms (cars_prepare.py makes that file anew)"
+    folder = f"{ue.GAME}/{package}/Arms"
+    params = unreal.ImportAssetParameters()
+    params.is_automated = True
+    params.override_pipelines = [scene.pipeline("/Interchange/Pipelines/DefaultGLTFAssetsPipeline", "ArmsAssets", {"create_physics_asset": False}), scene.GLTF_MATERIALS]
+    manager = unreal.InterchangeManager.get_interchange_manager_scripted()
+    manager.import_asset(folder, unreal.InterchangeManager.create_source_data(path), params)
+    manager.wait_until_all_tasks_done(False)
+    mesh = next((m for m in map(eal.load_asset, eal.list_assets(folder, recursive=True)) if isinstance(m, unreal.SkeletalMesh)), None)
+    if mesh is None:
+        raise RuntimeError(f"{path}: no mesh with bones came of it, only {eal.list_assets(folder, recursive=True)}")
+    actor = ue.actor_sub.spawn_actor_from_class(unreal.SkeletalMeshActor, unreal.Vector(0, 0, 0))
+    actor.set_actor_label("Arms")
+    component = actor.get_component_by_class(unreal.SkeletalMeshComponent)
+    component.set_mobility(unreal.ComponentMobility.MOVABLE)
+    component.set_skeletal_mesh_asset(mesh)
+    snap = unreal.AttachmentRule.SNAP_TO_TARGET
+    actor.attach_to_actor(car, "", snap, snap, snap, False)
+    master = cabin_master("M_CabinArms", True)
+    looks, dressed = surfaces(f"{package}/Arms", path, master), 0
+    for slot in range(component.get_num_materials()):
+        worn = component.get_material(slot)
+        name = worn.get_name().removeprefix("MI_") if worn else ""
+        if name in looks:
+            component.set_material(slot, looks[name])
+            dressed += 1
+    settle_spares(f"{package}/Arms", master)
+    scene.tag(actor, "GLP.Arms")
+    if knob := ue.glb_names(path)[1].get("asset", {}).get("extras", {}).get("knob"):
+        # The gear lever's, for the right hand: from the file's axes (y up, z back, metres) to the car's in the level (y back, z up, cm).
+        right, up, back = (float(v) * 100 for v in knob.split(","))
+        scene.tag(actor, f"GLP.Knob={right:.1f},{back:.1f},{up:.1f}")
+    # The figure's own arms, seen from outside: where the moving ones stand in for them the game leaves them out.
+    for part in scene.descendants(car):
+        if part.get_actor_label().startswith("Mdl_DriverArms"):
+            scene.tag(part, "GLP.StillArms")
+    return f"{mesh.get_name()}, {dressed} surface(s) of {len(looks)}"
 
 
 def room(key):
@@ -217,6 +285,20 @@ def ready(car, copies):
     return moved
 
 
+def soften_plates(car):
+    """The number plate stands in the middle of the chase picture, its strokes there a pixel or two wide: from plain mip levels the letters come and go with every frame, from slightly blurred
+    ones they hold still."""
+    soft = unreal.TextureMipGenSettings.TMGS_BLUR1
+    for component in scene.mesh_components(car):
+        for worn in map(component.get_material, range(component.get_num_materials())):
+            if not isinstance(worn, unreal.MaterialInstanceConstant) or not worn.get_name().startswith("CarPlate"):
+                continue
+            picture = mel.get_material_instance_texture_parameter_value(worn, "BaseColorTexture")
+            if picture is not None and picture.get_editor_property("mip_gen_settings") != soft:
+                picture.set_editor_property("mip_gen_settings", soft)
+                eal.save_loaded_asset(picture, False)
+
+
 def settle_spares(package, master):
     """The cabin's surfaces are on the car's components; its meshes still name the file's own materials for the same slots, on the engine's glTF parents, which lack the
     flag for Nanite: the packaged game reports each of them as drawn with the engine's default material, among which a real one would go unseen. They go under the
@@ -234,6 +316,34 @@ def settle_spares(package, master):
     return spares
 
 
+def mirrors():
+    """Over the road in every mirror lies what it sees of its own car (car_mirror_own.py's pictures, M_MirrorView). A glass tells the material which car it is on by its own numbers: 1 the row in
+    the pictures, 2 to 4 the paint on the car's side, 5 how far an outer mirror is turned out; number 0, which of the three mirrors it is, comes from the game (AGlpGame::FitOutCockpit)."""
+    record, pictures = os.path.join(CABIN, "mirrors.json"), [os.path.join(CABIN, "Textures", f"mirror_{name}.png") for name in ("own", "flank")]
+    if not all(os.path.exists(path) for path in (record, *pictures)):
+        return
+    recipe = "|".join([*(stale.stamp(path) for path in pictures), str(zlib.crc32("".join((scene.MIRROR_HLSL, scene.MIRROR_LAND_HLSL, scene.MIRROR_OWN_HLSL, scene.MIRROR_FLANK_HLSL, scene.MIRROR_GLASS_HLSL)).encode()))])
+    path = "/Game/GrudgeLap/Materials/M_MirrorView"
+    if not eal.does_asset_exist(path) or eal.get_metadata_tag(eal.load_asset(path), "GlpMirrors") != recipe:
+        glass = scene.mirror_view_material(*(ue.texture("Cabin", f"T_mirror_{name}", file, kind) for name, file, kind in zip(("own", "flank"), pictures, ("colour", "linear"))))
+        eal.set_metadata_tag(glass, "GlpMirrors", recipe)
+        eal.save_loaded_asset(glass, False)
+        log("cars: M_MirrorView made again with the cars' own pictures")
+    dressed = 0
+    for key, entry in json.load(open(record, encoding="utf-8")).items():
+        number = KEYS.index(key)
+        car = next((a for a in ue.actor_sub.get_all_level_actors() if a is not None and a.actor_has_tag("GLP.Car" + (str(number) if number else ""))), None)
+        for actor in scene.descendants(car) if car else ():
+            if not (actor.actor_has_tag("GLP.MirrorGlass") or actor.actor_has_tag("GLP.SideMirror")):
+                continue
+            turn = entry.get("turnR" if "WingGlassR" in actor.get_actor_label() else "turnL", 0.19)
+            for component in actor.get_components_by_class(unreal.StaticMeshComponent):
+                for i, value in enumerate((entry["row"] + 1, *entry.get("paint", (0.05, 0.05, 0.05)), turn), 1):
+                    component.set_default_custom_primitive_data_float(i, float(value))
+                dressed += 1
+    log(f"cars: {dressed} mirror(s) show their own car")
+
+
 def cars():
     folder = os.path.join(SOURCES, "Cars")
     files = {key: os.path.join(folder, f"car_{key}.glb") for key in KEYS}
@@ -247,7 +357,7 @@ def cars():
     for key, path in files.items():
         tag = "GLP.Car" + (str(KEYS.index(key)) if KEYS.index(key) else "")
         old = next((a for a in ue.actor_sub.get_all_level_actors() if a is not None and a.actor_has_tag(tag)), None)
-        mark = f"GLP.Stamp={stale.stamp(path)}"
+        mark = "GLP.Stamp=" + "+".join(stale.stamp(p) for p in (path, arms_file(key)) if os.path.exists(p))
         if old is not None and old.actor_has_tag(mark):
             continue
         if old is None:
@@ -277,6 +387,7 @@ def cars():
                     dressed += 1
         scene.rig_car(car, tag)
         dials = gauges(key, package, car, path, live)
+        held = arms(key, package, car)
         car.set_editor_property("tags", list(car.get_editor_property("tags")) + [unreal.Name("GLP.Remade"), unreal.Name(mark)])
         hidden = KEYS.index(key) > 0
         for actor in [car] + list(scene.descendants(car)):
@@ -286,5 +397,7 @@ def cars():
         record[f"Cars/{key}"] = {"source": path, "stamp": stale.stamp(path), "recipe": "car"}
         stale.save(record)
         ready(car, copies)
+        soften_plates(car)
         settle_spares(package, master)
-        log(f"cars: {key} as {label} ({tag}), {parts} cabin part(s), {dressed} surface(s) of {len(looks)}, dials: {', '.join(dials) or 'none'}")
+        log(f"cars: {key} as {label} ({tag}), {parts} cabin part(s), {dressed} surface(s) of {len(looks)}, dials: {', '.join(dials) or 'none'}, arms: {held}")
+    mirrors()

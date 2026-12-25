@@ -1,5 +1,6 @@
 #include "GlpCarView.h"
 
+#include "Components/RectLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -130,6 +131,10 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 			View->Dials = Part->GetRootComponent();
 			View->DialsRest = Part->GetRootComponent()->GetRelativeTransform();
 		}
+		if (HasTag(Part, TEXT("GLP.Arms")))
+		{
+			View->Arms.Take(Part);
+		}
 		for (const FName& Name : Part->Tags)
 		{
 			FString Gauge, Scale;
@@ -194,6 +199,16 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 		{
 			TArray<UStaticMeshComponent*> Meshes;
 			Part->GetComponents<UStaticMeshComponent>(Meshes);
+			if (View->Arms.IsTaken() && HasTag(Part, TEXT("GLP.StillArms")))
+			{
+				// The figure's arms as they were made stay for the copies of this car (Clone gives each mesh a component of its own, which shows); here the arms that
+				// hold the wheel stand in for them, shadow and all.
+				for (UStaticMeshComponent* Mesh : Meshes)
+				{
+					Mesh->SetVisibility(false);
+				}
+				continue;
+			}
 			View->OutsideOnly.Append(Meshes);
 		}
 	}
@@ -244,6 +259,20 @@ TUniquePtr<FGlpCarView> FGlpCarView::Clone(UWorld* World, const FString& Name, c
 		View->Spinners[i] = Frame(FString::Printf(TEXT("Spin%d"), i), View->Wheels[i].Get(), SpinnerRest[i]);
 	}
 
+	// The wipers and the wheels go back to their rest first: a credit that ended in the middle of a sweep or of a bend left them turned, and the copy's front wheels
+	// would have rolled about an axle askew by that angle. The next frame puts this car's own wheels where they belong.
+	TurnNeedles([](const FString&) { return 0.f; });
+	for (int32 i = 0; i < 4; i++)
+	{
+		if (USceneComponent* Wheel = Wheels[i].Get())
+		{
+			Wheel->SetRelativeTransform(WheelRest[i]);
+		}
+		if (USceneComponent* Spinner = Spinners[i].Get())
+		{
+			Spinner->SetRelativeTransform(SpinnerRest[i]);
+		}
+	}
 	// The copy keeps the exterior and the wheels; the cabin is not seen through traffic or the ghost.
 	const FTransform SourceRoot = Source->GetActorTransform();
 	TArray<AActor*> Parts;
@@ -394,13 +423,12 @@ void FGlpCarView::ApplyTail()
 	{
 		GlpLamps::SetGlowLuminance(Glow.Get(), TailRed, GlpLamps::DiscLuminance(Candela, TailLensCm));
 	}
-	for (const TWeakObjectPtr<USpotLightComponent>& Pool : TailPools)
+	for (const TWeakObjectPtr<ULocalLightComponent>& Pool : TailPools)
 	{
-		// The tail lamps' red on the road behind: 0.9 cd a lamp, four times that braking. (Until 0.81 one spot of 3 cd; at 10 cd,
-		// the first value, the road behind came out a saturated red.)
-		if (USpotLightComponent* Light = Pool.Get())
+		// The tail lamps' red on the road behind, both lamps' together: four times as much braking. (At 10 cd, the first value, the road came out a saturated red, at 1.8 a red spot.)
+		if (ULocalLightComponent* Light = Pool.Get())
 		{
-			Light->SetIntensity(bBraking ? 3.6f : 0.9f);
+			Light->SetIntensity(bBraking ? 3.6f : 0.8f);
 		}
 	}
 }
@@ -534,21 +562,27 @@ void FGlpCarView::BuildLamps(const FGlpLampAssets& Assets, bool bPlayer, const F
 				Beams.Add(Beam);
 			}
 		}
-		// The tail lamps' red on the road behind: a wide spot at each lamp, just behind the body, aimed back and falling off from its
-		// middle, so that both lie there as one wash that thins out over the next metres (0.91; aimed down with a narrow middle, 0.90,
-		// each drew a round spot where that middle met the road; an even cone to 58 degrees made each spot twice as bright and no less separate). Until then one spot in the middle laid a red patch with a hard front edge on the road a metre behind the car. An omni
-		// light lit the cabin red through the rear window.
-		for (int32 i = 2; i < 4; ++i)
-		{
-			const FVector At(LampRest[i].X, Body.Max.Y + 8.0, LampRest[i].Z);
-			if (USpotLightComponent* Light = GlpLamps::Spot(Root, Frame, FTransform(FRotator(-6.f, 90.f, 0.f), At), 0.9f, FLinearColor::FromSRGBColor(FColor(255, 20, 10)),
-				5.f, 85.f, 700.f, false, nullptr))
-			{
-				Light->SetSourceRadius(6.f);
-				Light->SetVolumetricScatteringIntensity(0.5f);
-				TailPools.Add(Light);
-			}
-		}
+		// The tail lamps' red on the road behind (0.92): one flat light as wide as the tail, a foot inside it, looking straight back as a lamp's lens
+		// does: its light comes up from nothing under the car's tail, is brightest just behind the bumper and thins out over the next metres, as a photograph has it (tipped down it began at an edge;
+		// at the bumper or tipped up it was a red patch by itself, away from the car). A spot at each lamp drew two red discs a metre behind the car whatever its cone,
+		// and an omni light lit the cabin red through the rear window.
+		URectLightComponent* Pool = NewObject<URectLightComponent>(Root);
+		Pool->SetMobility(EComponentMobility::Movable);
+		Pool->SetupAttachment(Frame);
+		Pool->SetRelativeTransform(FTransform(FRotator(0.f, 90.f, 0.f), FVector(0.5 * (LampRest[2].X + LampRest[3].X), Body.Max.Y - 32.0, 0.5 * (LampRest[2].Z + LampRest[3].Z))));
+		Pool->SetIntensityUnits(ELightUnits::Candelas);
+		Pool->SetIntensity(0.8f);
+		Pool->SetLightColor(FLinearColor::FromSRGBColor(FColor(255, 20, 10)));
+		Pool->SetSourceWidth(static_cast<float>(FMath::Clamp(FMath::Abs(LampRest[3].X - LampRest[2].X) + 20.0, 100.0, 170.0)));
+		Pool->SetSourceHeight(25.f);
+		Pool->SetBarnDoorAngle(88.f);
+		Pool->SetBarnDoorLength(1.f);
+		Pool->SetAttenuationRadius(700.f);
+		Pool->SetCastShadows(false);
+		Pool->SetVolumetricScatteringIntensity(0.5f);
+		Pool->bAllowMegaLights = true;
+		Pool->RegisterComponent();
+		TailPools.Add(Pool);
 	}
 	else
 	{
@@ -580,9 +614,9 @@ void FGlpCarView::ShowLamps()
 			Light->SetVisibility(bBeams);
 		}
 	}
-	for (const TWeakObjectPtr<USpotLightComponent>& Pool : TailPools)
+	for (const TWeakObjectPtr<ULocalLightComponent>& Pool : TailPools)
 	{
-		if (USpotLightComponent* Light = Pool.Get(); Light && Light->IsVisible() != bBeams)
+		if (ULocalLightComponent* Light = Pool.Get(); Light && Light->IsVisible() != bBeams)
 		{
 			Light->SetVisibility(bBeams);
 		}
@@ -670,7 +704,33 @@ void FGlpCarView::SetWheels(const glp_state& State)
 			Spinner->SetRelativeRotation(FQuat(FVector::XAxisVector, State.wheel_spin[i]) * SpinnerRest[i].GetRotation());
 		}
 	}
+	if (State.transmission != GLP_AUTOMATIC)
+	{
+		Arms.SetGear(State.gear);
+	}
 	TurnSteeringWheel(State.steer_angle);
+}
+
+void FGlpCarView::PushWheel(int32 Index, const FVector& By, const FQuat& Turn)
+{
+	if (USceneComponent* Wheel = Wheels.IsValidIndex(Index) ? Wheels[Index].Get() : nullptr)
+	{
+		// From its home, not from where it is: nothing puts a drone's wheel back between two frames.
+		const FVector Home = WheelRest[Index].GetLocation();
+		Wheel->SetRelativeLocationAndRotation(FVector(Home.X + By.X, Home.Y + By.Y, Wheel->GetRelativeLocation().Z + By.Z), Turn * Wheel->GetRelativeRotation().Quaternion());
+	}
+}
+
+void FGlpCarView::PlaceWheel(int32 Index, const FVector& Hub, const FQuat& Turn, float Rolled)
+{
+	if (USceneComponent* Wheel = Wheels.IsValidIndex(Index) ? Wheels[Index].Get() : nullptr)
+	{
+		Wheel->SetWorldLocationAndRotation(Hub, Turn * WheelRest[Index].GetRotation());
+	}
+	if (USceneComponent* Spinner = Spinners.IsValidIndex(Index) ? Spinners[Index].Get() : nullptr)
+	{
+		Spinner->SetRelativeRotation(FQuat(FVector::XAxisVector, Rolled) * SpinnerRest[Index].GetRotation());
+	}
 }
 
 void FGlpCarView::AdvanceWheels(float Distance, float SteerAngle, float WheelRadius)
@@ -783,10 +843,28 @@ void FGlpCarView::TurnSteeringWheel(float SteerAngle)
 	if (USceneComponent* Wheel = Steering.Get())
 	{
 		Wheel->SetRelativeRotation(FQuat(FVector::ZAxisVector, SteerAngle * SteeringRatio) * SteeringRest.GetRotation());
+		const AActor* Root = RootActor.Get();
+		const USceneComponent* Column = Wheel->GetAttachParent();
+		if (Arms.IsTaken() && Root && Column)
+		{
+			// In the car's frame: the rim as the model has it, which the arms were made to hold, and the rim where it stands now (SetCockpit may have moved it).
+			const FTransform ColumnInCar = Column->GetComponentTransform().GetRelativeTransform(Root->GetActorTransform());
+			FVector ToDriver = ColumnInCar.TransformVectorNoScale(FVector::ZAxisVector);
+			ToDriver *= ToDriver.Y < 0.0 ? -1.0 : 1.0;
+			Arms.Hold(SteeringRest * ColumnInCar, [this, Wheel, &ColumnInCar](float Angle)
+			{
+				return FTransform(FQuat(FVector::ZAxisVector, Angle) * SteeringRest.GetRotation(), Wheel->GetRelativeLocation(), Wheel->GetRelativeScale3D()) * ColumnInCar;
+			}, ToDriver, SteerAngle * SteeringRatio);
+		}
 	}
 }
 
-void FGlpCarView::TurnNeedles(TFunctionRef<float(const FString& Gauge)> Reading)
+bool FGlpCarView::HasNeedle(const TCHAR* Gauge) const
+{
+	return Needles.ContainsByPredicate([Gauge](const FNeedle& Needle) { return Needle.Gauge == Gauge; });
+}
+
+void FGlpCarView::TurnNeedles(TFunctionRef<float(const FString& Gauge)> Reading) const
 {
 	for (const FNeedle& Needle : Needles)
 	{
@@ -945,8 +1023,16 @@ void FGlpCarView::MarkGlass(UMaterialInterface* Pane)
 	}
 }
 
+void FGlpCarView::SetHands(bool bShow)
+{
+	bHands = bShow;
+	Arms.Show(bHands || !bSeat);
+}
+
 void FGlpCarView::SetInside(bool bInside, UMaterialInterface* InsideGlass)
 {
+	bSeat = bInside;
+	Arms.Show(bHands || !bSeat);
 	if (!bInside)
 	{
 		// The marks are the seat's: what they hold is what the seat saw.

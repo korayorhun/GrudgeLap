@@ -125,6 +125,20 @@ public sealed unsafe class NativeApiTests
         Assert.Equal(count, NativeApi.Traffic(busy, cars));
         Assert.Contains(cars, c => c.Position[0] != 0f || c.Position[2] != 0f);
 
+        // ABI 11: without the flag every drone is a car, with it one is a truck and one a bus, each with its size.
+        var bodies = new NativeTrafficBody[count];
+        Assert.Equal(count, NativeApi.TrafficBodies(busy, bodies));
+        Assert.All(bodies, b => Assert.Equal((int)TrafficKind.Car, b.Kind));
+        Assert.Equal(0, NativeApi.TrafficBodies(NativeApi.Create(0, NativeApi.HeavyTrafficFlag), []));
+        var mixed = NativeApi.Create(1, NativeApi.TrafficFlag | NativeApi.HeavyTrafficFlag);
+        Assert.Equal(count, NativeApi.TrafficBodies(mixed, bodies));
+        Assert.Single(bodies, b => b.Kind == (int)TrafficKind.Truck);
+        var bus = Assert.Single(bodies, b => b.Kind == (int)TrafficKind.Bus);
+        Assert.Equal(TrafficBody.Bus.HalfLength, bus.HalfLength);
+        Assert.Equal(TrafficBody.Bus.HalfWidth, bus.HalfWidth);
+        Assert.Equal(TrafficBody.Bus.Height, bus.Height);
+        Assert.Equal(TrafficBody.Bus.WheelRadius, bus.WheelRadius);
+
         var train = new NativeBody[8];
         var wagons = NativeApi.Train(busy, train);
         Assert.True(wagons > 0);
@@ -259,6 +273,16 @@ public sealed unsafe class NativeApiTests
                 {
                     Assert.True(new ReadOnlySpan<byte>(cars, count * sizeof(NativeBody)).SequenceEqual(new ReadOnlySpan<byte>(e, count * sizeof(NativeBody))));
                 }
+                // What the drones are (ABI 11), by the same road: a session with the truck and the bus.
+                var bodies = (delegate* unmanaged[Cdecl]<nint, NativeTrafficBody*, int, int>)NativeLibrary.GetExport(library, "glp_traffic_bodies");
+                var heavy = create(0, NativeApi.TrafficFlag | NativeApi.HeavyTrafficFlag);
+                var kinds = stackalloc NativeTrafficBody[16];
+                Assert.Equal(20, sizeof(NativeTrafficBody));
+                Assert.Equal(count, bodies(heavy, kinds, 16));
+                destroy(heavy);
+                var expectedKinds = new NativeTrafficBody[16];
+                NativeApi.TrafficBodies(NativeApi.Create(0, NativeApi.TrafficFlag | NativeApi.HeavyTrafficFlag), expectedKinds);
+                for (var i = 0; i < count; i++) Assert.Equal(expectedKinds[i], kinds[i]);
                 _out.WriteLine($"native and managed agree after 6 s: {state.Speed * 3.6f:F0} km/h, score {state.Score}, {count} traffic cars");
             }
             finally

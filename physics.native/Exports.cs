@@ -77,6 +77,10 @@ public static unsafe class Exports
     public static int Traffic(nint session, NativeBody* output, int capacity) =>
         Guarded(() => NativeApi.Traffic(Resolve(session), new Span<NativeBody>(output, Math.Max(capacity, 0))));
 
+    [UnmanagedCallersOnly(EntryPoint = "glp_traffic_bodies", CallConvs = [typeof(CallConvCdecl)])]
+    public static int TrafficBodies(nint session, NativeTrafficBody* output, int capacity) =>
+        Guarded(() => NativeApi.TrafficBodies(Resolve(session), new Span<NativeTrafficBody>(output, Math.Max(capacity, 0))));
+
     [UnmanagedCallersOnly(EntryPoint = "glp_train", CallConvs = [typeof(CallConvCdecl)])]
     public static int Train(nint session, NativeBody* output, int capacity) =>
         Guarded(() => NativeApi.Train(Resolve(session), new Span<NativeBody>(output, Math.Max(capacity, 0))));

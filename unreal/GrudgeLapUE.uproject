@@ -39,6 +39,16 @@
 			"Enabled": true
 		},
 		{
+			"Name": "StreamlineDLSSG",
+			"Enabled": true,
+			"Optional": true
+		},
+		{
+			"Name": "StreamlineReflex",
+			"Enabled": true,
+			"Optional": true
+		},
+		{
 			"Name": "XInputDevice",
 			"Enabled": true
 		},

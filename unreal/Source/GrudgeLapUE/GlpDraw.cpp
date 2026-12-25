@@ -24,6 +24,12 @@ namespace
 
 	// Slate sizes fonts in points at 96 dots per inch; Godot in pixels.
 	constexpr float PointsPerPixel = 72.f / 96.f;
+
+	/** The shapes' blend: the same colours either way, with their alpha beside them on a canvas that keeps it (AGlpHud::DrawHUD). The text sees to its own. */
+	ESimpleElementBlendMode Blend(const UCanvas* Canvas)
+	{
+		return Canvas->Canvas && Canvas->Canvas->IsWriteDestinationAlphaSet() ? SE_BLEND_AlphaBlend : SE_BLEND_Translucent;
+	}
 }
 
 FGlpPainter::FGlpPainter(UCanvas* InCanvas, float InScale, const FVector2D& InOrigin)
@@ -49,7 +55,7 @@ FVector2D FGlpPainter::Size() const
 void FGlpPainter::Rect(float X, float Y, float W, float H, const FLinearColor& Colour) const
 {
 	FCanvasTileItem Item(Map(FVector2D(X, Y)), FVector2D(W, H) * Scale, Colour);
-	Item.BlendMode = SE_BLEND_Translucent;
+	Item.BlendMode = Blend(Canvas);
 	Canvas->DrawItem(Item);
 }
 
@@ -73,7 +79,7 @@ void FGlpPainter::Circle(const FVector2D& Centre, float Radius, const FLinearCol
 {
 	const int32 Sides = FMath::Clamp(FMath::RoundToInt(Radius * Scale * 0.6f), 16, 96);
 	FCanvasNGonItem Item(Map(Centre), FVector2D(Radius * Scale), Sides, Colour);
-	Item.BlendMode = SE_BLEND_Translucent;
+	Item.BlendMode = Blend(Canvas);
 	Canvas->DrawItem(Item);
 }
 
@@ -101,7 +107,7 @@ void FGlpPainter::Arc(const FVector2D& Centre, float Radius, float From, float T
 		Triangles.Add(Second);
 	}
 	FCanvasTriangleItem Item(Triangles, GWhiteTexture);
-	Item.BlendMode = SE_BLEND_Translucent;
+	Item.BlendMode = Blend(Canvas);
 	Canvas->DrawItem(Item);
 }
 
@@ -109,7 +115,7 @@ void FGlpPainter::Triangle(const FVector2D& A, const FVector2D& B, const FVector
 {
 	FCanvasTriangleItem Item(Map(A), Map(B), Map(C), GWhiteTexture);
 	Item.SetColor(Colour);
-	Item.BlendMode = SE_BLEND_Translucent;
+	Item.BlendMode = Blend(Canvas);
 	Canvas->DrawItem(Item);
 }
 
@@ -157,7 +163,7 @@ void FGlpPainter::Shade(float X, float Y, float W, float H, int32 Columns, int32
 		}
 	}
 	FCanvasTriangleItem Item(Triangles, GWhiteTexture);
-	Item.BlendMode = SE_BLEND_Translucent;
+	Item.BlendMode = Blend(Canvas);
 	Canvas->DrawItem(Item);
 }
 

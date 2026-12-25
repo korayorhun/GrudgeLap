@@ -54,6 +54,7 @@ car.material("C_Belt", "cloth_a", 0.040, fuzz=0.1)
 car.material("C_Cap", "plain", (0.74, 0.74, 0.73), rough=0.38, lit=(0.05, 0.09, 0.30))
 car.material("C_Needle", "plain", (0.58, 0.050, 0.032), rough=0.42, lit=(0.62, 0.10, 0.06))
 car.material("C_Legend", "plain", (0.62, 0.62, 0.60), rough=0.55, lit=(0.22, 0.03, 0.02))
+car.material("C_Black", "plain", 0.014, rough=1.0, specular=0.06)                    # what must stay black in the sun
 
 O = np.array([0.0, 0.318, 0.210])                              # the dash's own origin: the upper edge of the row of keys in the car's middle
 on = lambda x, y, z: O + (x, y, z)
@@ -907,6 +908,13 @@ def door(s):
     f = frame(c.mean(0), np.cross(c[1] - c[0], c[2] - c[0]) * (1 if np.cross(c[1] - c[0], c[2] - c[0])[0] * s < 0 else -1), (0, 0, 1))
     o = into(f, c)[:, :2]
     car.add(node, panel(Plane(shifted(f, z=0.004), [wave(0.0003, 0.08, 14)]), rounded(ccw(o), 0.008), (), 0.0030, 0.012, 0.010, mat="C_Plastic"), 0.024)
+    # The rear edge of the outside mirror's foot, seen through the window beside that corner: in the sun the old model's plastic stood there like a loose light stick. The same faces once more,
+    # just over them, in a black without sheen.
+    t = car.shell.tri[[car.shell.names[i].startswith("WingMirror.022_PlasticBlack") for i in car.shell.node]]
+    m, n = t.mean(1), np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    t = t[(np.abs(m[:, 0] - s * 0.714) < 0.055) & (np.abs(m[:, 1] - 0.2295) < 0.005) & (n[:, 1] < -0.5 * np.linalg.norm(n, axis=1))]
+    log(f"{node}: {len(t)} faces of the mirror's foot in black")
+    car.add(node, Geo(t.reshape(-1, 3) - (0, 0.0007, 0), np.arange(3 * len(t)).reshape(-1, 3), mat="C_Black").aged(0, 0), 0.024)
 
 
 # --- roof, posts, floor ----------------------------------------------------------------------------------------------------------------------------------------------------------------

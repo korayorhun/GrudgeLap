@@ -11,6 +11,12 @@ public class GrudgeLapUE : ModuleRules
 		// EngineSettings: the project's version (GeneralProjectSettings), which is the game's.
 		PrivateDependencyModuleNames.AddRange(new[] { "AudioMixer", "EngineSettings", "RenderCore", "RHI", "Slate", "SlateCore" });
 
+		// The picture the player looks at while the game starts (0.92, GlpLoading.cpp) is the packaged game's alone.
+		if (!Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new[] { "ImageCore", "MoviePlayer", "UMG" });
+		}
+
 		// NVIDIA's DLSS plugin, when it is installed (README step 4): the game asks it whether the card can run Ray
 		// Reconstruction and switches it on (AGlpGame::BeginPlay). Without the plugin the game builds and runs on TSR.
 		bool dlss = Directory.Exists(Path.Combine(ModuleDirectory, "..", "..", "Plugins", "DLSS"));
@@ -19,6 +25,14 @@ public class GrudgeLapUE : ModuleRules
 			PrivateDependencyModuleNames.Add("DLSSBlueprint");
 		}
 		PrivateDefinitions.Add("WITH_GLP_DLSS=" + (dlss ? "1" : "0"));
+		// NVIDIA's frame generation and Reflex (0.92), when their three plugins are installed (README step 4): asked, switched
+		// and counted in GlpFrameGen. Without them the menu has no line for it.
+		bool frameGen = Directory.Exists(Path.Combine(ModuleDirectory, "..", "..", "Plugins", "StreamlineDLSSG"));
+		if (frameGen)
+		{
+			PrivateDependencyModuleNames.AddRange(new[] { "StreamlineBlueprint", "StreamlineDLSSGBlueprint", "StreamlineReflexBlueprint" });
+		}
+		PrivateDefinitions.Add("WITH_GLP_FRAMEGEN=" + (frameGen ? "1" : "0"));
 		// The engine's Ogg Vorbis decoder: the player's replay tune is kept as replay.ogg by the Godot version (GlpAudio).
 		PrivateDependencyModuleNames.AddRange(new[] { "AudioExtensions", "VorbisAudioDecoder" });
 		// FSoundQualityInfo, which the decoder fills in, is declared in TargetPlatform's Interfaces/IAudioFormat.h (a header only).

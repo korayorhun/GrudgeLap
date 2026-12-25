@@ -61,9 +61,18 @@ bool GlpWindscreen::Hazy(const FVector3f& SunInView, float Share, bool bWasHazy)
 	return Glare(SunInView, Share) > 0.01f || (bWasHazy && Share > 0.f && SunInView.GetSafeNormal().Z > 0.62f);
 }
 
-TStaticArray<GlpWindscreen::FBlade, 2> GlpWindscreen::Blades(int32 Catalogue)
+TStaticArray<GlpWindscreen::FBlade, 2> GlpWindscreen::Blades(int32 Catalogue, bool bModelled)
 {
 	TStaticArray<FBlade, 2> Pair;
+	if (Catalogue == 0 && bModelled)
+	{
+		// cabin_flat12.py's two: the driver's lies along the foot of the glass to the left and swings up through 80 degrees, the other rests half way up to the
+		// right-hand pillar and goes through 40. The places are the spindles' in the model, measured from GLP.Cowl on the shader's plane; the reach is the
+		// blades' with their scale in the level (cars.py, WIPERS) and three hundredths more: the driver's clears the glass to four degrees over the horizon.
+		Pair[0] = FBlade{ FVector2f(-0.015f, -0.185f), -0.813f, 1.70f, 0.32f, false };
+		Pair[1] = FBlade{ FVector2f(0.080f, -0.194f), 0.745f, 1.26f, 0.56f, false };
+		return Pair;
+	}
 	if (Catalogue == 0)
 	{
 		// The Testarossa's one long blade: it rests along the foot of the glass and swings over to the driver's pillar.
@@ -95,6 +104,7 @@ int32 GlpWindscreen::SelfTest(TArray<FString>& Failures)
 	Check(!Wipers.bOn && Wipers.Clock == 0.0 && !Wipers.Sweeping(), TEXT("the wipers stand in the dry"));
 	Wipers.Step(1.f, 0.25f);
 	Check(Wipers.bOn && FMath::IsNearlyEqual(Wipers.Clock, 0.25, 1e-6) && Wipers.Sweeping(), TEXT("the rain starts them with a sweep"));
+	Check(Wipers.Swept() > 0.05f && Wipers.Swept() < 0.95f, TEXT("a blade on its way stands between rest and top"));
 	Check(FMath::IsNearlyEqual(Wipers.Period, FGlpWipers::Sweep), TEXT("a downpour's sweeps follow one another"));
 	for (int32 i = 0; i < 40; i++)
 	{

@@ -75,9 +75,9 @@ Nothing else has to be installed and Windows has nothing to ask: the Visual C++ 
 the game, and the game opens no network port, so the firewall stays quiet. The package is not code-signed yet, so SmartScreen may say "unrecognized app": *More info → Run
 anyway*. Scoop and winget packages wait for the 1.0 release.
 
-Needs 64-bit Windows 10 or 11 and a DirectX 12 graphics card with Shader Model 6. A card with ray tracing gets
-ray-traced reflections and shadows; an NVIDIA RTX card gets DLSS and DLSS Ray Reconstruction; any other card is
-upscaled by the engine's own TSR.
+Needs 64-bit Windows 10 or 11 and a DirectX 12 graphics card with Shader Model 6.6 (the graphics built into Intel's processors is not enough). A card with ray tracing gets
+ray-traced reflections and shadows; an NVIDIA RTX card gets DLSS and DLSS Ray Reconstruction, one of the
+40 or 50 series also DLSS Frame Generation (off until chosen in the menu, then on from the next start); any other card is upscaled by the engine's own TSR.
 
 One copy runs per computer: starting it again brings the running game to the front. The settings, the high scores,
 the best laps and the updater's log are kept in `%LOCALAPPDATA%\GrudgeLap`; the first start takes over what an earlier
@@ -119,7 +119,7 @@ again.
 | C | the camera: the driver's seat, behind the car, the film view (remembered) |
 | U | km/h / mph (remembered) |
 | Down / S (title screen) | the showroom: choose the car by sight, and its paint |
-| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
+| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, DLSS frame generation, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
 | F5 | new game |
 | F6 | the frame rate under the clock (remembered) |
 | F9 | attract mode (the scripted driver drives) |

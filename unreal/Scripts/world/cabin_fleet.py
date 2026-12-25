@@ -19,7 +19,7 @@ car.drop(node="^mesh_(Body|DoorFL|DoorFR|DoorRL|DoorRR|SteeringWheel|Gauge_[A-Za
 car.drop(node="^mesh_Body_mat_rubber_0$", low=(-0.80, -1.75, -0.40), high=(0.80, 0.42, 0.69))
 car.drop(node="^mesh_(Body|DoorFL|DoorFR|DoorRL|DoorRR)_mat_body_0$", material="GLP_Lining", low=(-0.90, -1.2, 0.10), high=(0.90, 0.51, 0.76))
 
-car.seat(eye=(-0.36, -0.53, 0.44), fov=54, drop=0.0)
+car.seat(eye=(-0.36, -0.53, 0.475), fov=54, drop=0.6)                     # the rim stands 5.7 degrees under the eye: the road is open from 11.5 m on the level (fleet/work/fit.py)
 BACK_, UP_ = -0.050, 0.045                                                # the wheel stands so much nearer and higher than the old one: its rim hid the upper third of the dials
 
 MOCHA, ALMOND = (0.046, 0.036, 0.029), (0.375, 0.285, 0.200)
@@ -121,7 +121,6 @@ def dash():
     car.add("Cabin_Dash", smooth_box(flat.like(P=flat.P - unit(n) * 0.0014)), 0.2)
     car.add("Cabin_Dash", take(514, 647, mat="C_Top", shift=2), 0.04)
     car.add("Cabin_Dash", take(549, mat="C_Small", k=3), 0.03)
-    car.add("Cabin_Dash", take(551, mat="C_Small", k=2, shift=1), 0.03)
     car.add("Cabin_Dash", take(535, 536, 635, 636, mat="C_Small"))
     # The strip under it: walnut, and the vents' satin frames with black inside.
     g = pictured(car, old, 331, mat="C_Burl")
@@ -243,13 +242,18 @@ def switches():
 
 
 # --- the instruments ------------------------------------------------------------------------------------------------------------------------------------------------------------
-D = frame((-0.3600, 0.2952, 0.2774), (0, -1, 0))
-LEFT, MID, RIGHT = (-0.1422, -0.0204), (-0.0024, 0.0), (0.1425, -0.0204)
+# The faces lean back by TILT degrees and stand 5 mm lower than the old upright ones: the driver looks down on them by ten to fourteen degrees, and along the old level tubes he saw their lips instead
+# of the figures at the top.
+FACE_Y, FACE_Z, TILT = 0.2952, 0.2774, 10.0
+D = frame((-0.3600, FACE_Y, FACE_Z - 0.0050), (0, -1, math.tan(math.radians(TILT))))
+IN_ = 0.0180                                                              # the outer dials stand so much nearer to the middle one than the old ones, whose 4, 5 and 1/2 were behind the rim
+LEFT, MID, RIGHT = (-0.1422 + IN_, -0.0204), (-0.0024, 0.0), (0.1425 - IN_, -0.0204)
 SPEED, REVS, FUEL, WATER = swing(0, 260, -122, 122), swing(0, 6, -120, 120), swing(0, 1, -122, -58), swing(40, 120, 122, 58)
 
 
-def tube(c, r):
-    """An instrument's tube on the old one's place, cut off slantwise like it: black inside and outside, on its rounded mouth a fine bright ring. r: where it stands on the dial's face."""
+def tube(c, r, x, y):
+    """An instrument's tube, cut off slantwise like the old one (part c) and a quarter shorter, square to the leaning face: black inside and outside, on its rounded mouth a fine bright ring.
+    r: where it stands on the dial's face; x, y: its middle there."""
     v = old.V[np.unique(old.T[old.comp == c])]
     old.used[c] = True
     m = 0.5 * (v.min(0) + v.max(0))
@@ -259,16 +263,42 @@ def tube(c, r):
     low = np.array([(a[k][v[k, 1].argmin()], v[k, 1].min()) for k in bins if k.sum() > 6])
     c0, c1, c2 = np.linalg.lstsq(np.stack([np.ones(len(low)), np.cos(low[:, 0]), np.sin(low[:, 0])], 1), low[:, 1], rcond=None)[0]
     t = np.linspace(0, 2 * math.pi, 145)[:-1]
-    crest = c0 + c1 * np.cos(t) + c2 * np.sin(t)
+    long = 0.75 * (FACE_Y - (c0 + c1 * np.cos(t) + c2 * np.sin(t)))                                       # how far the mouth stands before the face
     W = 0.096 * R
-    ring = lambda q, y: np.stack([m[0] + q * np.sin(t), np.broadcast_to(y, t.shape), m[2] + q * np.cos(t)], 1)
-    rows = [ring(r, D[1, 3] + 0.0008), ring(R - W, crest + 0.0100), ring(R - 0.92 * W, crest + 0.0052), ring(R - 0.72 * W, crest + 0.0015), ring(R - 0.58 * W, crest + 0.0003), ring(R - 0.45 * W, crest),
-            ring(R - 0.32 * W, crest + 0.0004), ring(R - 0.20 * W, crest + 0.0016), ring(R - 0.06 * W, crest + 0.0052), ring(R, crest + 0.0100), ring(R, v[:, 1].max())]
-    parts = [strip(np.stack(rows[i:j + 1]), True, mat=mat) for i, j, mat in ((0, 4, "C_Small"), (4, 6, "C_Satin"), (6, 10, "C_Small"))]
+    ring = lambda q, z: np.stack([x + q * np.sin(t), y + q * np.cos(t), np.broadcast_to(z, t.shape)], 1)
+    rows = [ring(r, -0.0008), ring(R - W, long - 0.0100), ring(R - 0.92 * W, long - 0.0052), ring(R - 0.72 * W, long - 0.0015), ring(R - 0.58 * W, long - 0.0003), ring(R - 0.45 * W, long),
+            ring(R - 0.32 * W, long - 0.0004), ring(R - 0.20 * W, long - 0.0016), ring(R - 0.06 * W, long - 0.0052), ring(R, long - 0.0100), ring(R, FACE_Y - v[:, 1].max())]
+    parts = [strip(np.stack(rows[i:j + 1]), True, mat=mat).at(D) for i, j, mat in ((0, 4, "C_Small"), (4, 6, "C_Satin"), (6, 10, "C_Small"))]
     if parts[1].normals()[2].reshape(-1, 3)[:, 1].mean() > 0:
         parts = [g.flip() for g in parts]
     car.add("Cabin_Dash", smooth_box(Geo.join(parts)), 0.03)
-    log(f"tube {c}: radius {R:.4f}, crest {c0:.4f} {c1:+.4f} cos {c2:+.4f} sin")
+    log(f"tube {c}: radius {R:.4f}, inside {R - W:.4f}, mouth {long.min() * 1000:.0f} to {long.max() * 1000:.0f} mm before the face")
+    return R - 0.5 * W
+
+
+def binnacle(tubes):
+    """The black face round the tubes: the old one's outline (part 551), its openings where the tubes stand now (each ends within its tube's wall). tubes: (x, y, radius) on the dials' face."""
+    PLATE = 0.2632
+    t = old.T[old.comp == 551]
+    old.used[551] = True
+    e = old.V[np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])][..., [0, 2]] - (D[0, 3], FACE_Z)
+    p, w = e[:, 0], e[:, 1] - e[:, 0]
+    o = []
+    for q in np.linspace(0, 2 * math.pi, 181)[:-1]:                                                         # the farthest edge along every ray from the middle
+        d = np.array([math.sin(q), math.cos(q)])
+        cross = d[0] * w[:, 1] - d[1] * w[:, 0]
+        ok = np.abs(cross) > 1e-9
+        far, at = (p[ok, 0] * w[ok, 1] - p[ok, 1] * w[ok, 0]) / cross[ok], (p[ok, 0] * d[1] - p[ok, 1] * d[0]) / cross[ok]
+        o.append(d * far[(at > -1e-6) & (at < 1 + 1e-6) & (far > 0)].max())
+    o = np.array(o)
+    o = evenly(o if area2(o) > 0 else o[::-1], 0.008, True)
+    o = offset(o, 0.0010)
+    S = frame((D[0, 3], PLATE, FACE_Z), (0, -1, 0))
+    holes = []
+    for x, y, r in tubes:
+        c = into(S, (D @ np.array([x, y, 0, 1.0]))[:3] + D[:3, 2] * ((D[:3, 3] + D[:3, 1] * y)[1] - PLATE) / -D[1, 2])          # where the tube's axis meets the plate
+        holes.append(Hole(circle(r, 96, c[0], c[1]) if TILT < 1 else circle(1.0, 96) * (r, r / math.cos(math.radians(TILT))) + c[:2], 0.004, 0.0004))
+    car.add("Cabin_Dash", panel(Plane(S), o, holes, 0.0006, 0.006, 0.012, mat="C_Small").shift_uv(0.137, 0.081), 0.03)
 
 
 def dials():
@@ -286,7 +316,7 @@ def dials():
     x, y = RIGHT
     d.disc(x, y, 0.0510, BACK).arc(x, y, 0.0470, 0, 360, 0.0056, RING).arc(x, y, 0.0440, 0, 360, 0.0004, "#77777a").arc(x, y, 0.0428, REVS(4.8), REVS(6.0), 0.0018, "#c81f17")
     d.ticks(x, y, 0.0449, 0.0498, REVS(np.arange(0, 7)), 0.00130, DARK).ticks(x, y, 0.0458, 0.0498, REVS(np.arange(0.5, 6, 1)), 0.00090, DARK).ticks(x, y, 0.0472, 0.0498, REVS([v / 10 for v in range(61) if v % 5]), 0.00034, DARK)
-    d.figures(x, y, 0.0360, range(0, 7), REVS, 0.0072, INK, font, squeeze=0.9)
+    d.figures(x, y, 0.0347, range(0, 7), REVS, 0.0072, INK, font, squeeze=0.9)
     d.words("x1000", x, y - 0.0168, 0.0031, INK, font).line([(x - 0.0065, y - 0.0201), (x + 0.0065, y - 0.0201)], 0.0003, INK).words("min", x, y - 0.0234, 0.0031, INK, font)
     x, y = LEFT
     d.disc(x, y, 0.0510, BACK).arc(x, y, 0.0470, 0, 360, 0.0056, RING).arc(x, y, 0.0440, 0, 360, 0.0004, "#77777a")
@@ -299,9 +329,11 @@ def dials():
     d.icon("fuel", x - 0.0115, y + 0.0265, 0.0074, INK).icon("temp", x + 0.0115, y + 0.0265, 0.0074, INK)
     d.done(lit=0.9)
     # The faces in their tubes: black walls, a fine bright ring at each mouth.
+    tubes = []
     for (x, y), r, c in ((LEFT, 0.0502, 346), (MID, 0.0690, 352), (RIGHT, 0.0502, 358)):
         car.add("Cabin_Dash", d.face(circle(r, 120, x, y)).at(D), 0.02)
-        tube(c, r)
+        tubes.append((x, y, tube(c, r, x, y)))
+    binnacle(tubes)
     hand = needle(0.0440, 0.0110, 0.0021, 0.0010, 0.0009, 0.0068, 0.0040, 0.0030, mat="C_Hand", hub_mat="C_Small")
     second = needle(0.0440, 0.0110, 0.0021, 0.0010, 0.0009, 0.0, 0.0, 0.0018, mat="C_Hand")
     car.needle("speed_kmh", shifted(D, *MID), plate(np.array([(-0.0013, 0.0448), (0.0013, 0.0448), (0.0006, 0.0660), (-0.0006, 0.0660)]), 0.0010, 0.0002, step=0.004, mat="C_Hand").move(z=0.0036).aged(0, 0), table(SPEED, 0, 260))

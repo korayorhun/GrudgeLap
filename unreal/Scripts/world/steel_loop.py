@@ -251,6 +251,9 @@ MAST = [mast("MastA", 19.4, 2.85, FWD, 0), mast("MastB", -19.4, 14.65, -FWD, 1)]
 
 
 # ---- guys ------------------------------------------------------------------------------------------------------------------------------------
+LINES = []                               # the guys as lines for the level (built.py steel): from, to, the sag in the middle, the radius; metres in the world
+
+
 def guy(top, u, w, seed, r=0.0127):
     """Wire rope to a block in the earth: thimble and clips at both ends, a turnbuckle, the yellow sleeve that keeps cattle and cars off."""
     A.group = "Guys"; c = place(u, w); g = ground(c); c[1] = g; d = unit(top - c); h = unit(d * (1, 0, 1)); y = foot(c, 1.0, 1.25, 0.20, seed, np.cross(h, UP), 0.6, group="Guys"); A.group = "Guys"; e = np.array([c[0], y, c[2]]); side = np.cross(h, UP); A.add(plate(rect(0.30, 0.34), 0.022, e + UP * 0.012, side, h, 0.002), "W_Steel_Galv", OLD, 0.30); A.bolts([e + UP * 0.023 + side * a * 0.11 + h * b * 0.13 for a in (-1, 1) for b in (-1, 1)], UP, 0.024, "W_Steel_Galv", OLD, nut=True, bleed=0.0, wear=0.5); A.rust([e + side * a * 0.13 + h * b * 0.15 for a in (-1, 1) for b in (-1, 1)], 0.8, 0.04, 0.4)
@@ -260,6 +263,7 @@ def guy(top, u, w, seed, r=0.0127):
     for a, b, rr in ((0.09, 0.34, 0.013), (0.48, 0.74, 0.013), (0.19, 0.25, 0.034), (0.57, 0.63, 0.034), (0.09, 0.115, 0.026)): A.add(tube(q(a), q(b), rr, 10, 0.1, True), "W_Steel_Galv", OLD, 0.15)
     t = np.linspace(0, 2 * np.pi, 21); A.add(pipe(q(0.80) + d * (0.055 * np.cos(t))[:, None] + side * (0.034 * np.sin(t))[:, None], 0.010, 8), "W_Steel_Galv", OLD, 0.15); L = np.linalg.norm(top - eye); a, b = q(0.86), top - d * 0.30; sag = 0.0045 * L; f = lambda k: a + (b - a) * k - UP * 4 * sag * k * (1 - k); m = 7.0 / np.linalg.norm(b - a); O = np.array([f(k) for k in np.linspace(0, m, 180)])
     A.add(rope_on(O, r), "W_Steel_Galv", (0.62, 0.60, 0.56), 0.10); O = np.array([f(k) for k in np.linspace(m, 1, 60)]); A.add(pipe(O, r * 0.95, 8), "W_Steel_Galv", (0.62, 0.60, 0.56), 0.10); up = np.cross(side, d); tail = [f(k) + up * (0.030 if i else 0.012) for i, k in enumerate(np.linspace(0.004, 0.05, 6))]; A.add(pipe(np.array(tail), r, 8), "W_Steel_Galv", (0.62, 0.60, 0.56), 0.10)
+    LINES.append([*(a + ORIGIN).tolist(), *(b + ORIGIN).tolist(), float(sag), r])
     for k in (0.006, 0.013, 0.020):
         c_ = f(k) + up * 0.015; A.add(plate(rect(0.032, 0.052), 0.030, c_ - up * 0.024, side, d, 0.003, 0), "W_Steel_Galv", OLD, 0.12); t = np.linspace(0, np.pi, 9); u_ = c_ + side * (0.021 * np.cos(t))[:, None] + up * (0.018 + 0.020 * np.sin(t))[:, None]; A.add(pipe(np.concatenate([[u_[0] - up * 0.062], u_, [u_[-1] - up * 0.062]]), 0.006, 6), "W_Steel_Galv", OLD, 0.12)
     s0, s1 = 0.045, 0.045 + 2.44 / np.linalg.norm(b - a); O = np.array([f(k) + up * 0.012 for k in np.linspace(s0, s1, 14)]); A.add(pipe(O, 0.036, 14), "W_Steel_Paint", (0.88, 0.62, 0.09), 0.0); A.add(tube(b, top, 0.015, 8, 0.2, True), "W_Steel_Galv", OLD, 0.2); A.rust([top], 0.6, 0.04, 1.0)
@@ -272,6 +276,8 @@ for k, (u, w) in enumerate(((31.0, -7.5), (22.5, -17.0))): guy(place(19.4, 2.85,
 for k, (u, w) in enumerate(((-31.0, 25.0), (-22.5, 34.5))): guy(place(-19.4, 14.65, 23.6) + (-FWD if k == 0 else RIGHT) * 0.66, u, w, 530 + k)
 
 if __name__ == "__main__":
+    json.dump(LINES, open(os.path.join(OUT, "ropes_loop.json"), "w"))
+    if "ropes" in sys.argv: sys.exit()
     v = np.array([(-60, 0, -60), (60, 0, -60), (60, 0, 60), (-60, 0, 60)], float); X, Z = np.meshgrid(np.linspace(-45, 45, 91), np.linspace(-45, 45, 91)); Y = _G(X + ORIGIN[0], Z + ORIGIN[2]); g = np.stack([X, Y, Z], -1).reshape(-1, 3); i = (np.arange(90)[:, None] * 91 + np.arange(90)).ravel()
     A.finish(ground=(g, np.concatenate([np.stack([i, i + 91, i + 1], 1), np.stack([i + 1, i + 91, i + 92], 1)])), samples=24, ao=(0.25, 3.0), level=lambda x, z: _G(x + ORIGIN[0], z + ORIGIN[2])); print("origin", ORIGIN.tolist(), "grating", SA, SB, "panels", N, "chords from the ground", {k: np.round(v, 2).tolist() for k, v in IN.items()})
     os.makedirs(WORK, exist_ok=True); json.dump({"origin": ORIGIN.tolist()}, open(os.path.join(WORK, "loop.json"), "w"))

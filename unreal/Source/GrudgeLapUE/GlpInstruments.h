@@ -79,6 +79,16 @@ struct FGlpGauges
 	/** A new credit: the trip starts again from zero (the car's own mileage goes on). */
 	void Reset() { Trip = 0.0; }
 
+	/** The clocks' time where the light says so, hours after midnight, going on from there (0.92; until then the computer's own: 22:49 under a noon sun). */
+	void SetClock(float Hours)
+	{
+		if (Hours != ClockSet)
+		{
+			ClockSet = Hours;
+			ClockRun = 0.0;
+		}
+	}
+
 private:
 	struct FPicture
 	{
@@ -90,6 +100,8 @@ private:
 	TMap<FString, FPicture> Pictures;
 	double Trip = 0.0;       // metres since the credit started
 	double Driven = 0.0;     // metres since the game started
+	float ClockSet = 11.4f;  // hours after midnight
+	double ClockRun = 0.0;   // seconds since it was set
 	float Speed = 0.f;       // m/s, as the needle shows it
 	float Rpm = 0.f;
 	float Oil = 0.f;         // bar

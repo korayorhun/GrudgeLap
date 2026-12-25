@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define GLP_ABI_VERSION 10
+#define GLP_ABI_VERSION 11
 
 typedef intptr_t glp_session; /* 0 is no session */
 typedef intptr_t glp_engine;  /* 0 is no engine voice */
@@ -23,6 +23,7 @@ typedef intptr_t glp_engine;  /* 0 is no engine voice */
 /* glp_create flags */
 #define GLP_TRAFFIC 1 /* the drones of the original: five cars ahead, three oncoming */
 #define GLP_SPEED_ROUTE 2 /* the attract-mode driver takes the speed route (past the level crossing), not the stunt route */
+#define GLP_HEAVY_TRAFFIC 4 /* ABI 11, with GLP_TRAFFIC: one drone ahead is a tipper truck and one oncoming a school bus (glp_traffic_bodies) */
 /* The credit's weather (ABI 7): bits 4-5 hold a GLP_WEATHER_* value (0, dry, when left out); GLP_RANDOM_WEATHER has the core
  * draw one as the Godot version does (dry 55 %, overcast 20 %, wet 12 %, rain 13 %). */
 #define GLP_WEATHER_SHIFT 4
@@ -69,6 +70,19 @@ enum { GLP_KNOCK_SOLID, GLP_KNOCK_DRONE, GLP_KNOCK_COW, GLP_KNOCK_LANDING, GLP_K
 enum { GLP_PROP_BARN, GLP_PROP_HOUSE, GLP_PROP_SHOP, GLP_PROP_HUT, GLP_PROP_TREE, GLP_PROP_COW, GLP_PROP_SIGN,
        GLP_PROP_SIGNPOST, GLP_PROP_TOWER, GLP_PROP_BARRIER, GLP_PROP_TRAIN, GLP_PROP_FLOWERS, GLP_PROP_FIELD,
        GLP_PROP_GATE, GLP_PROP_CROSSBUCK, GLP_PROP_PUMP, GLP_PROP_PIER };
+
+/* TrafficKind: what a drone is (ABI 11). */
+enum { GLP_DRONE_CAR, GLP_DRONE_TRUCK, GLP_DRONE_BUS };
+
+/* ABI 11: a drone's kind and size, the same for the whole session. */
+typedef struct glp_traffic_body
+{
+    int32_t kind;       /* GLP_DRONE_* */
+    float half_length;  /* m, from the middle of its length, where its pose is */
+    float half_width;
+    float height;       /* m over the road */
+    float wheel_radius; /* m, rolling */
+} glp_traffic_body;
 
 /* A quaternion is x, y, z, w in simulation space throughout. */
 typedef struct glp_state
@@ -209,6 +223,8 @@ int32_t glp_get_state(glp_session session, glp_state* out);
 int32_t glp_message(glp_session session, char* buffer, int32_t capacity);
 /* These fill up to capacity entries and return how many there are (call with 0 to count). */
 int32_t glp_traffic(glp_session session, glp_body* out, int32_t capacity);
+/* ABI 11: entry i is what glp_traffic's entry i is. */
+int32_t glp_traffic_bodies(glp_session session, glp_traffic_body* out, int32_t capacity);
 int32_t glp_train(glp_session session, glp_body* out, int32_t capacity);
 int32_t glp_props(glp_session session, glp_prop* out, int32_t capacity);
 /* ABI 6: the cows as they stand now (they are shoved, stagger and trot off). */

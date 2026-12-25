@@ -15,7 +15,7 @@ car.drop(node=r"^(Object_(14|8|6|10|4|12)|Seat_Object_16|RearViewMirror)$")
 
 car.material("C_Hide", "leather_fine", 0.031, rough=1.05)
 car.material("C_Tan", "leather_fine", (0.300, 0.135, 0.058))
-car.material("C_Suede", "alcantara", 0.036)
+car.material("C_Nap", "alcantara", 0.080, fuzz=0.55)                            # roof and pillars: charcoal in the photographs, but at 0.036 they were a black hole over the road (as in the v8)
 car.material("C_Wheel", "leather_wheel", 0.030)
 car.material("C_Spoke", "carbon", 0.62, rough=0.85)
 car.material("C_Thread", "thread", (0.52, 0.36, 0.20))
@@ -643,7 +643,7 @@ def pillars():
     sa = we - t * np.clip(wide, 0.060, 0.112)[:, None]
     sa, we = even_out(y, sa), even_out(y, we)
     skin, door_, _ = pillar_trim(y, sa, we, 0.026, 0.010, 0.022)
-    trim = skin.lifted(wave(0.0005, 0.16, 6)).sheet(0.012, "C_Suede")
+    trim = skin.lifted(wave(0.0005, 0.16, 6)).sheet(0.012, "C_Nap")
     rubber = pipe(spline(door_ + (0.004, 0, 0.0005), 0.012), 0.0062, 10, mat="C_Rubber")
     dark = shade(skin, 0.0015)
     car.add("Cabin_Roof", trim + mirrored(trim) + rubber + mirrored(rubber), 0.022)
@@ -659,7 +659,7 @@ def quarter():
     for z_, y_, gap in ((np.linspace(0.170, 0.505, 18), np.linspace(-0.244, -0.454, 11), 0.012), (np.linspace(0.450, 0.512, 6), np.linspace(-0.175, -0.300, 8), 0.010)):      # the second: the window's upper rear corner
         G = np.stack(np.meshgrid(z_, y_, indexing="ij"), -1)
         s_ = car.shell.lining(np.concatenate([np.full(G.shape[:2] + (1,), 0.20), G[..., 1:], G[..., :1]], -1), (1, 0, 0), gap, "all", 0.75, 8, toward=(0, -0.35, 0.35))
-        g.append(s_.sheet(mat="C_Suede", u=np.linspace(0, s_.U, 13), v=np.linspace(0, s_.V, 9)))
+        g.append(s_.sheet(mat="C_Nap", u=np.linspace(0, s_.U, 13), v=np.linspace(0, s_.V, 9)))
     g = Geo.join(g)
     yy, zz = np.linspace(-0.235, -0.445, 5), np.linspace(-0.340, 0.250, 9)      # and the door's post under it, dark
     jamb = strip(np.array([[(0.812, y, z) for z in zz] for y in yy]), mat="C_Trim")
@@ -674,8 +674,8 @@ HEAD = np.array([(0.0, 0.482), (0.10, 0.478), (0.20, 0.470), (0.30, 0.459), (0.4
 def roof():
     lining_ = roof_lining(car, 0.500, -0.44, 0.34)
     o = rect(0.002, 0.002, lining_.U - 0.002, lining_.V - 0.002, 0.004)
-    car.add("Cabin_Roof", panel(lining_.lifted(wave(0.0006, 0.2, 12)), o, (), 0.0015, 0.004, 0.022, mat="C_Suede"), 0.03)
-    slim_header(car, HEAD, 0.578)
+    car.add("Cabin_Roof", panel(lining_.lifted(wave(0.0006, 0.2, 12)), o, (), 0.0015, 0.004, 0.022, mat="C_Nap"), 0.03)
+    slim_header(car, HEAD, 0.578, mat="C_Nap")
 
 
 def base_border():
@@ -885,4 +885,4 @@ if only is None or want("look"):
     car.slice(y=0.40, name="new_y", low=(-1.0, -0.50), high=(0.1, 0.60))
 keep_in(car)
 car.drop(node=r"^ScreenInnerBand$", low=(-0.9, -0.9, 0.0), high=(0.9, 0.474, 0.9))     # the old windscreen's black band where the new header stands (last: the scans above need it)
-car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")
+car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.9}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")

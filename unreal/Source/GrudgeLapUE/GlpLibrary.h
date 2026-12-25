@@ -41,6 +41,7 @@ public:
 	decltype(&glp_get_state) GetState = nullptr;
 	decltype(&glp_message) MessageText = nullptr;
 	decltype(&glp_traffic) Traffic = nullptr;
+	decltype(&glp_traffic_bodies) TrafficBodies = nullptr;
 	decltype(&glp_train) Train = nullptr;
 	decltype(&glp_cows) Cows = nullptr;
 	decltype(&glp_props) Props = nullptr;

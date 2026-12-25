@@ -100,7 +100,7 @@ def texture_array(package, name, textures, kind, limit=0):
     picture: they stay whole in the card's memory."""
     folder = f"{GAME}/{package}/Textures"
     path = f"{folder}/{name}"
-    key = "|".join([f"mips-stay-{limit}"] + [str(eal.get_metadata_tag(t, "GlpSource")) for t in textures])
+    key = "|".join([f"mips-stay2-{limit}"] + [str(eal.get_metadata_tag(t, "GlpSource")) for t in textures])
     if eal.does_asset_exist(path):
         made = eal.load_asset(path)
         if eal.get_metadata_tag(made, "GlpSource") == key:
@@ -109,7 +109,8 @@ def texture_array(package, name, textures, kind, limit=0):
     else:
         made = tools.create_asset(name, folder, unreal.Texture2DArray, unreal.Texture2DArrayFactory())
     compression, srgb, _ = KIND[kind]
-    made.set_editor_property("source_textures", textures)
+    # The same textures with new pictures in them are no change to the engine, which then keeps the old slices (0.91.0 shipped the road and the ground's maps of 0.90 so): it is told anyway.
+    made.set_editor_property("source_textures", textures, unreal.PropertyAccessChangeNotifyMode.ALWAYS)
     made.set_editor_property("compression_settings", compression)
     made.set_editor_property("srgb", srgb)
     made.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
@@ -415,16 +416,16 @@ def quaternion(yaw, nx, nz):
     return unreal.Quat(x * c + y * s, y * c - x * s, w * s, w * c)
 
 
-def transforms(rows, tilt=1.0, scale=1.0, sink=0.0, wide=False):
+def transforms(rows, tilt=1.0, scale=1.0, sink=0.0, wide=False, broad=0.0):
     """Scatter rows (x east, height, z south, yaw, scale, normal x, normal z, tint, variant), metres, as Unreal transforms. wide: the scale is the height
-    alone and a patch keeps its width, so that low grass closes up as high grass does."""
+    alone and a patch keeps its width, so that low grass closes up as high grass does. broad: how much wider than high a tree may be, by a number drawn from its turn."""
     made = []
     for x, h, z, yaw, size, nx, nz, _, _ in rows:
         t = unreal.Transform()
         t.translation = unreal.Vector(x * 100.0, z * 100.0, (h - sink) * 100.0)
         t.rotation = quaternion(yaw, nx * tilt, nz * tilt)
         size *= scale
-        across = max(size, 0.96) if wide else size
+        across = max(size, 0.96) if wide else size * (1.0 - 0.125 * broad + broad * ((yaw * 7.3) % 1.0))
         t.scale3d = unreal.Vector(across, across, size)
         made.append(t)
     return made

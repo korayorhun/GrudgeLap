@@ -118,6 +118,17 @@ public unsafe struct NativeBody
     public int Colour;
 }
 
+/// <summary>glp_traffic_body: what a drone is and its size (ABI 11).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeTrafficBody
+{
+    public int Kind;
+    public float HalfLength;
+    public float HalfWidth;
+    public float Height;
+    public float WheelRadius;
+}
+
 /// <summary>glp_prop: a roadside object of the track.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeProp

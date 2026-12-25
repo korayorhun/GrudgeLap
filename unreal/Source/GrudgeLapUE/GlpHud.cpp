@@ -207,22 +207,24 @@ namespace
 	}
 }
 
-void FGlpFrameRate::Frame(double Now)
+void FGlpFrameRate::Frame(double Now, int32 Pictures)
 {
 	if (Since < 0.0 || Now < Since)
 	{
 		// The first frame, or a clock that stepped back: the count starts here.
 		Since = Now;
-		Frames = 0;
+		Frames = OnScreen = 0;
 		return;
 	}
 	Frames++;
+	OnScreen += Pictures;
 	if (const double Span = Now - Since; Span >= Window)
 	{
 		// By the time that really passed: a window closes on the first frame past its half second, not on the tick.
-		Rate = FMath::RoundToInt32(Frames / Span);
+		Rate = FMath::RoundToInt32(OnScreen / Span);
+		DrawnRate = FMath::RoundToInt32(Frames / Span);
 		Since = Now;
-		Frames = 0;
+		Frames = OnScreen = 0;
 	}
 }
 
@@ -289,6 +291,18 @@ int32 GlpHudLines::SelfTest(TArray<FString>& Failures)
 		Late.Frame(604800.0 + i / 144.0);
 	}
 	Check(Late.Shown() == 144, TEXT("the count is right a week into the clock"));
+	// Generated pictures (0.92): the rate is the screen's, and the game's own beside it.
+	FGlpFrameRate Filled;
+	for (int32 i = 0; i <= 40; i++)
+	{
+		Filled.Frame(50.0 + i / 40.0, 3);
+	}
+	Check(Filled.Shown() == 120 && Filled.Drawn() == 40, TEXT("three pictures for each of forty drawn read 120 and 40"));
+	Check(Late.Drawn() == Late.Shown(), TEXT("without generated pictures the two rates are one"));
+	// The menu at its fullest, on a card that has every line.
+	FGlpMenu Full;
+	Full.Lines.SetNum(static_cast<int32>(EGlpMenuLine::Quit) + 1);
+	Check(Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("the menu with all its lines stands on the screen"));
 
 	// The weather's line: the core's names, nothing on a clear day or for a number it does not know.
 	Check(FCString::Strcmp(WeatherLabel(GLP_WEATHER_OVERCAST), TEXT("OVERCAST")) == 0 && FCString::Strcmp(WeatherLabel(GLP_WEATHER_WET), TEXT("WET ROAD")) == 0
@@ -323,7 +337,7 @@ AGlpGame* AGlpHud::Game()
 void AGlpHud::DrawHUD()
 {
 	Super::DrawHUD();
-	FrameRate.Frame(FPlatformTime::Seconds());
+	FrameRate.Frame(FPlatformTime::Seconds(), GameActor.IsValid() ? GameActor->PicturesShown() : 1);
 	// -GlpNoHud: pictures of the scene alone (the comparisons with the Godot version, whose --no-hud does the same).
 	static const bool bNoHud = FParse::Param(FCommandLine::Get(), TEXT("GlpNoHud"));
 	if (bNoHud)
@@ -335,6 +349,8 @@ void AGlpHud::DrawHUD()
 	{
 		return;
 	}
+	// Frame generation (0.92) tells the HUD, which stands still, from the road by the alpha in the window's picture, and the canvas writes none unless it is asked to.
+	Canvas->Canvas->SetWriteDestinationAlpha(true);
 	const FGlpPainter P(Canvas, FMath::Min(Canvas->ClipX / LayoutWidth, Canvas->ClipY / LayoutHeight));
 	if (G->Showroom().bOpen)
 	{
@@ -380,7 +396,9 @@ void AGlpHud::DrawHUD()
 	}
 
 	// ---- instrument panel at the foot of the screen, except from the driver's seat ---------------------
-	if (!bFilm && !G->InCockpit() && G->InstrumentPanel())
+	// The replay of a crash is a film of what was (T5): no dials in it, as in the Godot version; they would stand at the wreck's last speed.
+	const bool bReplays = G->CrashSeen() && G->CrashSeen()->Replays();
+	if (!bFilm && !bReplays && !G->InCockpit() && G->InstrumentPanel())
 	{
 		const float Width = FMath::Min(Size.X * 0.30f, 480.f);
 		const float Height = Width * UGlpInstruments::PanelHeight / UGlpInstruments::PanelWidth;
@@ -453,7 +471,7 @@ void AGlpHud::DrawHUD()
 	if (G->ShowsFrameRate())
 	{
 		// Dashes for the game's first half second: there is no count yet, and a nought would be a figure.
-		LeftLines.Add({ FrameRate.Shown() > 0 ? FString::Printf(TEXT("%d FPS"), FrameRate.Shown()) : FString(TEXT("-- FPS")), FGlpPainter::Srgb(0.7f, 0.9f, 0.7f) });
+		LeftLines.Add({ FrameRate.Shown() <= 0 ? FString(TEXT("-- FPS")) : FrameRate.Drawn() < FrameRate.Shown() ? FString::Printf(TEXT("%d FPS   %d DRAWN"), FrameRate.Shown(), FrameRate.Drawn()) : FString::Printf(TEXT("%d FPS"), FrameRate.Shown()), FGlpPainter::Srgb(0.7f, 0.9f, 0.7f) });
 	}
 	if (const TCHAR* Weather = GlpHudLines::WeatherLabel(S.weather); *Weather)
 	{
@@ -528,7 +546,8 @@ void AGlpHud::DrawHUD()
 		const FLinearColor Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f);
 		auto Centred = [&](const FString& Text, float Y, float FontSize, const FLinearColor& Colour) { P.Text(Text, 0.f, Y, EAlign::Centre, Size.X, FontSize, Colour); };
 		const float PanelY = Size.Y * 0.22f;
-		P.Rect(Size.X * 0.5f - 440.f, PanelY, 880.f, 474.f, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, 0.8f));
+		// A line longer when it says how the picture was set for this card (the first start alone).
+		P.Rect(Size.X * 0.5f - 440.f, PanelY, 880.f, G->PictureNotice().IsEmpty() ? 474.f : 502.f, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, 0.8f));
 		const float Y = PanelY + 70.f;
 		Centred(TEXT("GRUDGELAP"), Y, 58.f, White);
 		Centred(FString::Printf(TEXT("<   %s   >"), *G->CarName()), Y + 62.f, 28.f, White);
@@ -564,6 +583,10 @@ void AGlpHud::DrawHUD()
 		else
 		{
 			Centred(FString::Printf(TEXT("v%s   %s"), *G->Version(), *Notice), Y + 370.f, 15.f, G->UpdatePhase() == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+		}
+		if (!G->PictureNotice().IsEmpty())
+		{
+			Centred(G->PictureNotice(), Y + 416.f, 14.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
 		}
 		// The engine's and NVIDIA's credits, as their licences ask of a product's splash or credits (0.76; THIRD_PARTY.md).
 		Centred(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), Y + 394.f, 13.f, FGlpPainter::Srgb(0.55f, 0.58f, 0.62f));
@@ -627,8 +650,19 @@ void AGlpHud::DrawHUD()
 	if (S.phase == GLP_PHASE_DRIVING && G->DrivingSeconds() < 20.f)
 	{
 		const float Y = Size.Y - 8.f;
-		P.Text(FString::Printf(TEXT("arrows/WASD drive   E/Q or 1-%d gears   N neutral   shift = clutch   ENTER key   SPACE abort/skip   C camera   U units   ESC menu"), S.forward_gears),
-			20.f, Y, EAlign::Left, Size.X - 40.f, 13.f, FGlpPainter::Srgb(0.9f, 0.9f, 0.9f, 0.9f), true);
+		const FString Drive = FString::Printf(TEXT("arrows/WASD drive   E/Q or 1-%d gears   N neutral   shift = clutch"), S.forward_gears);
+		const FString Rest = TEXT("ENTER key   SPACE abort/skip   C camera   U units   ESC menu");
+		const FLinearColor Colour = FGlpPainter::Srgb(0.9f, 0.9f, 0.9f, 0.9f);
+		if (bFilm || G->InCockpit())
+		{
+			P.Text(Drive + TEXT("   ") + Rest, 20.f, Y, EAlign::Left, Size.X - 40.f, 13.f, Colour, true);
+		}
+		else
+		{
+			// Two lines, clear of the dials in the middle (0.92; one ran right through the speedometer's foot).
+			P.Text(Drive, 20.f, Y - 19.f, EAlign::Left, 560.f, 13.f, Colour, true);
+			P.Text(Rest, 20.f, Y, EAlign::Left, 560.f, 13.f, Colour, true);
+		}
 	}
 
 	// ---- the Esc menu, over everything (0.78; Hud.DrawMenu's measures) -------------------------------------
@@ -649,7 +683,7 @@ void AGlpHud::DrawHUD()
 			{
 				P.Rect(Corner.X + FGlpMenu::Margin, Top, FGlpMenu::Width - 2.f * FGlpMenu::Margin, FGlpMenu::LineHeight, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.16f));
 			}
-			P.Text(Menu.Lines[i].Text, Corner.X + FGlpMenu::Margin + 20.f, Top + 29.f, EAlign::Left, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f, 24.f, bCurrent ? Gold : Grey);
+			P.Text(Menu.Lines[i].Text, Corner.X + FGlpMenu::Margin + 20.f, Top + FGlpMenu::LineHeight * 0.5f + 9.f, EAlign::Left, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f, 24.f, bCurrent ? Gold : Grey);
 		}
 		const float Under = Corner.Y + FGlpMenu::LineTop + Menu.Lines.Num() * FGlpMenu::LinePitch;
 		P.Text(Menu.Note, Corner.X + 20.f, Under + 30.f, EAlign::Centre, FGlpMenu::Width - 40.f, 15.f, Menu.bNoteWarns ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));

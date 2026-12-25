@@ -21,9 +21,29 @@ car.drop(node="Object_8$", low=(-0.665, 0.28, 0.236), high=(0.690, 0.64, 0.345))
 car.drop(node="Object_8$", low=(-0.640, -0.62, 0.236), high=(0.665, -0.12, 0.515))
 car.drop(node="Object_8$", low=(-0.120, 0.02, 0.580), high=(0.145, 0.125, 0.692))
 car.drop(node="Object_9$")
+# The old trim of the front pillars stood 31 to 40 mm into the cabin; the new one had to go over it and hid 14.6 degrees of the road. The boxes hold its 343 triangles and no other of that node,
+# to which the window frames, the cowl and the wipers belong.
+OLD_TRIM = (
+    ((-0.5108, 0.0560, 0.6340), (-0.4973, 0.0938, 0.6673)), ((-0.5219, 0.0908, 0.6096), (-0.5148, 0.1386, 0.6448)), ((-0.5719, 0.0742, 0.5805), (-0.5275, 0.1893, 0.6186)),
+    ((-0.5688, 0.2548, 0.4974), (-0.5599, 0.2906, 0.5480)), ((-0.5809, 0.2501, 0.4895), (-0.5731, 0.3330, 0.5182)), ((-0.5823, 0.1431, 0.5082), (-0.5376, 0.2365, 0.5772)),
+    ((-0.5916, 0.1779, 0.4874), (-0.5871, 0.3508, 0.5427)), ((-0.6009, 0.2094, 0.4927), (-0.5974, 0.2443, 0.5196)), ((-0.6332, 0.4570, 0.3690), (-0.6210, 0.5082, 0.3974)),
+    ((-0.6390, 0.5181, 0.3541), (-0.6337, 0.5403, 0.3578)), ((-0.6908, 0.4596, 0.2405), (-0.6658, 0.5130, 0.3119)), ((-0.7031, 0.4777, 0.2683), (-0.6940, 0.4891, 0.2899)),
+    ((-0.6784, 0.4201, 0.3224), (-0.6079, 0.4488, 0.4265)), ((-0.6055, 0.3724, 0.4094), (-0.5940, 0.4033, 0.4717)), ((-0.6659, 0.3736, 0.3535), (-0.6075, 0.4158, 0.4398)),
+    ((-0.6329, 0.2546, 0.3965), (-0.5776, 0.3688, 0.4848)), ((-0.6426, 0.3434, 0.4131), (-0.6424, 0.3436, 0.4133)), ((-0.5015, 0.0348, 0.6514), (-0.4859, 0.0467, 0.6873)),
+    ((-0.5527, 0.0351, 0.6234), (-0.5214, 0.0547, 0.6318)), ((-0.5438, -0.0761, 0.6429), (-0.4497, 0.0348, 0.6912)), ((0.6899, 0.5083, 0.2405), (0.7023, 0.5130, 0.2578)),
+    ((0.6585, 0.5181, 0.3541), (0.6638, 0.5403, 0.3578)), ((0.7081, 0.4829, 0.2604), (0.7291, 0.4954, 0.2817)), ((0.6578, 0.4988, 0.2478), (0.6999, 0.5082, 0.3737)),
+    ((0.6411, 0.4486, 0.2897), (0.7202, 0.4825, 0.4053)), ((0.5469, 0.0742, 0.5805), (0.5979, 0.1893, 0.6186)), ((0.5354, 0.0566, 0.6169), (0.5464, 0.1386, 0.6448)),
+    ((0.5222, 0.0560, 0.6463), (0.5336, 0.0938, 0.6673)), ((0.5753, 0.2355, 0.5206), (0.5923, 0.2906, 0.5581)), ((0.5628, 0.1431, 0.5303), (0.6176, 0.2226, 0.5772)),
+    ((0.6166, 0.2094, 0.4927), (0.6269, 0.2443, 0.5196)), ((0.5933, 0.2183, 0.4895), (0.6057, 0.3330, 0.5182)), ((0.6327, 0.3686, 0.3535), (0.6919, 0.4408, 0.4265)),
+    ((0.6193, 0.3765, 0.4094), (0.6325, 0.4158, 0.4588)), ((0.6188, 0.3647, 0.4392), (0.6191, 0.3726, 0.4717)), ((0.6119, 0.3434, 0.4021), (0.6686, 0.3567, 0.4876)),
+    ((0.6483, 0.2795, 0.4257), (0.6589, 0.3281, 0.4652)), ((0.6028, 0.2546, 0.4209), (0.6406, 0.3394, 0.4848)), ((0.5120, -0.0761, 0.6514), (0.5631, 0.0467, 0.6860)),
+    ((0.4749, -0.0630, 0.6790), (0.5110, 0.0363, 0.6912)), ((0.5382, -0.0050, 0.6234), (0.5787, 0.0547, 0.6493)),
+)
+for low_, high_ in OLD_TRIM:
+    car.drop(node="^Object_8$", low=low_, high=high_)
 car.seat(eye=(X, -0.262, 0.506))
 
-car.material("C_Skin", "plastic_coarse", (0.040, 0.041, 0.043), rough=1.03)
+car.material("C_Skin", "plastic_coarse", (0.034, 0.035, 0.037), rough=1.03)
 car.material("C_Hard", "plastic_fine", (0.036, 0.037, 0.039), rough=1.08, bump=0.6)
 car.material("C_Small", "plastic_fine", 0.032, rough=0.95, bump=0.35)
 car.material("C_Tunnel", "plastic_fine", 0.031, rough=1.2, bump=0.5)
@@ -31,6 +51,7 @@ car.material("C_Mask", "plastic_fine", (0.105, 0.107, 0.111), rough=0.98, bump=0
 car.material("C_Strip", "metal_satin", (0.36, 0.365, 0.37), rough=1.0, metal=0)
 car.material("C_Light", "plastic_coarse", (0.285, 0.283, 0.270), rough=1.02)
 car.material("C_LightFine", "plastic_fine", (0.330, 0.328, 0.315), rough=1.06, bump=0.6)
+car.material("C_Post", "plastic_fine", (0.165, 0.164, 0.157), rough=1.06, bump=0.6)     # the pillars: in photographs a middle grey between the light lining and the dark dash
 car.material("C_Wheel", "leather_wheel", (0.034, 0.035, 0.037), rough=1.0)
 car.material("C_Pad", "plastic_coarse", (0.034, 0.035, 0.037), rough=1.03, bump=0.8)
 car.material("C_Cloth", "cloth_a", (0.205, 0.212, 0.222))
@@ -392,7 +413,18 @@ def door():
     net = circle(0.0830, 72) + net_at
     pocket = shape([(0.210, -0.120), (0.150, -0.215), (-0.500, -0.225), (-0.510, -0.110), (0.050, -0.080)], 0.030)
     holes = [Hole(cloth, 0.009, 0.0030, floor="C_Dark"), Hole(hold, 0.017, 0.0015, floor="C_Dark"), Hole(arm, 0.009, 0.0015, floor="C_Dark"), Hole(net, 0.009, 0.0015, floor="C_Dark"), Hole(pocket, 0.030, 0.0060, floor="C_Tunnel", wall="C_LightFine")]
-    made = panel(s.lifted(wave(0.0006, 0.2, 41)), rect(e0, 0.001, e1, s.V - 0.001, 0.004), holes, 0.0030, 0.008, 0.013, mat="C_Light")
+    # The roll under the window is a strip of its own in black, as the corner panel and the dash it runs on to: in the door's light grey the corner looked put together from white boards.
+    joint = np.array([find(y, BELT(y) - 0.036, -0.650) for y in np.linspace(0.490, -0.588, 45)])
+    joint = joint[np.argsort(joint[:, 0])]
+    joint[:, 1] = np.polyval(np.polyfit(joint[:, 0], joint[:, 1], 2), joint[:, 0])      # one easy line: the skin's own corners left a notch in it
+    joint = np.r_[[(e0, joint[0, 1])], joint[(joint[:, 0] > e0 + 0.004) & (joint[:, 0] < e1 - 0.004)], [(e1, joint[-1, 1])]]
+    window, foot_ = sorted((0.001, s.V - 0.001), key=lambda v: abs(v - find(0.0, BELT(0.0) + 0.006, -0.670)[1]))
+    gap = 0.0011 * (1 if window < foot_ else -1)
+    roll = ccw(np.r_[[(e0, window), (e1, window)], (joint - (0, gap))[::-1]])
+    made = panel(s.lifted(Lift(lambda uv: np.full(len(uv), 0.0012)), wave(0.0004, 0.2, 45)), rounded(roll, 0.0025, True, 3), (), 0.0026, 0.008, 0.012, mat="C_Hard")
+    made += panel(s.lifted(wave(0.0006, 0.2, 41)), rounded(ccw(np.r_[joint + (0, gap), [(e1, foot_), (e0, foot_)]]), 0.0025, True, 3), holes, 0.0026, 0.008, 0.013, mat="C_Light")
+    # Behind the joint lies felt, not the door's painted steel.
+    made += panel(s.lifted(Lift(lambda uv: np.full(len(uv), -0.0045))), ccw(np.r_[joint - (0, 0.006), (joint + (0, 0.006))[::-1]]), (), 0.0004, 0.001, 0.014, mat="C_Dark")
     made += panel(s.lifted(pad(cloth, 0.0032, 0.014), wave(0.0008, 0.12, 42)), offset(cloth, -0.0008), (), 0.0030, 0.006, 0.012, mat="C_Insert")
     # The handle: a dark dish with a silver lever.
     dish = Lift(lambda uv: -0.0120 * smooth(1.25 - np.hypot((uv[:, 0] - hold[:, 0].mean()) / 0.040, (uv[:, 1] - hold[:, 1].mean()) / 0.030)))
@@ -420,7 +452,7 @@ def door():
     face = lambda y, z: -0.6915 + 0.382 * (z - 0.300) - 0.038 * (y - 0.290)
     sail = loft([[(face(y, z), y - lean * 0.157 * (z - 0.260), z) for z in np.linspace(0.226, top_, 6)]
                  for y, top_, lean in ((0.2895, 0.4560, 1.0), (0.330, 0.4210, 0.8), (0.380, 0.3760, 0.6), (0.430, 0.3340, 0.4), (0.480, 0.2900, 0.2), (0.520, 0.2540, 0.0))], 0, 0.010, (0, 0, 0.35)).lifted(wave(0.0004, 0.1, 44))
-    made += panel(sail, sail.whole(0.001, 0.003), (), 0.0030, 0.014, 0.010, mat="C_LightFine")
+    made += panel(sail, sail.whole(0.001, 0.003), (), 0.0030, 0.014, 0.010, mat="C_Hard")
     return made
 
 
@@ -432,8 +464,8 @@ WX, WZ = [-0.458, -0.468, -0.480, -0.497, -0.512, -0.527, -0.543, -0.559, -0.575
 
 
 def post():
-    """The old trim stands 32 to 46 mm into the cabin over the line from the windscreen to the side window; this one follows it 7 mm further in. Its foot runs on down into the joint between the dash's end
-    and the door: cut off above it, it ended there in the air."""
+    """A slim trim over the line from the windscreen to the side window (the old one, which stood far into the cabin, is gone: OLD_TRIM). Its foot runs steeply down through the dash's skin, so that the
+    pillar grows out of the dashboard; cut off above it, or led on under the windscreen, it ended there as a lump of its own."""
     rows = []
     for y in np.arange(0.585, -0.090, -0.0475):
         gx, gz = float(np.interp(y, WY, WX)), float(np.interp(y, WY, WZ))
@@ -447,13 +479,13 @@ def post():
         n = np.array([-t[1], t[0]])
         n = n if n[0] > 0 else -n
         at = lambda a, h: np.array([gx, gz]) + t * a + n * h
-        ridge = at(float(np.interp(y, [0.015, 0.205, 0.395, 0.585], [0.060, 0.068, 0.084, 0.092])), float(np.interp(y, [-0.08, -0.050, -0.012, 0.03, 0.205, 0.395, 0.585], [0.012, 0.018, 0.032, 0.036, 0.046, 0.051, 0.055])))
-        a, b, c = at(0.014, 0.022), at(wide - 0.006, 0.016), at(wide + 0.004, 0.004)
+        ridge = at(float(np.interp(y, [0.015, 0.205, 0.395, 0.585], [0.060, 0.068, 0.084, 0.092])), float(np.interp(y, [-0.08, -0.050, -0.012, 0.03, 0.205, 0.395, 0.585], [0.012, 0.015, 0.019, 0.021, 0.022, 0.023, 0.022])))
+        a, b, c = at(0.014, 0.014), at(wide - 0.006, 0.013), at(wide + 0.004, 0.004)
         rows.append([(gx + lip, y, g - 0.0045), (a[0], y, a[1]), (ridge[0], y, ridge[1]), (b[0], y, b[1]), (c[0], y, c[1])])
     first = np.array(rows[0])
-    for y, sink, out in ((0.606, 0.014, 0.001), (0.626, 0.042, 0.004), (0.643, 0.082, 0.009), (0.655, 0.125, 0.015)):
+    for y, sink, out in ((0.598, 0.020, 0.001), (0.607, 0.052, 0.002), (0.613, 0.095, 0.004), (0.617, 0.145, 0.006)):
         rows.insert(0, [tuple(q) for q in np.c_[first[:, 0] - out, np.full(5, y), first[:, 2] - sink]])
-    return pillar(rows, "C_LightFine", [np.array(r[4]) for r in rows if r[4][1] < 0.310], radii=(0, 0.012, 0.030, 0.008, 0), toward=(-0.1, -0.3, 0.3))
+    return pillar(rows, "C_Post", [np.array(r[4]) for r in rows if r[4][1] < 0.310], radii=(0, 0.012, 0.030, 0.008, 0), toward=(-0.1, -0.3, 0.3))
 
 
 def roof():

@@ -10,6 +10,7 @@ Import/Cars/parts/<key>.glb   the new cabin in the car's frame: metres, x right,
   Steering          the steering wheel: its origin the hub, its local y (Blender: z) the column's axis out of the wheel's face towards the driver, x to the right
   Needle_<gauge>    a needle: its origin the spindle, its local z (Blender: -y) out of the face towards the driver, y up the face; modelled at the first mark of its scale
   Live_<name>       a quad whose picture the game draws, texture coordinates 0 to 1, its local z towards the driver
+  Wiper_<side>      a wiper of the windscreen (Wiper_L, Wiper_R): its origin the spindle, its local z (Blender: -y) the axis it turns about, out of the glass, y up the glass; parked
   Mirror            the rear-view mirror's glass: its origin the glass's middle, its local z towards the driver; one mesh of the material GLP_MirrorGlass in the glass's own
                     outline, texture coordinates 0 to 1 across its box (u to the driver's right, v down)
   Eye               optional: the driver's eyes, when they must stand elsewhere than in the old model
@@ -32,7 +33,7 @@ import numpy as np  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 MODELS = os.path.join(ROOT, "game", "assets", "models")
 CARS = os.path.join(ROOT, "unreal", "Import", "Cars")
-TOPS = ("Cabin_", "Needle_", "Live_", "Body_")
+TOPS = ("Cabin_", "Needle_", "Live_", "Wiper_", "Body_")
 
 
 def middles(doc, blob, primitive, world):
@@ -75,6 +76,9 @@ def drop(doc, blob, rules):
                 if "box" in rule:
                     low, high = np.array(rule["box"], float)
                     hit &= ((middle >= low) & (middle <= high)).all(axis=1)
+                if "beyond" in rule:
+                    axle = worlds[next(k for k in worlds if doc["nodes"][k].get("name") == next(n for n in up if re.fullmatch(r"Wheel\d", n)))][:3, 3]
+                    hit &= np.hypot(middle[:, 1] - axle[1], middle[:, 2] - axle[2]) > rule["beyond"]
                 if "keep_box" in rule:
                     low, high = np.array(rule["keep_box"], float)
                     hit &= ~((middle >= low) & (middle <= high)).all(axis=1)
@@ -97,12 +101,14 @@ def drop(doc, blob, rules):
 
 # Wheels that a model has set wrongly (settle_wheels). inward: metres towards the car's middle, front and rear, for tyres that stood three to five centimetres out of their
 # arches (negative: for wheels sunk deep into them); lock: degrees by which the front wheels were modelled turned: straight ahead they pointed to one side, and rolling they
-# wobbled; calipers: what hangs on the body beside the two front wheels, left and right, and turns back with them.
+# wobbled; calipers: what hangs on the body beside the two front wheels, left and right, and turns back with them; axle: how far a wheel's middle lies from the axle it was hung
+# on (the estate's tyres are cut into several meshes, and the axle was set in the middle of one of them): the axle goes there, the wheel stays.
 WHEELS = {
     "v8": dict(inward=(-0.008, -0.008), lock=20.0, calipers=("Object_21", "Object_33")),
     "hothatch": dict(inward=(0.037, 0.044)),
     "turbohatch": dict(inward=(0.056, 0.051)),
     "458": dict(inward=(0.018, 0.024)),
+    "estate": dict(axle={1: (0.0, -0.0048, -0.0003), 2: (0.0081, 0.0, 0.0), 3: (-0.0069, 0.0, 0.0)}),
 }
 
 
@@ -122,8 +128,10 @@ def settle_wheels(key, doc):
             turn[:3, :3] = [[c, 0, s], [0, 1, 0], [-s, 0, c]]
             turn[:3, 3] = at - turn[:3, :3] @ at
         slide = np.eye(4)
-        slide[0, 3] = -np.sign(at[0]) * said["inward"][n // 2]
-        moves[hub] = slide
+        slide[0, 3] = -np.sign(at[0]) * said.get("inward", (0.0, 0.0))[n // 2]
+        axle = np.eye(4)
+        axle[:3, 3] = said.get("axle", {}).get(n, (0.0, 0.0, 0.0))
+        moves[hub] = slide @ axle
         for i in doc["nodes"][hub].get("children", []):
             moves[i] = slide @ turn
         if n < 2 and "calipers" in said:
@@ -140,7 +148,7 @@ def settle_wheels(key, doc):
 
 def outside(key, doc, blob):
     """Import/Cars/outside/<key>.glb and .json (car_outside.py: number plates, exhausts, tyres): their rules drop the old parts ("wheels": true: on the wheels alone,
-    "triangles": a part of exactly so many); a top node Wheel<n>_<what> hangs on that wheel, any other on the body."""
+    "triangles": a part of exactly so many, "beyond": farther than so many metres from the axle); a top node Wheel<n>_<what> hangs on that wheel, any other on the body."""
     path = os.path.join(CARS, "outside", key)
     if not os.path.exists(path + ".glb"):
         return

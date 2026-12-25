@@ -110,15 +110,20 @@ public sealed partial class RaceSession
             for (var i = 0; i < Traffic.Cars.Count; i++)
             {
                 var drone = Traffic.Cars[i];
+                var body = drone.Body;
                 var d = drone.Position - car.Position;
-                if (d.LengthSquared() > 49f || MathF.Abs(Vector3.Dot(d, car.Up)) > 1.6f) continue;
-                var plan = Footprint.Of(drone.Position, drone.Forward, Traffic.HalfLength, Traffic.HalfLength, Traffic.HalfWidth);
+                // Out of reach (7 m between two cars' middles, as much more as a truck or a bus is larger), or on a deck over
+                // the car, or below it by more than its roof: a bus is hit from a height that clears a car.
+                var near = 7f + (body.HalfLength - Traffic.HalfLength) + (body.HalfWidth - Traffic.HalfWidth);
+                var over = Vector3.Dot(d, car.Up);
+                if (d.LengthSquared() > near * near || over > 1.6f || over < -1.6f - (body.Height - TrafficBody.Car.Height)) continue;
+                var plan = Footprint.Of(drone.Position, drone.Forward, body.HalfLength, body.HalfLength, body.HalfWidth);
                 if (!Plan().Overlaps(plan, out var normal, out var depth, out var at)) continue;
                 // A side-swipe at a closing speed no car survives (0.35): the overlap's normal is the shallow sideways axis
                 // of a corner clip, so the 200 km/h of an oncoming drone counted as a 30 km/h knock and the car drove on.
                 if ((car.Velocity - drone.Forward * drone.Speed).Length() > 2.5f * Options.ImpactCrashSpeed) return CrashReason.HitTraffic;
                 // The drone keeps to its lane: the car takes all of the overlap, the drone only the change of speed.
-                if (Knock(normal, depth, at, drone.Forward * drone.Speed, 1f / Traffic.Mass, 1f, Options.ImpactCrashSpeed, KnockKind.Drone, i, out var onDrone, out _))
+                if (Knock(normal, depth, at, drone.Forward * drone.Speed, 1f / body.Mass, 1f, Options.ImpactCrashSpeed, KnockKind.Drone, i, out var onDrone, out _))
                 {
                     Traffic.Knock(drone, onDrone);
                     return CrashReason.HitTraffic;

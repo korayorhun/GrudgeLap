@@ -7,8 +7,9 @@ cars get hit, more on the roof), nothing else about it changed: the same surface
 first knock on and moves their vertices. What is a piece of its own on the outside of the model (a mirror, a bumper, a lamp, the number plate) becomes a mesh of its own, so
 that a blow can take it off; so does every pane.
 
-Meshes, all in the car's own frame (metres, x right, y up, z back): "front" (the shell ahead of the windscreen's foot), "rest", "part_<n>" (what may come off, the largest first), "pane_<kind>" (screen, rear, left, right: one mesh
-a side) and "lens_<n>".
+Meshes, all in the car's own frame (metres, x right, y up, z back): "front" (the shell ahead of the windscreen's foot), "bonnet" (cut out along its shut lines, so that it can stand up in a
+fold of its own), "innards" (what is seen under it, crash_innards.py), "rest", "part_<n>" (what may come off, the largest first), "pane_<kind>" (screen, rear, left, right: one mesh a side),
+"lens_front" and "lens_rear" (the lamps' glass).
 """
 import glob
 import os
@@ -22,11 +23,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import glb
+from crash_innards import innards
 from prepare_car_model import load, world_matrices
 from prepare_model_car import read_accessor
 
 IMPORT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import")
 FIELDS = ("position", "normal", "uv0", "uv1", "colour")
+# The bonnet's shut lines, read off each car from above: half its width at the front edge and at the rear, where those edges lie (z).
+BONNETS = {"hothatch": (0.61, 0.63, -1.41, -0.68), "flat12": (0.38, 0.38, -2.26, -1.32), "v8": (0.36, 0.60, -2.22, -1.48), "five": (0.66, 0.66, -1.58, -0.66), "turbohatch": (0.60, 0.62, -1.68, -0.74), "saloon": (0.65, 0.68, -1.68, -0.76),
+           "estate": (0.62, 0.64, -1.62, -0.72), "fleet": (0.52, 0.74, -1.78, -0.70), "458": (0.42, 0.66, -2.22, -1.42), "brz": (0.46, 0.68, -1.86, -0.86), "clio": (0.52, 0.66, -1.50, -0.78)}
 
 
 def read(doc, blob, name, root):
@@ -107,13 +112,12 @@ def loose(low, high, area, box):
 
 
 def length_wanted(middle, box):
-    """How long an edge may stay: 2.5 cm in the front metre and a half, the tail and the flanks, 5 cm on the roof and underneath."""
-    nose, tail = box[0][2], box[1][2]
-    end = np.minimum(middle[:, 2] - nose, (tail - middle[:, 2]) * 1.25)
-    fine = np.clip((end - 1.2) / 0.4, 0.0, 1.0)
-    flank = np.clip((np.abs(middle[:, 0]) - (box[1][0] - 0.30)) / 0.1, 0.0, 1.0)
+    """How long an edge may stay: 2.5 cm in the front metre, 4 cm at the tail and on the flanks, 8 cm on the roof and in the middle, more underneath. By the place alone: neighbours share it."""
+    ahead = np.clip((middle[:, 2] - box[0][2] - 1.15) / 0.35, 0.0, 1.0)
+    before = np.clip((box[1][2] - middle[:, 2] - 0.7) / 0.3, 0.0, 1.0)
+    flank = np.clip((np.abs(middle[:, 0]) - (box[1][0] - 0.25)) / 0.1, 0.0, 1.0)
     low = np.clip((-0.30 - middle[:, 1]) / 0.05, 0.0, 1.0)
-    return 0.025 + 0.025 * fine * (1.0 - flank) + 0.03 * low
+    return 0.025 * (1.0 - ahead) + ahead * (0.04 + 0.04 * before * (1.0 - flank)) + 0.05 * low
 
 
 def finer(p, box):
@@ -157,6 +161,90 @@ def finer(p, box):
     return p
 
 
+def cut(p, normal, offset):
+    """The primitive with the triangles that lie across a plane divided along it."""
+    side = p["position"] @ np.asarray(normal, float) - offset
+    side[np.abs(side) < 1e-5] = 0.0
+    t = p["index"]
+    v = side[t]
+    across = (v.min(1) < 0) & (v.max(1) > 0)
+    if not across.any():
+        return p
+    p, c = dict(p), t[across]
+    pairs = np.sort(np.concatenate([c[:, [0, 1]], c[:, [1, 2]], c[:, [2, 0]]]), axis=1)
+    edges, which = np.unique(pairs, axis=0, return_inverse=True)
+    a, b = side[edges[:, 0]], side[edges[:, 1]]
+    split = a * b < 0
+    fresh = np.full(len(edges), -1)
+    fresh[split] = len(p["position"]) + np.arange(split.sum())
+    share = (a[split] / (a[split] - b[split]))[:, None]
+    for key in FIELDS:
+        if p[key] is not None:
+            made = p[key][edges[split, 0]] * (1 - share) + p[key][edges[split, 1]] * share
+            if key == "normal":
+                made /= np.maximum(np.linalg.norm(made, axis=1, keepdims=True), 1e-9)
+            p[key] = np.concatenate([p[key], made.astype(p[key].dtype)])
+    m = fresh[which.ravel().reshape(3, -1).T]
+    out = [t[~across]]
+    for k in range(3):
+        turn = [k, (k + 1) % 3, (k + 2) % 3]
+        two = (m[:, turn[0]] >= 0) & (m[:, turn[2]] >= 0)
+        a, b, c0 = c[two][:, turn].T
+        x, y = m[two, turn[0]], m[two, turn[2]]
+        out += [np.stack(q, 1) for q in ((a, x, y), (x, b, c0), (x, c0, y))]
+        one = (m[:, turn[0]] >= 0) & (m[:, turn[1]] < 0) & (m[:, turn[2]] < 0)
+        a, b, c0 = c[one][:, turn].T
+        x = m[one, turn[0]]
+        out += [np.stack((a, x, c0), 1), np.stack((x, b, c0), 1)]
+    p["index"] = np.concatenate(out)
+    return p
+
+
+def bonnet(front, lines):
+    """The shell ahead of the windscreen without its bonnet, the bonnet with an underside of its own, and how high it stands (a function of z)."""
+    ahead, behind, start, end = lines
+    slope = (behind - ahead) / (end - start)
+    for normal, offset in (((1, 0, -slope), ahead - slope * start), ((-1, 0, -slope), ahead - slope * start), ((0, 0, 1), start), ((0, 0, 1), end)):
+        front = [cut(p, normal, offset) for p in front]
+    middle = [p["position"][p["index"]].mean(1) for p in front]
+    up = [p["normal"][p["index"]].mean(1)[:, 1] for p in front]
+    # Only the uppermost sheet: its height is looked up in a grid of 5 cm.
+    inside = [(np.abs(m[:, 0]) < ahead + slope * (m[:, 2] - start)) & (m[:, 2] > start) & (m[:, 2] < end) & (n > 0.3) for m, n in zip(middle, up)]
+    shape = (64, 64)
+    cell = lambda m: (np.clip(((m[:, 0] + 1.6) / 0.05).astype(int), 0, 63), np.clip(((m[:, 2] - start) / 0.05).astype(int), 0, 63))
+    highest = np.full(shape, -9.0)
+    for m, i in zip(middle, inside):
+        np.maximum.at(highest, cell(m[i]), m[i, 1])
+    top = [i & (m[:, 1] > highest[cell(m)] - 0.05) for m, i in zip(middle, inside)]
+    left = [take(p, ~t) for p, t in zip(front, top) if (~t).any()]
+    lid = [take(p, t) for p, t in zip(front, top) if t.any()]
+    # The underside: the same sheet turned over, eight millimetres down but for its rim.
+    under = {"position": np.concatenate([p["position"] for p in lid]), "normal": -np.concatenate([p["normal"] for p in lid])}
+    begin = np.cumsum([0] + [len(p["position"]) for p in lid])
+    index = np.concatenate([p["index"] + o for p, o in zip(lid, begin)])
+    _, same = np.unique(np.round(under["position"] / 2e-4).astype(np.int64), axis=0, return_inverse=True)
+    same = same.ravel()
+    edges, times = np.unique(np.sort(np.concatenate([same[index][:, [0, 1]], same[index][:, [1, 2]], same[index][:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+    rim = np.isin(same, edges[times == 1])
+    under["position"] = under["position"] + under["normal"] * np.where(rim, 0.0, 0.008)[:, None]
+    ribs = 0.030 + 0.018 * (np.sin(under["position"][:, 0] * 21.0) * np.sin(under["position"][:, 2] * 17.0) > 0.2)
+    lid.append({**under, "uv0": np.zeros((len(ribs), 2), np.float32), "uv1": None, "colour": np.c_[np.repeat(ribs[:, None], 3, 1), np.zeros(len(ribs))].astype(np.float32), "index": index[:, ::-1], "material": "Crash_Innards"})
+    # The seal along its rear edge: the sheet comes up ahead of the bulkhead, and from the seat daylight would show in the gap between the two.
+    rear = np.concatenate([p["position"] for p in lid[:-1]])
+    rear = rear[rear[:, 2] > end - 0.05]
+    xs = np.linspace(rear[:, 0].min() + 0.01, rear[:, 0].max() - 0.01, 41)
+    ys = np.array([rear[np.argsort(np.abs(rear[:, 0] - x))[:8], 1].max() for x in xs])
+    downs = np.array([0.004, 0.045, 0.09, 0.14])
+    seal = np.stack([np.repeat(xs, 4), np.repeat(ys, 4) - np.tile(downs, 41), np.full(164, end - 0.012)], 1).astype(np.float32)
+    q = (np.arange(40)[:, None] * 4 + np.arange(3)).ravel()
+    lid.append({"position": seal, "normal": np.tile(np.float32([[0.0, 0.0, 1.0]]), (164, 1)), "uv0": np.zeros((164, 2), np.float32), "uv1": None, "colour": np.tile(np.float32([[0.013, 0.013, 0.013, 0.0]]), (164, 1)),
+                "index": np.concatenate([np.stack([q, q + 1, q + 5], 1), np.stack([q, q + 5, q + 4], 1)]).astype(index.dtype), "material": "Crash_Innards"})
+    along = np.concatenate([m[t] for m, t in zip(middle, top)])
+    steps = np.linspace(start, end, 12)
+    heights = [np.median(along[np.abs(along[:, 2] - z) < 0.06][:, 1]) if (np.abs(along[:, 2] - z) < 0.06).any() else np.median(along[:, 1]) for z in steps]
+    return left, lid, lambda z: float(np.interp(z, steps, heights))
+
+
 def take(p, triangles):
     """Part of a primitive, its vertices numbered anew."""
     used, index = np.unique(p["index"][triangles], return_inverse=True)
@@ -180,8 +268,14 @@ def panes(low, high, area, box, screen):
     return kinds
 
 
+def model(key):
+    """The car's file: the photographed country's (cars_prepare.py), or for a car that has not been made anew yet the one that build_scene.py imports."""
+    made = os.path.join(IMPORT, "World", "Cars", f"car_{key}.glb")
+    return made if os.path.exists(made) else os.path.join(IMPORT, f"car_{key}.glb")
+
+
 def prepare(key):
-    doc, blob = load(os.path.join(IMPORT, "World", "Cars", f"car_{key}.glb"))
+    doc, blob = load(model(key))
     names = [n.get("name") for n in doc["nodes"]]
     worlds = world_matrices(doc)[0]
     root = np.linalg.inv(worlds[names.index("PlayerCar")])
@@ -229,7 +323,13 @@ def prepare(key):
     cowl = (root @ worlds[names.index("Cowl")])[2, 3] if "Cowl" in names else (root @ worlds[names.index("Eye")])[2, 3] - 0.85
     ahead = lambda p: p["position"][p["index"]][..., 2].mean(1) < cowl + 0.02
     front = [take(p, ahead(p)) for p in rest if ahead(p).any()]
+    lines = BONNETS.get(key, (0.68 * box[1][0], 0.72 * box[1][0], box[0][2] + 0.14, cowl - 0.08))
+    front, lid, height = bonnet(front, lines)
     add("front", front)
+    add("bonnet", lid)
+    under = innards(min(lines[1] + 0.05, box[1][0] - 0.12), box[0][1], box[0][2] + 0.05, cowl - 0.03, height, engine=key not in ("flat12", "v8", "458"))
+    inside(under, front + lid + [take(p, ahead(p)) for p in (fine(take(p, home[piece] >= 0)) for p, piece in zip(body, of) if (home[piece] >= 0).any()) if ahead(p).any()])
+    add("innards", [{**{k: v.astype(np.float32) if k != "index" else v for k, v in under.items()}, "uv0": np.zeros((len(under["position"]), 2), np.float32), "uv1": None, "material": "Crash_Innards"}])
     add("rest", [take(p, ~ahead(p)) for p in rest if (~ahead(p)).any()] + [fine(p) for p in read(doc, blob, "Mdl_Blockers", root)])
     for k in range(len(parts)):
         add(f"part_{k}", [fine(take(p, home[piece] == k)) for p, piece in zip(body, of) if (home[piece] == k).any()])
@@ -237,12 +337,14 @@ def prepare(key):
     glass = read(doc, blob, "Mdl_Glass_Body", root)
     eye = (root @ worlds[names.index("Eye")])[:3, 3]
     of, count = pieces(glass)
-    kinds = panes(*measure(glass, of, count), box, eye[2] + 0.25)
-    for kind in ("screen", "rear", "left", "right", "lens"):
+    sheets = measure(glass, of, count)
+    kinds = panes(*sheets, box, eye[2] + 0.25)
+    kinds = [k if k != "lens" else "lens_front" if sheets[0][q][2] < (box[0][2] + box[1][2]) / 2 else "lens_rear" for q, k in enumerate(kinds)]
+    for kind in ("screen", "rear", "left", "right", "lens_front", "lens_rear"):
         chosen = np.array([k == kind for k in kinds])
         made = [fine(take(p, chosen[piece])) for p, piece in zip(glass, of) if chosen[piece].any()]
         if made:
-            add(f"pane_{kind}" if kind != "lens" else "lens", made)
+            add(kind if kind.startswith("lens") else f"pane_{kind}", made)
     out = os.path.join(IMPORT, "World", "Crash")
     os.makedirs(out, exist_ok=True)
     writer.save(os.path.join(out, f"crash_{key}.glb"))
@@ -251,11 +353,37 @@ def prepare(key):
           f"{', '.join(f'{kinds.count(k)} {k}' for k in sorted(set(kinds)))}", flush=True)
 
 
+def inside(under, shell, margin=0.045):
+    """The engine bay pressed in until all of it stands inside the car's skin as that is seen from above and from ahead: noses are round and low, and the inner wings' corners stood out beside
+    them once they were pushed flat, or through the bonnet before."""
+    cell = 0.04
+    points = [p["position"][p["index"]].astype(float) for p in shell if len(p["index"])]
+    points = np.concatenate([np.concatenate([t.reshape(-1, 3), t.mean(1), (t[:, 0] + t[:, 1]) / 2, (t[:, 1] + t[:, 2]) / 2, (t[:, 2] + t[:, 0]) / 2]) for t in points])
+    p = under["position"]
+    for axes, axis, sign in (((0, 2), 1, -1.0), ((0, 1), 2, 1.0)):      # from above: as high as the skin at most; from ahead: as far forward
+        flat = points[:, axes]
+        low = flat.min(0)
+        size = np.ceil((flat.max(0) - low) / cell).astype(int) + 1
+        skin = np.full(size, np.inf)
+        at = ((flat - low) / cell).astype(int)
+        np.minimum.at(skin, (at[:, 0], at[:, 1]), sign * points[:, axis])
+        while np.isinf(skin).any():      # where nothing stands: what stands beside it
+            wide = np.pad(skin, 1, constant_values=np.inf)
+            near = np.min([wide[:-2, 1:-1], wide[2:, 1:-1], wide[1:-1, :-2], wide[1:-1, 2:]], 0)
+            skin = np.where(np.isinf(skin), near, skin)
+        # The outermost skin within a hand's breadth is a rib or a lamp's rim now and then: the innermost of the neighbours counts.
+        wide = np.pad(skin, 1, mode="edge")
+        skin = np.max([wide[a:a + size[0], b:b + size[1]] for a in range(3) for b in range(3)], 0)
+        at = np.clip(((p[:, axes] - low) / cell).astype(int), 0, size - 1)
+        v = sign * p[:, axis]
+        p[:, axis] = sign * np.maximum(v, np.minimum(skin[at[:, 0], at[:, 1]] + margin, v.max()))
+
+
 def main():
     keys = sys.argv[1:]
     if not keys:
         made = lambda k: os.path.join(IMPORT, "World", "Crash", f"crash_{k}.glb")
-        cars = {os.path.basename(p)[4:-4]: p for p in glob.glob(os.path.join(IMPORT, "World", "Cars", "car_*.glb"))}
+        cars = {k: model(k) for k in sorted({os.path.basename(p)[4:-4] for p in glob.glob(os.path.join(IMPORT, "World", "Cars", "car_*.glb")) + glob.glob(os.path.join(IMPORT, "car_*.glb"))})}
         newest = lambda p: max(os.path.getmtime(p), os.path.getmtime(os.path.abspath(__file__)))
         keys = [k for k, p in cars.items() if not os.path.exists(made(k)) or os.path.getmtime(made(k)) < newest(p)]
     for key in keys:

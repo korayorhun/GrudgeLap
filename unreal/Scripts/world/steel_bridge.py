@@ -16,6 +16,9 @@ mir = lambda pr: (pr[0] * (-1, 1), pr[1] * (-1, 1), pr[2], pr[3]); flip = lambda
 MG, KERB, HEEL = 4.30, (5.50, 5.95), 19.35
 
 
+LINES = []                               # the ropes as lines for the level (built.py steel): from, to, the sag in the middle, the radius; metres in the world
+
+
 def leaf(tag, seed):
     A = Asset("SM_Drawbridge_" + tag, seed); rg = np.random.default_rng(seed + 90); lip, foot = (np.array(p) - ORIGIN * (1, 0, 1) for p in LIPS[tag]); b = unit(foot - lip); LEN = np.linalg.norm(foot - lip); c = unit(np.cross(b, UP)); n = np.cross(c, b); h_ = unit(b * (1, 0, 1)); P = lambda q, lat, h: lip + b * q + c * lat + n * h
     low = lambda q, lat: ground(P(q, lat, 0)); bar = lambda pr, q0, q1, lat, h, **k: sweep(pr, path_frames(np.array([P(q, lat, h) for q in np.linspace(q0, q1, max(2, int(abs(q1 - q0) / k.pop("step", 0.12)) + 1))]), n))          # x of the profile points away from the tower, y up
@@ -175,6 +178,7 @@ def leaf(tag, seed):
 
     def rope(p0, p1, r=0.016, sag=0.004, lay=6.0):
         """A greased wire rope: strands wound where the eye can come near, plain above."""
+        LINES.append([*(p0 + ORIGIN).tolist(), *(p1 + ORIGIN).tolist(), float(sag * np.linalg.norm(p1 - p0)), r])
         L_ = np.linalg.norm(p1 - p0); f = lambda k: p0 + (p1 - p0) * k - UP * (4 * sag * L_ * k * (1 - k)); m = min(lay / L_, 1.0); A.add(rope_on(np.array([f(k) for k in np.linspace(0, m, int(m * L_ / 0.045))]), r), "W_Steel_Galv", ROPE, 0.12); A.add(pipe(np.array([f(k) for k in np.linspace(m, 1, 40)]), r * 0.95, 8), "W_Steel_Galv", ROPE, 0.12) if m < 1 else None
 
     def lug(q, lat, h, to, seed_=0):
@@ -194,6 +198,9 @@ def leaf(tag, seed):
 
 if __name__ == "__main__":
     X, Z = np.meshgrid(np.linspace(-46, 46, 93), np.linspace(-46, 46, 93)); Y = _G(X + ORIGIN[0], Z + ORIGIN[2]); g = np.stack([X, Y, Z], -1).reshape(-1, 3); i = (np.arange(92)[:, None] * 93 + np.arange(92)).ravel(); occ = (g, np.concatenate([np.stack([i, i + 93, i + 1], 1), np.stack([i + 1, i + 93, i + 94], 1)]))
+    if len(sys.argv) < 2 or "ropes" in sys.argv:
+        for k, tag in enumerate(("Near", "Far")): leaf(tag, 11 + 6 * k)
+        json.dump(LINES, open(os.path.join(OUT, "ropes_bridge.json"), "w"))
     for k, tag in enumerate(("Near", "Far")):
         if len(sys.argv) < 2 or tag.lower() in sys.argv[1:]: leaf(tag, 11 + 6 * k).finish(ground=occ, samples=24, ao=(0.22, 2.5), level=lambda x, z: _G(x + ORIGIN[0], z + ORIGIN[2]))
     print("origin", ORIGIN.tolist())

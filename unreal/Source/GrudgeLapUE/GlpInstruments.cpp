@@ -28,7 +28,7 @@ namespace
 		constexpr float Sweep = UE_PI * 1.5f;
 		if (bOver)
 		{
-			P.Circle(Centre, Radius + 14.f, FLinearColor(0.f, 0.f, 0.f, 0.46f));
+			P.Circle(Centre, Radius + 14.f, FLinearColor(0.f, 0.f, 0.f, 0.60f));
 			P.Arc(Centre, Radius + 14.f, 0.f, UE_TWO_PI, 72, FLinearColor(1.f, 1.f, 1.f, 0.22f), 2.f);
 		}
 		else
@@ -58,7 +58,10 @@ namespace
 		const float Angle = Start + Sweep * T;
 		const FVector2D Along(FMath::Cos(Angle), FMath::Sin(Angle));
 		const FVector2D Across(-Along.Y, Along.X);
-		P.Triangle(Centre - Along * 24.f + Across * 5.f, Centre + Along * (Radius - 14.f), Centre - Along * 24.f - Across * 5.f, FGlpPainter::Srgb(1.f, 0.42f, 0.12f));
+		// Its tip four units wide: drawn to a point it thinned away to nothing just where it is read.
+		const FVector2D Tail = Centre - Along * 24.f, Tip = Centre + Along * (Radius - 14.f);
+		P.Triangle(Tail + Across * 5.f, Tip + Across * 2.f, Tail - Across * 5.f, FGlpPainter::Srgb(1.f, 0.42f, 0.12f));
+		P.Triangle(Tip + Across * 2.f, Tip - Across * 2.f, Tail - Across * 5.f, FGlpPainter::Srgb(1.f, 0.42f, 0.12f));
 		P.Circle(Centre, 13.f, FGlpPainter::Srgb(0.12f, 0.12f, 0.13f));
 	}
 
@@ -132,13 +135,16 @@ void UGlpInstruments::Paint(const FGlpPainter& P, bool bOver) const
 	const FVector2D SpeedCentre(262.f, 206.f);
 	// Numbers every 20 (every 40 on a long km/h scale) with four ticks between: denser scales are unreadable at a glance.
 	const float Step = bKmh && SpeedMax > 280.f ? 40.f : 20.f;
-	Dial(P, SpeedCentre, 176.f, Speed, SpeedMax, FMath::RoundToInt(SpeedMax / Step), 4, bKmh ? TEXT("km/h") : TEXT("MPH"), -1.f, bOver);
+	const TCHAR* Unit = bKmh ? TEXT("km/h") : TEXT("MPH");
+	Dial(P, SpeedCentre, 176.f, Speed, SpeedMax, FMath::RoundToInt(SpeedMax / Step), 4, bOver ? TEXT("") : Unit, -1.f, bOver);
 	const double Distance = bKmh ? Odometer / 1000.0 : Odometer / 1609.344;
 	const FString Driven = FString::Printf(TEXT("%07.1f"), Distance);
 	const FVector2D Drums = SpeedCentre + FVector2D(0.f, 92.f);
 	if (bOver)
 	{
-		P.Text(Driven, Drums.X - 56.f, Drums.Y + 8.f, EAlign::Centre, 112.f, 22.f, FGlpPainter::Srgb(0.8f, 0.8f, 0.78f));
+		// Over the picture the speed itself stands where the eye looks for it, as large as the gear (0.92; until then the distance driven stood there).
+		P.Text(FString::FromInt(FMath::RoundToInt(Speed)), SpeedCentre.X - 90.f, SpeedCentre.Y + 112.f, EAlign::Centre, 180.f, 80.f, FLinearColor::White, true);
+		P.Text(Unit, SpeedCentre.X - 60.f, SpeedCentre.Y + 138.f, EAlign::Centre, 120.f, 20.f, FGlpPainter::Srgb(0.8f, 0.8f, 0.8f), true);
 	}
 	else
 	{
@@ -219,6 +225,7 @@ void FGlpGauges::Update(UObject* WorldContext, const glp_state& State, const glp
 	bKmh = bInKmh;
 	Gear = State.gear;
 	Trip += FMath::Abs(State.speed) * DeltaSeconds;
+	ClockRun += DeltaSeconds;
 	Driven += FMath::Abs(State.speed) * DeltaSeconds;
 	Settle(Speed, FMath::Abs(State.speed), 0.09f, DeltaSeconds);
 	Settle(Rpm, FMath::Max(State.rpm, 0.f), 0.045f, DeltaSeconds);
@@ -244,9 +251,9 @@ float FGlpGauges::Read(const FString& Gauge) const
 	if (Gauge == TEXT("boost")) return Boost;
 	if (Gauge == TEXT("volts")) return Volts;
 	if (Gauge == TEXT("fuel")) return FMath::Max(0.68f - static_cast<float>(Driven) / 400000.f, 0.1f);
-	const FDateTime Now = FDateTime::Now();
-	if (Gauge == TEXT("clock_hour")) return Now.GetHour() % 12 + Now.GetMinute() / 60.f;
-	if (Gauge == TEXT("clock_minute")) return Now.GetMinute() + Now.GetSecond() / 60.f;
+	const double Hours = ClockSet + ClockRun / 3600.0;
+	if (Gauge == TEXT("clock_hour")) return static_cast<float>(FMath::Fmod(Hours, 12.0));
+	if (Gauge == TEXT("clock_minute")) return static_cast<float>(FMath::Frac(Hours) * 60.0);
 	return 0.f;
 }
 
@@ -277,8 +284,8 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 	// A car that has seen some road before it came here.
 	const double Odometer = (48213.4 * 1609.344 + Driven) / Unit, Away = Trip / Unit;
 	const FString GearText = Gear < 0 ? TEXT("R") : Gear == 0 ? TEXT("N") : FString::FromInt(Gear);
-	const FDateTime Now = FDateTime::Now();
-	const FString Clock = FString::Printf(TEXT("%d:%02d"), Now.GetHour(), Now.GetMinute());
+	const int32 Minutes = FMath::FloorToInt32((ClockSet + ClockRun / 3600.0) * 60.0 + 0.01);
+	const FString Clock = FString::Printf(TEXT("%d:%02d"), Minutes / 60 % 24, Minutes % 60);
 	const int32 Figures = FMath::RoundToInt(Speed * (bKmh ? GlpSpace::KmhPerMps : GlpSpace::MphPerMps));
 	// What the picture would show, to the fineness the eye could tell: it is drawn again when that changes.
 	const FString Shows = Kind == TEXT("odo") ? FString::Printf(TEXT("%.2f"), Odometer) : Kind == TEXT("trip") ? FString::Printf(TEXT("%.2f"), Away) : Kind == TEXT("gear") ? GearText

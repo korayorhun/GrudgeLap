@@ -40,7 +40,8 @@ a1.rg *= in1;
 float cover = lerp(a0.r, a1.r, f);
 // The black body's light, red as it is stored, green by its ratio, blue as such a body's follows from that.
 float2 red = float2(a0.g, a1.g);
-red = red * red * red * Glow;
+red *= red;
+red *= red * Glow;
 float2 ratio = float2(a0.b, a1.b) * 0.5;
 float3 glow = lerp(red.x * float3(1.0, ratio.x, saturate(ratio.x - 0.16) * 0.42), red.y * float3(1.0, ratio.y, saturate(ratio.y - 0.16) * 0.42), f) * Heat;
 // The sun's share by the side it comes from, the sky's and the land's from all of them. b: from the right, left, above, below; c: from behind, from the eye's side.
@@ -53,9 +54,14 @@ light *= Light * Tint;
 // Soft where it meets the ground or the car, and gone before it touches the eye.
 float whole = Alpha * saturate((Behind - Depth) / Soft) * saturate((Depth - 45.0) / 90.0);
 Cover = saturate(cover * whole);
-float3 made = (light + glow) * whole;
-float top = max(made.r, max(made.g, made.b));
-return made * min(1.0, Sun.a / max(top, 1e-4));"""
+// Film before a flame: it gives way first (by night the light is a thousand times too strong), then its layers fill up one after the other, the red one first: that is why a flame's middle is
+// yellow on a photograph and its edges red, where the engine's own curve would bleach both to peach. Each layer sees a little of its neighbour's light. Sun.a: the picture's white.
+float3 seen = glow / Sun.a;
+float most = max(seen.r, max(seen.g, seen.b));
+seen *= most > 1e-3 ? log(1.0 + most) / most : 1.0;
+seen = float3(seen.r, seen.g + 0.02 * seen.r, seen.b + 0.05 * seen.g);
+glow = 1.3 * Sun.a * (1.0 - exp(-seen / 1.3));
+return (light + glow) * whole;"""
 
 HURT_HLSL = """// What a blow leaves of the paint (GlpDamage writes the car's vertex colours: red how sharply the sheet is creased, green whether something scraped it, blue soot, alpha how far the
 // sheet is strained): scuffed clear coat, then primer in chips along the creases, then the bare steel in scores along the way the car went.
@@ -102,9 +108,9 @@ if (any(at < 0.0) || any(at > 1.0)) { Cover = 0.0; return 0.0; }
 float4 t = Texture2DSampleGrad(Web, WebSampler, at, dx, dy);
 float crack = saturate(t.r * 1.5), crushed = t.b;
 float glint = t.g;
-float3 light = Sky.rgb * (0.10 + 1.25 * glint * glint) + Sun.rgb * pow(glint, 5.0) * 0.55 + Fire.rgb * 0.10 * glint;
+float3 light = Sky.rgb * (0.10 + 0.62 * glint * glint) + Sun.rgb * pow(glint, 9.0) * 0.30 + Fire.rgb * 0.10 * glint;
 light = lerp(light, Sky.rgb * 0.75 + Sun.rgb * 0.18, saturate(crushed * 1.3));
-Cover = saturate(crack * (0.50 + 0.40 * glint) + crushed * 0.85);
+Cover = saturate(crack * (0.40 + 0.30 * glint) + crushed * 0.80);
 return light;"""
 
 SPARK_HLSL = """// A spark's streak: bright along its middle, thinning out towards its tail.
@@ -112,13 +118,13 @@ float across = saturate(1.0 - abs(UV.x * 2.0 - 1.0));
 float along = smoothstep(0.0, 0.15, UV.y) * smoothstep(0.0, 0.5, 1.0 - UV.y);
 float3 made = Colour * across * along * 1.6;
 float top = max(made.r, max(made.g, made.b));
-return made * min(1.0, Sun.a / max(top, 1e-4));"""
+return made * min(1.0, 60.0 * Sun.a / max(top, 1e-4));"""
 
 
 def collection():
-    """MPC_Crash: the light GlpCrash tells the sheets, the sparks and the cracks each frame (cd/m2 of something white; Sun's alpha the brightest anything is drawn)."""
+    """MPC_Crash: the light GlpCrash tells the sheets, the sparks and the cracks each frame (cd/m2 of something white; Sun's alpha the luminance that comes out white in the picture)."""
     path = f"{ue.GAME}/Crash/Materials/MPC_Crash"
-    wanted = {"Sun": (21000.0, 20500.0, 20000.0, 2.0e6), "Sky": (4300.0, 4600.0, 5100.0, 1.0), "Ground": (3400.0, 3100.0, 2500.0, 1.0), "Fire": (3600.0, 1300.0, 260.0, 1.0)}
+    wanted = {"Sun": (21000.0, 20500.0, 20000.0, 13400.0), "Sky": (4300.0, 4600.0, 5100.0, 1.0), "Ground": (3400.0, 3100.0, 2500.0, 1.0), "Fire": (3600.0, 1300.0, 260.0, 1.0)}
     if eal.does_asset_exist(path):
         made = eal.load_asset(path)
         if {str(p.get_editor_property("parameter_name")) for p in made.get_editor_property("vector_parameters")} == set(wanted):
@@ -141,8 +147,9 @@ def told(m, mpc, name, x, y):
 
 
 def number_texture(name, path, **options):
-    """A picture of numbers. A sheet keeps its whole size, and blocks that keep the channels apart."""
-    return ue.texture("Crash", f"T_Crash_{name}", path, "linear", limit=0, **options)
+    """A picture of numbers. A sheet keeps its whole size, and blocks that keep the channels apart. It stays in the card's memory: nobody knows when the crash comes, and the streamer, which
+    goes by how large a texture looks on its mesh, never found the full size of one that is laid on by place."""
+    return ue.texture("Crash", f"T_Crash_{name}", path, "linear", limit=0, stay=True, **options)
 
 
 def picture(m, name, asset, x, y):
@@ -223,11 +230,21 @@ def small_things(mpc):
     ue.finish(m, usages=("instances",), base=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -500, 0, data_index=0), roughness=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData, -500, 200, data_index=3))
 
 
-def file(path):
+def innards_paint():
+    """What is under the bonnet: every piece's own colour in its vertices, how much of a metal it is in their alpha, oil and dust over it."""
+    m = ue.new_material("Crash", "M_CrashInnards", two_sided=True)
+    colour = scene.node(m, unreal.MaterialExpressionVertexColor, -600, 0)
+    ue.finish(m, usages=(), base=colour, metallic=(colour, "A"), roughness=scene.node(m, unreal.MaterialExpressionConstant, -600, 250, r=0.58), specular=scene.node(m, unreal.MaterialExpressionConstant, -600, 350, r=0.35))
+    return m
+
+
+def file(path, innards):
     """A crash file's meshes, for the processor to bend: no Nanite, their vertices kept in memory, normals fine enough for a clear coat's mirror."""
     made = ue.meshes("Crash", path, nanite=False)
+    library = unreal.EditorStaticMeshLibrary      # its successor, the subsystem, is not there without the editor's window
+    changed = []
     for mesh in made.values():
-        settings = unreal.EditorStaticMeshLibrary.get_lod_build_settings(mesh, 0) if hasattr(unreal, "EditorStaticMeshLibrary") else unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).get_lod_build_settings(mesh, 0)
+        settings = library.get_lod_build_settings(mesh, 0)
         fresh = not mesh.get_editor_property("allow_cpu_access")
         if fresh or not settings.use_high_precision_tangent_basis:
             settings.use_high_precision_tangent_basis = True
@@ -238,23 +255,32 @@ def file(path):
                 mesh.set_editor_property("support_ray_tracing", False)
             except Exception as error:
                 log(f"crash: {mesh.get_name()}: ray tracing switch: {error}")
-            unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).set_lod_build_settings(mesh, 0, settings)
-            eal.save_loaded_asset(mesh, False)
+            library.set_lod_build_settings(mesh, 0, settings)
+            for slot, name in enumerate(ue.slots(mesh)):
+                if name == "Crash_Innards":
+                    mesh.set_material(slot, innards)
+            changed.append(mesh)
+    for mesh in changed:
+        eal.save_loaded_asset(mesh, False)      # saved at the end: a save waits for its mesh to be built, and they are built side by side
     return made
 
 
 def bodies():
     """The tags by which the game finds a car's crash file and the actors it stands in for."""
     placed = [a for a in ue.actor_sub.get_all_level_actors() if a is not None]
+    innards = innards_paint()
     for index, key in enumerate(cars.KEYS):
         path = os.path.join(FOLDER, f"crash_{key}.glb")
         car = next((a for a in placed if a.actor_has_tag("GLP.Car" + (str(index) if index else ""))), None)
-        if car is None or not os.path.exists(path):
+        if car is None or not os.path.exists(path) or key not in os.environ.get("GLP_CRASH_CARS", key).split(","):      # GLP_CRASH_CARS=hothatch,v8: only these, while one works on them
             continue
-        made = file(path)
+        model = os.path.join(SOURCES, "Cars", f"car_{key}.glb")
+        if os.path.exists(model) and os.path.getmtime(model) > os.path.getmtime(path):
+            unreal.log_warning(f"crash: {key}: the car was made anew after its crash file; run crash_prepare.py {key}, or it changes its looks with the first dent")
+        made = file(path, innards)
         folder = next(iter(made.values())).get_path_name().rsplit("/", 1)[0]
         tags = [t for t in car.get_editor_property("tags") if not str(t).startswith("GLP.Crash=")]
-        names = sorted(made, key=lambda n: (not n.startswith(("rest", "front")), n))
+        names = sorted(made, key=lambda n: (n not in ("rest", "front", "bonnet", "innards"), n))
         car.set_editor_property("tags", tags + [f"GLP.Crash={folder}|{','.join(names)}"])
         marked = 0
         for actor in scene.descendants(car):

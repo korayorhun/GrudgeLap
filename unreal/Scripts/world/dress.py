@@ -17,6 +17,7 @@ import built
 import cars
 import crash
 import far
+import heavy
 import paint
 import road_materials
 import ue
@@ -106,6 +107,7 @@ def ground():
 
 # What a scatter class (scatter.py) is drawn with: package, mesh files (the variant number picks one), metres drawn, metres the wind moves it, how it keeps its shape afar,
 # its sun shadow ("map" the shadow maps, "contact" only the short screen-space ones), stiffness, and how far the country's dryness turns its colour (plant.hlsl).
+# broad: three models of cottonwoods serve every place; each tree is wider than its height asks for by up to this share, by its own number, so that no two crowns are one shape.
 # split: the leaves and the wood are two meshes (leaf_wood.py); only the leaves keep their area afar, for the twigs would swell into black slabs.
 PLANTS = {
     "grass_tall": dict(package="Cover", files="meadow_tall_*", wide=True, cull=110, wind=28, preserve="area", shadow="map", stiffness=1.0, dryness=0.55),
@@ -126,18 +128,18 @@ PLANTS = {
     "flower_paintbrush_buckwheat": dict(package="Cover", files="flower_paintbrush_*,flower_buckwheat_*", cull=120, wind=20, preserve="area", shadow="map", stiffness=1.4, dryness=0.0),
     "thatch": dict(package="Cover", files="litter_01_grass", cull=45, preserve="area", shadow="contact", dryness=0.0),
     "litter": dict(package="Cover", files="litter_*", cull=60, preserve="area", shadow="contact", dryness=0.0),
-    "sage": dict(package="Woody", files="woody_sagebrush_*", cull=460, wind=25, preserve="area", shadow="map", stiffness=4.0, dryness=0.15, brightness=0.90, sheer=1.3, afar=0.34),
+    "sage": dict(package="Woody", files="woody_sagebrush_*", cull=460, wind=25, preserve="area", shadow="map", stiffness=4.0, dryness=0.15, brightness=0.90, sheer=1.3, afar=0.15),
     # The sagebrush beyond: patches of 24 and 8 m (sage_patch.py).
-    "sage_afar_dense": dict(package="Woody", files="far_sage_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.34),
-    "sage_afar_open": dict(package="Woody", files="far_sage_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.34),
-    "sage_afar_small_dense": dict(package="Woody", files="far_sage_small_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.34),
-    "sage_afar_small_open": dict(package="Woody", files="far_sage_small_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.34),
+    "sage_afar_dense": dict(package="Woody", files="far_sage_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
+    "sage_afar_open": dict(package="Woody", files="far_sage_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
+    "sage_afar_small_dense": dict(package="Woody", files="far_sage_small_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
+    "sage_afar_small_open": dict(package="Woody", files="far_sage_small_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
     "rabbitbrush": dict(package="Woody", files="woody_rabbitbrush_*", cull=300, wind=25, preserve="area", shadow="map", stiffness=3.0, dryness=0.15, sheer=1.6, afar=0.25),
-    "willow": dict(package="Woody", files="woody_willow_*", cull=900, wind=60, preserve="area", shadow="map", stiffness=3.0, dryness=0.0, ray_traced=True, split=True),
+    "willow": dict(package="Woody", files="woody_willow_*", cull=900, wind=60, preserve="area", shadow="map", stiffness=3.0, dryness=0.0, afar=0.30, ray_traced=True, split=True),
     # Cottonwood c was grown as in a closed grove, bare below: out in the open it stood there as a skeleton.
-    "tree_cottonwood": dict(package="Woody", files="woody_cottonwood_[abd]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, ray_traced=True, split=True),
-    "tree_aspen": dict(package="Woody", files="woody_aspen_[a-z]", small=("woody_aspen_sapling_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=7.0, dryness=0.0, ray_traced=True, split=True),
-    "tree_solid": dict(package="Woody", files="woody_cottonwood_[abd]", instead="woody_aspen_[a-z]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, ray_traced=True, split=True),
+    "tree_cottonwood": dict(package="Woody", files="woody_cottonwood_[abd]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, afar=0.30, ray_traced=True, split=True, broad=0.40),
+    "tree_aspen": dict(package="Woody", files="woody_aspen_[a-z]", small=("woody_aspen_sapling_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=7.0, dryness=0.0, afar=0.30, ray_traced=True, split=True),
+    "tree_solid": dict(package="Woody", files="woody_cottonwood_[abd]", instead="woody_aspen_[a-z]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, afar=0.30, ray_traced=True, split=True, broad=0.40),
     # Of the five lodgepole pines only the two full ones: the tall thin three (54 to 99 square metres of needles, a spruce has 280 to 470) stood in the middle distance
     # as poles with separate tufts.
     "tree_conifer": dict(package="Conifer", files="conifer_lodgepole_[de],conifer_spruce_*,conifer_fir_*", small=("conifer_young_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=10.0, dryness=0.0, ray_traced=True, split=True),
@@ -146,7 +148,7 @@ PLANTS = {
     "wood_dense": dict(package="Conifer", files="patch_dense_*", preserve="area", shadow="map", dryness=0.0),
     "wood_medium": dict(package="Conifer", files="patch_medium_*", preserve="area", shadow="map", dryness=0.0),
     "wood_open": dict(package="Conifer", files="patch_open_*", preserve="area", shadow="map", dryness=0.0),
-    "wood_aspen": dict(package="Conifer", files="patch_aspen_*", preserve="area", shadow="map", dryness=0.0),
+    "wood_aspen": dict(package="Conifer", files="patch_aspen_*", preserve="area", shadow="map", dryness=0.0, afar=0.30),
 }
 # The bark's slots of the woody packages: slot name -> the texture set (<set>_basecolor.jpg, _normal.jpg, _orm.jpg in the package's textures folder).
 BARK = {"W_Conifer_BarkLodgepole": "bark_lodgepole", "W_Conifer_BarkSpruce": "bark_spruce", "W_Conifer_BarkFir": "bark_spruce", "W_Conifer_BarkDead": "bark_dead", "W_Woody_BarkSage": "bark_sage", "W_Woody_BarkAspen": "bark_aspen", "W_Woody_BarkCottonwood": "bark_cottonwood", "W_Woody_BarkWillow": "bark_sage", "W_Woody_Deadwood": "deadwood"}
@@ -271,7 +273,7 @@ def plants():
             bounds = [mesh.get_bounds() for mesh in meshes.values()]
             moved = {"Stiffness": how["stiffness"], "Tall": max(b.origin.z + b.box_extent.z for b in bounds) - min(b.origin.z - b.box_extent.z for b in bounds)} if wind else {}
             scale = how.get("scale", 1.0) * (1.6 if path in small else 1.0)
-            placed = ue.transforms(group, scale=scale, wide=how.get("wide", False))
+            placed = ue.transforms(group, scale=scale, wide=how.get("wide", False), broad=how.get("broad", 0.0))
             for piece, mesh in meshes.items():
                 looks = {}
                 for slot in ue.slots(mesh):
@@ -506,7 +508,7 @@ def rural():
     built.rural(leaves)
 
 
-STEPS = {"ground": ground, "plants": plants, "rural": rural, "steel": built.steel, "road": road_materials.dress, "buildings": built.buildings, "range": far.far_land, "look": look, "sky": sky, "cars": cars.cars, "paint": paint.paint}
+STEPS = {"ground": ground, "plants": plants, "rural": rural, "steel": built.steel, "road": road_materials.dress, "buildings": built.buildings, "range": far.far_land, "look": look, "sky": sky, "cars": cars.cars, "heavy": heavy.heavy, "paint": paint.paint}
 # Steps that "all" leaves out until what they bring is shown to players (GlpCrash.h, GlpCrashScene::Ready).
 LATER = {"crash": crash.crash}
 

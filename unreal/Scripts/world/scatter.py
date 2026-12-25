@@ -155,7 +155,7 @@ def main():
     groves = json.load(open(os.path.join(plan_folder, "trees.json")))
     for species in ("cottonwood", "aspen", "conifer"):
         t = [q for q in groves["trees"] if q["species"] == species]
-        add("tree_" + species, np.array([q["x"] for q in t]), np.array([-q["z"] for q in t]), np.array([0.55 + 0.6 * q["size"] for q in t]), 0.10, upright=True)
+        add("tree_" + species, np.array([q["x"] for q in t]), np.array([-q["z"] for q in t]), np.array([0.30 + 1.0 * q["size"] if species == "cottonwood" else 0.55 + 0.6 * q["size"] for q in t]), 0.10, upright=True)
     s = groves["solid"]
     add("tree_solid", np.array([q["x"] for q in s]), np.array([-q["z"] for q in s]), rng.uniform(0.8, 1.05, len(s)), 0.10, upright=True)
 
@@ -249,6 +249,22 @@ def main():
     for name, parts in laid.items():
         q = np.concatenate(parts)
         lists[name] = np.stack([q[:, 0], q[:, 1], q[:, 2], 90.0 * rng.integers(0, 4, len(q)), np.ones(len(q)), -q[:, 3], -q[:, 4], rng.random(len(q)), rng.random(len(q))], 1).astype(np.float32)
+
+    # The ground between the loop's feet. The plan counts the whole loop as road, also where it hangs metres above the grass, and so nothing was sown under it.
+    # What stands there now keeps clear of every piece of the track that lies low. This comes last, so that everything before it falls where it always fell.
+    world = json.load(open(os.path.join(data, "world.json")))["frames"]
+    column = {name: i for i, name in enumerate(world["columns"])}
+    track = np.fromfile(os.path.join(data, "frames.f32"), np.float32).reshape(-1, len(column))
+    loop = track[track[:, column["kind"]].astype(int) == world["kind"].index("Loop")]
+    west, east, south, north = loop[:, column["x"]].min() - 10.0, loop[:, column["x"]].max() + 10.0, -loop[:, column["z"]].max() - 10.0, -loop[:, column["z"]].min() + 10.0
+    low = track[(track[:, column["y"]] < 2.5) & (track[:, column["x"]] > west - 20.0) & (track[:, column["x"]] < east + 20.0) & (-track[:, column["z"]] > south - 20.0) & (-track[:, column["z"]] < north + 20.0)]
+    for name, per_m2, least, most, sink in (("verge_clump", 0.55, 0.5, 1.1, 0.01), ("thatch", 0.10, 0.9, 1.4, 0.0), ("grass_between", 0.22, 0.42, 0.75, 0.01), ("rock", 0.010, 0.2, 0.7, 0.12)):
+        count = int(per_m2 * (east - west) * (north - south))
+        x, z = rng.uniform(west, east, count), rng.uniform(south, north, count)
+        aside = np.hypot(x[:, None] - low[None, :, column["x"]], z[:, None] + low[None, :, column["z"]]) - low[None, :, column["halfWidth"]]
+        # Only where nothing was sown: the plan's own distance to the road is small there.
+        keep = (aside.min(1) > (3.0 if name == "grass_between" else 0.5)) & (at(road, x, z) < 4.0) & (rng.random(count) < 0.35 + 0.65 * smooth(-0.6, 0.8, at(small, x, z)))
+        add(name, x[keep], z[keep], rng.uniform(least, most, int(keep.sum())), sink)
 
     # Nothing grows through a floor or an apron (buildings_places.py; x east and z south of a piece's own axes turn clockwise from above). A patch of grass
     # reaches a little over the edge, for the walls stand in grass.

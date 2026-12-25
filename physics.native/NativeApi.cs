@@ -22,9 +22,11 @@ internal sealed class NativeSession(RaceSession session, int car)
 /// </summary>
 internal static class NativeApi
 {
-    public const int AbiVersion = 10;
+    public const int AbiVersion = 11;
     public const int TrafficFlag = 1;
     public const int SpeedRouteFlag = 2;
+    /// <summary>With <see cref="TrafficFlag"/>: one of the drones is a truck and one a school bus (ABI 11), for a host that has models for them.</summary>
+    public const int HeavyTrafficFlag = 4;
     /// <summary>Bits 4-5 of the flags: the credit's weather (0 dry, 1 overcast, 2 wet, 3 rain); <see cref="RandomWeatherFlag"/> draws one instead.</summary>
     public const int WeatherShift = 4;
     public const int WeatherMask = 0x30;
@@ -142,7 +144,7 @@ internal static class NativeApi
     {
         var weather = (flags & RandomWeatherFlag) != 0 ? WeatherModel.Draw(Random.Shared) : (Weather)((flags & WeatherMask) >> WeatherShift);
         if (!Enum.IsDefined(weather)) throw new ArgumentOutOfRangeException(nameof(flags), flags, "unknown weather");
-        var options = ((flags & TrafficFlag) != 0 ? RaceOptions.Medium : RaceOptions.MediumNoTraffic) with { Weather = weather };
+        var options = ((flags & TrafficFlag) != 0 ? RaceOptions.Medium : RaceOptions.MediumNoTraffic) with { Weather = weather, HeavyTraffic = (flags & HeavyTrafficFlag) != 0 };
         var native = new NativeSession(new RaceSession(OriginalInspiredTrack.Build(), Spec(car), options), car);
         native.Driver.PreferStunt = (flags & SpeedRouteFlag) == 0;
         return native;
@@ -275,6 +277,22 @@ internal static class NativeApi
                 body->Speed = cars[i].Speed;
                 body->Colour = cars[i].Colour;
             }
+        }
+        return cars.Count;
+    }
+
+    /// <summary>
+    /// What the drones are (ABI 11), in <see cref="Traffic"/>'s order; it stays the same for the whole session. Copies up to
+    /// output.Length of them; returns how many there are.
+    /// </summary>
+    public static int TrafficBodies(NativeSession native, Span<NativeTrafficBody> output)
+    {
+        var cars = native.Session.Traffic?.Cars;
+        if (cars is null) return 0;
+        for (var i = 0; i < cars.Count && i < output.Length; i++)
+        {
+            var body = cars[i].Body;
+            output[i] = new NativeTrafficBody { Kind = (int)cars[i].Kind, HalfLength = body.HalfLength, HalfWidth = body.HalfWidth, Height = body.Height, WheelRadius = body.WheelRadius };
         }
         return cars.Count;
     }

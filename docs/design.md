@@ -4424,6 +4424,57 @@ the side that lies in the shade gets a photographer's reflector.
 - *Leaving.* The game ends its process as soon as its settings and the driver's results are written; the engine's own end took seconds on a busy machine.
 - Stills take console commands (`exec=`), so that one start compares seven settings.
 
+### Hands on the wheel, and held against photographs a second time (0.92.0)
+
+What the driver sees of themself and of the traffic is made anew, and six critics and a judge went over 0.91.0's own pictures as they had over 0.90.0's.
+
+**A build that kept old maps.** The first thing the critics found was that a part of 0.91.0's repairs was not in it. The engine's texture arrays (the ground's and the road's layers) are filled from
+their source textures once and not again when those change under the same names: `ue.py` `texture_array()` had set the same list and the engine saw no change. The black strip beside the road at sunrise
+and the cream wedge at dusk, both repaired in the maps, were therefore still shipped. The list is now set with a notice that always counts as a change.
+
+**Hands** (`driver_arms.py`, `GlpArms`). Two forearms in a racing suit and leather gloves, a mesh with bones of its own for each car, because every wheel has another rim and another place. The hands go round with the
+rim; beyond a quarter turn they let go one after the other and take hold again, and the right one goes to the lever for a change of gear. They are drawn from the seat alone; the figure behind the glass that others see is another mesh.
+
+**Mirrors** (`car_mirrors.py`). The inner mirror showed the road as if the car had no body. A picture of the car's own cabin and rear window, taken once for every car from where the mirror is, lies over the live view behind; the
+outer glasses take a strip of the flank in the car's own paint. A second live view of the whole car would have cost 2 ms.
+
+**The tipper truck and the school bus** (`heavy_*.py`, `make-heavies.py`). Both were the last pieces of the low-polygon world. They are modelled after photographs, with their insides, and their voices are recordings of a diesel
+truck and a diesel bus, unwound to one engine speed and strung together anew; the simulation gives them gears to work through.
+
+**Thin things.** A power line is 15 mm thick and a pixel at 40 m is 20: it fell apart into dashes. The wires are now a mesh of their own kind (`shaders/wire.hlsl`): never thinner than 0.85 of a pixel, and as see-through as the
+real wire is thinner than that, down to two fifths. The loop's guys and the bridge's ropes have such a line inside the modelled rope, which comes out where the rope itself gets lost (`steel_loop.py ropes`, `steel_bridge.py ropes`).
+
+**Far plants.** The far copies of the trees and the sagebrush had lost the shade under and inside them; each now stands as dark as its near one does on the average. The meadow's drifts of straw and green are twice as strong and tens
+of metres wide, the cottonwoods differ in height and breadth, and the ground between the loop's feet, bare until now, has grown over.
+
+**The road.** At dusk the low sun turned the asphalt into one sheet of gold: its shine is that of dry stone again (0.10, only the wet road 0.25) and the stones' slopes are calmed under a low sun as a photograph's are by its
+own blur. Rain falls into the standing water in rings, puddles have soft shores, and a film of water stands in the wheels' tracks.
+
+**Light.** The rain's exposure came down a third of a stop so that the deck shows its folds. The moon had come through the engine's own air orange, as a low sun does: its colour is divided by what the air takes. The tail lamps' glow
+is held to a lamp's brightness (it was set for the day), and the red on the road comes from one flat light looking back, half a metre behind the bumper brightest and gone after three. At sunrise the engine's sun, six
+degrees up, gives about twice a real one's light, all of it to what stands upright and a tenth to the road: 0.55 of it is left (`SunShare`), and the engine's local tone mapping brings the two together. When the hour
+changes, the bounced light's own average is switched off for two seconds and a half (`HurryLight`): a closed, light cabin had gone on glowing in the sunrise's orange into the night.
+
+**Water on glass.** A car's windows seen from outside carry the same beads as its paint, on panes that are one smooth surface each (`car_panes.py` fits it through the
+model's corners; their own normals had crumpled what the glass mirrors). The Testarossa has its own two wipers, which the game turns as it turns the needles (`Wiper_L`, `Wiper_R` in `cars_join.py`; the
+driver's goes through 80 degrees, the other one through 40, as in photographs of the real car); the glass's picture only has to know which fans they clear.
+
+**Combs.** Moving edges were cut into single pixels like a comb. The engine scatters the motion blur's samples by a fixed pattern to hide the steps between them, whatever the blur's length, and the upscaler has done its work before that. One line
+in the engine's shader scatters them only where the blur is longer than the samples can cover pixel by pixel (`unreal/Scripts/engine_motion_blur.py` puts it in), and the samples are read between the pixels. 0.91's second pass did not help and is out again.
+
+**The start.** An empty window stood for some twelve seconds. The packaged game shows a picture and a line that fills (`GlpLoading`), drawn by the engine's movie player on its own thread while the level loads.
+
+**A picture for every card** (`GlpGraphics`; T17). LOW, MEDIUM, HIGH and ULTRA set the engine's quality groups and a handful of the project's own numbers; HIGH is the picture everything here was judged by. On the first start the title screen
+times the card for two and a half seconds and chooses the preset and the upscaler's mode that leave it about thirty pictures a second; a line says what it chose, and whatever the player sets in the menu stays.
+
+**Pictures between pictures** (`GlpFrameGen`; H6). On an RTX 40 or 50 the menu offers DLSS FRAME GENERATION: the card makes one to three more pictures out of the movement between two that the game draws. It is off until the player
+turns it on, because it has only been tried in windows nobody looks at, where NVIDIA's library makes none: its gain is not measured. Reflex, which starts each picture as late as the card allows, comes with a chosen mode.
+
+**Keys the engine took** (`Config/DefaultInput.ini`, `FGlpInput::SelfTest`). A review of the code found what no scripted run can show, because scripted keys (`-GlpKeys`) never pass through the engine. The packaged game is the
+engine's Development build, whose debug keys were still bound: F5, the game's key for a new credit, also switched the picture to the shader-complexity view, which has no light, and nothing switched it back. F11 and Alt+Enter were taken by
+the engine before the game saw them, and its handling applies the settings as they stood at the start: the graphics chosen since then were undone and the frame cap lifted. All of these bindings are off, the game handles both keys itself
+(over the menu and in the showroom too), and it was tried with real key messages to a hidden window. The self test looks at the settings as the engine has read them.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

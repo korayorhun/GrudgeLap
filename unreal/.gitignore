@@ -31,3 +31,6 @@ Import/car_v8.glb
 Plugins/DLSS/
 Plugins/DLSSMoviePipelineSupport/
 Plugins/StreamlineNGXCommon/
+Plugins/StreamlineCore/
+Plugins/StreamlineDLSSG/
+Plugins/StreamlineReflex/

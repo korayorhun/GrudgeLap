@@ -19,6 +19,8 @@ public sealed class ScriptedDriver
     private const float PlanHorizon = 160f;         // metres of road inspected ahead
     private const float Lane = 2.4f;                // metres right of the centre line on two-way roads
     private const float FollowGap = 24f;            // metres behind a slower drone before matching its speed
+    private const float FollowSight = 90f;          // metres behind a slower drone at which the driver begins to reckon with it
+    private const float FollowDecel = 3f;           // m/s^2 at which the driver comes down to the speed of a drone it cannot pass
     private const float OvertakeGap = 55f;          // metres behind a slower drone at which the pass is set up
     // Metres of empty opposite lane needed to start a pass. Out, past and back takes up to seven seconds, and a
     // drone coming the other way closes at about 60 m/s: with 340 m the attract driver met one on its way back.
@@ -213,7 +215,7 @@ public sealed class ScriptedDriver
             {
                 if (gap < oncomingGap) oncomingGap = gap;
             }
-            else if (gap < OvertakeGap && gap < slowerGap)
+            else if (gap < FollowSight && gap < slowerGap)
             {
                 slower = drone;
                 slowerGap = gap;
@@ -225,9 +227,11 @@ public sealed class ScriptedDriver
         {
             // Stay in the passing lane until the drone is clearly behind; give up (and drop back) when something
             // comes the other way, or when the drone is nowhere near any more (a respawn, for instance).
+            // How much further a truck or a bus reaches than a car, before and behind.
+            var longer = _passing.Body.HalfLength - Traffic.HalfLength;
             var passedBy = (here - LoopDistance(track, _passing.Path, _passing.Distance) + loop) % loop;
             var stillBehind = passedBy > loop - 80f;
-            if (passedBy is > 12f and < 600f || !(stillBehind || passedBy <= 12f))
+            if ((passedBy > 12f + longer && passedBy < 600f) || !(stillBehind || passedBy <= 12f + longer))
             {
                 _passing = null;
             }
@@ -235,7 +239,7 @@ public sealed class ScriptedDriver
             {
                 // Alongside the drone (our nose within a car's length of its tail), moving back over would put us
                 // into its side: brake behind it first, in the passing lane, and drop back once it is clear ahead.
-                if (passedBy > loop - 6f)
+                if (passedBy > loop - 6f - longer)
                 {
                     laneTarget = -Lane;
                     return MathF.Max(_passing.Speed - 3f, 5f);
@@ -252,14 +256,17 @@ public sealed class ScriptedDriver
         if (slower is null) return limit;
         if (oncomingGap > OncomingClearance)
         {
-            _passing = slower;
-            laneTarget = -Lane;
+            if (slowerGap < OvertakeGap)
+            {
+                _passing = slower;
+                laneTarget = -Lane;
+            }
             return limit;
         }
-        // Cannot pass: match the drone's speed before closing in.
-        var closing = session.Car.Speed - slower.Speed;
-        if (slowerGap < FollowGap + MathF.Max(closing, 0f) * 2.5f) limit = MathF.Max(slower.Speed - 1f, 5f);
-        return limit;
+        // Cannot pass: come down to the drone's speed on the way to it. Braked for at once, a truck a third slower than
+        // the cars locked the wheels in the bend before it, and at 20 frames a second the car ran off the road.
+        var room = slowerGap - (slower.Body.HalfLength - Traffic.HalfLength) - FollowGap;
+        return MathF.Max(slower.Speed - 1f, 5f) + MathF.Sqrt(2f * FollowDecel * MathF.Max(room, 0f));
     }
 
     /// <summary>

@@ -59,7 +59,7 @@ public sealed partial class RaceSession
         _lastPath = track.Common;
         if (Options.TrafficSameDirection + Options.TrafficOncoming > 0)
         {
-            Traffic = new Traffic(track, Options.TrafficSameDirection, Options.TrafficOncoming);
+            Traffic = new Traffic(track, Options.TrafficSameDirection, Options.TrafficOncoming, heavies: Options.HeavyTraffic);
         }
         Herd = new Herd(track);
     }
@@ -766,6 +766,11 @@ public sealed record RaceOptions
     public int TrafficSameDirection { get; init; } = 5;
     /// <summary>Drone cars coming the other way in the other lane.</summary>
     public int TrafficOncoming { get; init; } = 3;
+    /// <summary>
+    /// Whether one of the drones is a truck and one a school bus (0.92, <see cref="TrafficKind"/>). Off by default: the view
+    /// has to have models for them (the Unreal version asks for them, glp_create's GLP_HEAVY_TRAFFIC).
+    /// </summary>
+    public bool HeavyTraffic { get; init; }
     /// <summary>
     /// The weather of the credit (0.12): the grip of the road and the grass under it (<see cref="WeatherModel"/>) and
     /// what the view draws. Dry by default, so the tests and the feel checklist run on the circuit as it always was;

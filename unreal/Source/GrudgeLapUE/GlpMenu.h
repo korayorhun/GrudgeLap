@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GlpFrameGen.h"
+#include "GlpGraphics.h"
 
 /** What a line of the Esc menu is for. */
 enum class EGlpMenuLine : uint8
@@ -10,13 +12,16 @@ enum class EGlpMenuLine : uint8
 	Car,
 	Paint,
 	Camera,
+	Graphics,
 	Upscaling,
 	RayReconstruction,
+	FrameGeneration,
 	Weather,
 	Light,
 	Units,
 	FullScreen,
 	FrameRate,
+	Hands,
 	Update,
 	Quit,
 };
@@ -46,8 +51,8 @@ struct FGlpMenu
 	static constexpr float Width = 680.f;
 	static constexpr float Margin = 40.f;       // from the panel's edge to a line's box
 	static constexpr float LineTop = 90.f;      // from the panel's top to the first line's box
-	static constexpr float LinePitch = 44.f;
-	static constexpr float LineHeight = 40.f;
+	static constexpr float LinePitch = 40.f;    // seventeen lines on a canvas 900 high (0.92; before: 44)
+	static constexpr float LineHeight = 36.f;
 	static constexpr float Foot = 104.f;        // under the last line: the note and the keys
 
 	float Height() const { return LineTop + Lines.Num() * LinePitch + Foot; }

@@ -19,9 +19,12 @@ from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import car_headlamps as headlamps  # noqa: E402
 import car_lamps as lamps  # noqa: E402
 import car_plates as plates  # noqa: E402
 import car_rims as rims_made  # noqa: E402
+import car_trim  # noqa: E402
+import cars_join  # noqa: E402
 from car_plates import Car, File, Mesh, OUT, ndi, noise, np, step, unit  # noqa: E402
 
 DUST = np.array((0.27, 0.225, 0.175), np.float32)
@@ -41,7 +44,7 @@ CARS = {
     "hothatch": dict(tips=[((-0.480, -0.352, 2.030), 0.0250, 0.34, "aged", (0.0, -0.10, 1))], drop=[{"material": "^uv_2$", "box": [[-0.57, -0.44, 1.45], [-0.28, -0.285, 2.02]]}], tyre={"material": "^uv_2$", "triangles": 9216}, rim=dict(old="^rims$", edge=0.2125, back=-0.095), valve=True),
     "five": dict(tyre={"material": "^Tire$"}, valve=True),
     "turbohatch": dict(tyre={"material": "^Tyre(Wall|Tread)$"}, valve=True, gaps=[(-0.36, 0.36, -0.435, -0.335), (0.51, 0.66, -0.435, -0.325), (-0.66, -0.51, -0.435, -0.325)]),
-    "estate": dict(tips=[((-0.455, -0.428, 2.335), 0.0185, 0.36, "aged", (0.0, -0.07, 1))]),
+    "estate": dict(tips=[((-0.455, -0.428, 2.335), 0.0185, 0.36, "aged", (0.0, -0.07, 1))], tyre={"material": "^Pneu$", "beyond": 0.14}),     # nearer the axle the same black stands behind the rim's holes
     "fleet": dict(throats=[((x, -0.352), 0.18, dict(material="^mat_chrome$")) for x in (0.57, -0.57)]),
     "clio": dict(tyre={"material": "^Material.002$"}, finish={"Enjoliveurs": ((0.37, 0.375, 0.38), 0.8, 0.36)}),
 }
@@ -133,10 +136,10 @@ def tyre_maps(size=1024):
     slot = lambda w: step(np.abs(np.mod(warp, 1.0) - 0.5), w, w + 0.035)[None]
     h -= 2.4 * (1 - slot(0.085)) * step(v, 0.80, 0.84)
     h += 0.6 * step(v, 0.775, 0.795)
-    # A tyre on the road is dark grey, not black: about 6 % of the light comes back.
-    side_dust = np.clip(0.155 + 0.030 * cloud[y0:y1] + 0.030 * rings[y0:y1] + 0.20 * step(0.10 - v, 0, 0.10) + 0.10 * step(v, 0.76, 0.95), 0, 0.6)
+    # Rubber gives back 2 % of the light and its dust makes 3 of them. With 6, as first made, the tyres stood on the asphalt as light as the asphalt itself.
+    side_dust = np.clip(0.05 + 0.020 * cloud[y0:y1] + 0.020 * rings[y0:y1] + 0.08 * step(0.10 - v, 0, 0.10) + 0.03 * step(v, 0.76, 0.95), 0, 0.6)
     height[y0:y1] = h
-    base[y0:y1] = np.array((0.0310, 0.0305, 0.0300), np.float32) * (1 - side_dust[..., None]) + np.array((0.225, 0.200, 0.170), np.float32) * side_dust[..., None]
+    base[y0:y1] = np.array((0.0220, 0.0217, 0.0213), np.float32) * (1 - side_dust[..., None]) + np.array((0.225, 0.200, 0.170), np.float32) * side_dust[..., None]
     orm[y0:y1] = np.dstack([1 - 0.5 * np.clip(-h / 2.4, 0, 1), 0.60 + 0.04 * grain[y0:y1] + 0.28 * side_dust, np.zeros_like(h)])
     # The tread.
     y0, y1 = round(TREAD[0] * H), H
@@ -153,8 +156,8 @@ def tyre_maps(size=1024):
     fine = 1 - step(np.abs(np.mod(warp[None] * 2 + 1.2 * v, 1.0) - 0.5), 0.016, 0.055)
     deep = np.maximum(deep, 0.35 * fine * (np.abs(v - 0.5) < 0.085))
     height[y0:y1] = -5.0 * deep + 0.05 * grain[y0:y1]
-    worn = np.clip(0.19 + 0.025 * cloud[y0:y1] + 0.030 * rings[y0:y1], 0, 0.5) * (1 - deep)
-    base[y0:y1] = np.array((0.0290, 0.0285, 0.0280), np.float32) * (1 - 0.55 * deep[..., None]) * (1 - worn[..., None]) + np.array((0.115, 0.105, 0.095), np.float32) * worn[..., None]
+    worn = np.clip(0.10 + 0.020 * cloud[y0:y1] + 0.022 * rings[y0:y1], 0, 0.5) * (1 - deep)
+    base[y0:y1] = np.array((0.0220, 0.0217, 0.0213), np.float32) * (1 - 0.55 * deep[..., None]) * (1 - worn[..., None]) + np.array((0.115, 0.105, 0.095), np.float32) * worn[..., None]
     orm[y0:y1] = np.dstack([1 - 0.75 * deep, np.full_like(deep, 0.90), np.zeros_like(deep)])
     height = np.concatenate([ndi.gaussian_filter1d(ndi.gaussian_filter1d(height[:y0], 0.7, 0), 0.7, 1, mode="wrap"), ndi.gaussian_filter1d(ndi.gaussian_filter1d(height[y0:], 0.7, 0), 0.7, 1, mode="wrap")])
     return {"base": np.clip(base, 0, 1), "orm": np.clip(orm, 0, 1), "normal": normals(height, 3.4, 3.6)}
@@ -440,15 +443,16 @@ def wheel_parts(key, car, said):
         s = 1.0 if w % 2 else -1.0
         own = [i for i, (path, _) in enumerate(car.names) if f"/Wheel{w}/" in path + "/"]
         counts = {i: int((car.node == i).sum()) for i in own}
-        rows, old = [], []
+        rows, worn = [], np.zeros(len(car.tri), bool)
         if "tyre" in said:
             old = [i for i in own if fits(said["tyre"], car.names[i], counts[i])]
             if not old:
                 raise SystemExit(f"{key}: no tyre on wheel {w} by {said['tyre']}")
-            q = (car.tri[np.isin(car.node, old)] - hub).reshape(-1, 3) * (s, 1, 1)
+            worn = np.isin(car.node, old) & (np.hypot(*(car.tri.mean(1) - hub)[:, 1:].T) > said["tyre"].get("beyond", 0.0))
+            q = (car.tri[worn] - hub).reshape(-1, 3) * (s, 1, 1)
             r = np.hypot(q[:, 1], q[:, 2])
             R, half = float(np.quantile(r, 0.999)), float(max(q[r > r.max() * 0.7, 0].max(), -q[r > r.max() * 0.7, 0].min()))
-            e = (car.tri[np.isin(car.node, [i for i in own if i not in old])] - hub).reshape(-1, 3) * (s, 1, 1)
+            e = (car.tri[np.isin(car.node, own) & ~worn] - hub).reshape(-1, 3) * (s, 1, 1)
             re_ = np.hypot(e[:, 1], e[:, 2])
             edge = e[:, 0] > 0.3 * half
             rim = float(np.quantile(re_[edge], 0.9995))
@@ -462,7 +466,15 @@ def wheel_parts(key, car, said):
             rows.append((tyre(*size), "tyre"))
             if w in (1, 3):
                 print(f"{key}: wheel {w}: tyre {2000 * R:.0f} mm by {2000 * half:.0f} mm on a rim of {2000 * rim:.0f} mm, edge {1000 * face:.0f} mm out, {1000 * back:.0f} mm in")
-        rims, seen = car.flat_parts(w, said.get("tyre")), car.tri[np.isin(car.node, [i for i in own if i not in old])] @ np.diag((s, 1, 1)) - hub * (s, 1, 1)
+        rims, seen = car.flat_parts(w, said.get("tyre")), car.tri[np.isin(car.node, own) & ~worn] @ np.diag((s, 1, 1)) - hub * (s, 1, 1)
+        for _, m in rims:
+            # A rim modelled inside out (the estate's; its material is drawn from both sides, so it does not show) would get its daylight from the car's side.
+            p, n, _, _, t = m.arrays()
+            face_x = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[:, 0] * s
+            if (n[:, 0] * s).mean() < -0.5:
+                m.n = [-q for q in m.n]
+            if face_x.sum() < -0.5 * np.abs(face_x).sum():
+                m.t = [q[:, ::-1] for q in m.t]
         if "rim" in said:
             silver, dark = rims_made.cast(rim, face, back)
             rows.append((dark, rims_made.BOLTS))
@@ -546,10 +558,12 @@ def make(key, folder=OUT):
     drop = []
     if key in plates.CARS:
         mesh, maps, drop = plates.build(key)
-        f.node("Body_Plates", f.mesh("Body_Plates", [(mesh, f.material("CarPlate", maps))]))
+        f.node("Body_Plates", f.mesh("Body_Plates", [(mesh, f.material("CarPlate", maps, specular=plates.FILM))]))
     said = CARS.get(key, {})
     drop = drop + [dict(r) for r in said.get("drop", ())]
     car = Car(key, drop)
+    for w, off in cars_join.WHEELS.get(key, {}).get("axle", {}).items():
+        car.wheels[w] = car.wheels[w] + off
     looks = {}
 
     def look(name):
@@ -563,6 +577,8 @@ def make(key, folder=OUT):
     if lamp is not None:
         f.node("Body_Lamps", f.mesh("Body_Lamps", [lamp[:2]]))
         drop += lamp[2]
+    drop += headlamps.build(key, car, f)
+    drop += car_trim.script(key, car, f)
     if "tyre" in said or "disc" in said:
         wheels, rules = wheel_parts(key, car, said)
         drop += rules

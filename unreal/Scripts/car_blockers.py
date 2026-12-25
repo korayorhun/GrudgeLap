@@ -10,6 +10,7 @@ import numpy as np
 
 CELL = 0.02
 LID = 3            # cells of the lid's sheet, 6 cm
+UNDER = 0.045      # how far under the skin the lid's sheet hangs
 
 
 def points_on(triangles, step):
@@ -79,6 +80,9 @@ def floor_sheet(lowest, top, x0, z0):
     margin = int(0.10 / CELL)
     inside = np.zeros_like(body)
     inside[:, margin:-margin] = True
+    # Behind the nose's own skin, too, which runs back at the sides and under the grille: there the sheet's front edge lay in the air as a black shard (the 458).
+    for i, row in enumerate(np.isfinite(top)):
+        inside[i, :(int(np.argmax(row)) if row.any() else 0) + margin] = False
     is_open = (lowest > level[None, :] + 0.13) & body & inside
     sheet = grow(is_open, 2) & body & inside
     quads = [[(x0 + i * CELL, level[a], z0 + a * CELL), (x0 + (i + 1) * CELL, level[a], z0 + a * CELL), (x0 + (i + 1) * CELL, level[b - 1], z0 + b * CELL), (x0 + i * CELL, level[b - 1], z0 + b * CELL)]
@@ -113,11 +117,14 @@ def radiator_sheet(points, top, level, x0, low, shape):
 
 
 def lid_sheet(points, low, high, hubs, eye, level):
-    """A sheet 3 cm under the bonnet and under the boot's lid, whose gaps are then dark as they are on a car."""
+    """A sheet a hand's breadth inside the bonnet's and the boot lid's rims and under their skin, so that their gaps are dark as they are on a car."""
+    from scipy import ndimage   # here, not above: the cabins' library loads this module in Blender, whose Python has no scipy
     half = max(abs(low[0]), high[0]) - 0.05
     nx, nz = int(2 * half / CELL) // LID * LID, int((high[2] - low[2]) / CELL) // LID * LID
     x0 = -nx * CELL / 2
     top = -nearest(points, 0, 2, -points[:, 1], (x0, low[2]), (nx, nz))
+    # The lowest of each cell and its neighbours: over a wing's steep flank the sheet's corners still stood 5 cm out of the skin (458).
+    top = np.where(np.isfinite(top), ndimage.minimum_filter(np.where(np.isfinite(top), top, 1e3), 3), top)
     coarse = top.reshape(nx // LID, LID, nz // LID, LID)
     whole = np.isfinite(coarse).all((1, 3))
     coarse = np.where(np.isfinite(coarse), coarse, -1e3)
@@ -126,20 +133,22 @@ def lid_sheet(points, low, high, hubs, eye, level):
     # Over the front wheels' bay and behind the rear ones, and only what lies lower than the belt line: the cabin is not closed.
     bay = ((z > low[2] + 0.12) & (z < hubs[:2, 2].mean() + 0.30)) | ((z > hubs[2:, 2].mean() + 0.10) & (z < high[2] - 0.12))
     use = whole & (most - least < 0.10) & (most > np.median(level) + 0.30) & bay[None, :] & (most < eye[1] - 0.12)
+    # Not out to its own rim: where the skin rolls away at an edge the sheet's corners came through it as black splinters (tailgates, a spoiler's foot).
+    use &= ndimage.binary_erosion(ndimage.binary_fill_holes(use), np.ones((3, 3)))
     n, m = use.shape
     corner = np.full((n + 1, m + 1), np.inf)
     for di in (0, 1):
         for dj in (0, 1):
             corner[di:n + di, dj:m + dj] = np.minimum(corner[di:n + di, dj:m + dj], np.where(use, least, np.inf))
-    corner -= 0.03
+    corner -= UNDER
     step = LID * CELL
     return [[(x0 + i * step, corner[i, j], low[2] + j * step), (x0 + (i + 1) * step, corner[i + 1, j], low[2] + j * step), (x0 + (i + 1) * step, corner[i + 1, j + 1], low[2] + (j + 1) * step),
              (x0 + i * step, corner[i, j + 1], low[2] + (j + 1) * step)] for i, j in zip(*np.nonzero(use))]
 
 
-def wheel_sheet(points, hubs, level, low, high):
+def wheel_sheet(points, hubs, level, low, high, ridge):
     """Seen from the side: where a straight line through a wheel house meets nothing on its way across the car, the sunlit road beyond shone beside the tyre. A sheet in the car's
-    middle closes it."""
+    middle closes it. ridge: the height of the skin on the middle line, under which it ends: over it, it stood out of the McLaren's low bonnet as a fin."""
     nz, ny = len(level), int((high[1] - low[1]) / CELL)
     k, j = np.floor((points[:, 2] - low[2]) / CELL).astype(int), np.floor((points[:, 1] - low[1]) / CELL).astype(int)
     ok = (k >= 0) & (j >= 0) & (k < nz) & (j < ny)
@@ -149,7 +158,7 @@ def wheel_sheet(points, hubs, level, low, high):
     house = np.zeros((nz, ny), bool)
     for hub in (hubs[:2].mean(0), hubs[2:].mean(0)):
         house |= (np.abs(z - hub[2]) < 0.52)[:, None] & (y < hub[1] + 0.40)[None, :]
-    house &= y[None, :] > level[:, None] - 0.01
+    house &= (y[None, :] > level[:, None] - 0.01) & (y[None, :] < ridge[:, None] - 0.03)
     is_open = house & ~met
     sheet = grow(is_open, 3) & house
     quads = [[(0.0, low[1] + a * CELL, low[2] + i * CELL), (0.0, low[1] + b * CELL, low[2] + i * CELL), (0.0, low[1] + b * CELL, low[2] + (i + 1) * CELL), (0.0, low[1] + a * CELL, low[2] + (i + 1) * CELL)]
@@ -169,7 +178,9 @@ def find(triangles, hubs, eye):
     floor, level, floor_share = floor_sheet(lowest, top, x0, low[2])
     radiator, bay_share, maps = radiator_sheet(points[np.abs(points[:, 0]) < between + 0.1], top, level, x0, low, (nx, ny))
     lid = lid_sheet(points, low, high, hubs, eye, level)
-    wheels, side_share = wheel_sheet(points, hubs, level, low, high)
+    middle = top[nx // 2 - 2:nx // 2 + 2]
+    ridge = np.where(np.isfinite(middle).any(axis=0), np.where(np.isfinite(middle), middle, np.inf).min(axis=0), -np.inf)
+    wheels, side_share = wheel_sheet(points, hubs, level, low, high, ridge)
     quads = {name: np.array(q, np.float64).reshape(-1, 4, 3) for name, q in (("floor", floor), ("radiator", radiator), ("lid", lid), ("wheels", wheels))}
     return quads, {"floor": floor_share, "radiator": bay_share, "wheels": side_share}, maps
 

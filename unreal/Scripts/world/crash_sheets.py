@@ -2,7 +2,7 @@
 
 Usage: python crash_sheets.py <folder with crash_fluid.py's output> [<name...>]     names: burst engine puff dirt steam paint glass bits (all of them without names)
 
-A sheet is 64 pictures, eight in a row, in three textures of numbers (no sRGB): <name>_a: red what the smoke covers, green its own glow (the red light's cube root over GLOW cd/m2), blue
+A sheet is 64 pictures, eight in a row, in three textures of numbers (no sRGB): <name>_a: red what the smoke covers, green its own glow (the red light's fourth root over GLOW cd/m2), blue
 how yellow that glow is (green light over red, doubled); <name>_b: the light it sends to the eye when lit from its right, left, top and bottom; <name>_c: how it moves across the
 picture and up it (m/s over MOTION, half is still), lit from behind, lit from the eye's side. <name>.json says how large and how fast. All of it is this repository's own work.
 """
@@ -13,17 +13,19 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+from scipy.ndimage import gaussian_filter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 OUT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import", "World", "Crash")
-GLOW = 60000.0
+GLOW = 500000.0
 MOTION = 12.0
 # Tile width and height of _a; _b and _c are half of it for the fires, whose light is their own, and for the dust.
 TILES = {"burst": (512, 512, 2), "engine": (256, 512, 2), "puff": (256, 256, 1), "dirt": (512, 256, 2), "steam": (256, 512, 2)}
 NARROW = {"burst": 0.30, "puff": 0.50, "dirt": 0.38}      # what grows is drawn through a window that grows with it: the first picture's share of the last one's size, on the ground's middle
 GROWS = 0.85
+TOP = {"engine": 0.40, "burst": 0.16, "steam": 0.30, "puff": 0.14, "dirt": 0.14}      # what rises out of the picture thins out over this share of its height, or the card's edge cuts it off
 
 
 def resized(picture, wide, high, share=1.0):
@@ -32,6 +34,14 @@ def resized(picture, wide, high, share=1.0):
     box = (w * (0.5 - share / 2), h * (1.0 - share), w * (0.5 + share / 2), h)
     shrink = wide < w * share
     return np.stack([np.asarray(Image.fromarray(picture[..., k].astype(np.float32)).resize((wide, high), Image.Resampling.BOX if shrink else Image.Resampling.BICUBIC, box=box)) for k in range(n)], -1)
+
+
+def faded(wide, high, top):
+    """1 inside, 0 at the rim: above over a share of the height, at the sides over a little, at the foot over a few pixels (a filtered tile must not show its neighbour)."""
+    step = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
+    x, y = (np.arange(wide) + 0.5) / wide, (np.arange(high) + 0.5) / high
+    side = step((np.minimum(x, 1 - x) - 0.008) / 0.07)
+    return (step((y - 0.008) / top) * step((1 - y - 0.004) / 0.012))[:, None] * side[None, :]
 
 
 def loop(seen, light, pictures=64, blend=16):
@@ -74,26 +84,18 @@ def sheet(name, source):
         # The movement is only known where there is something to see: it is spread out from there, weighed by what is seen, so that a filtered edge does not read "still".
         weight = np.maximum(s[..., 6:7], 0.0)
         flow = s[..., 4:6] * weight
-        small = resized(np.concatenate([flow, weight], -1), tw // half, th // half, window)
-        blur = np.stack([np.asarray(Image.fromarray(small[..., q].astype(np.float32)).filter(ImageFilter.GaussianBlur(3))) if False else small[..., q] for q in range(3)], -1)
-        wide_f, wide_w = blur[..., :2].copy(), blur[..., 2].copy()
-        for reach in (2, 4, 8, 16):
-            f2, w2 = wide_f, wide_w
-            for axis in (0, 1):
-                f2 = (np.roll(f2, reach, axis) + 2 * f2 + np.roll(f2, -reach, axis)) / 4
-                w2 = (np.roll(w2, reach, axis) + 2 * w2 + np.roll(w2, -reach, axis)) / 4
-            wide_f, wide_w = blur[..., :2] + 0.02 * f2, blur[..., 2] + 0.02 * w2
-        motion = wide_f / np.maximum(wide_w, 1e-6)[..., None]
+        small = np.maximum(resized(np.concatenate([flow, weight], -1), tw // half, th // half, window), -1e6)
+        # Smooth, or the pictures between two pictures come out in steps.
+        near = sum(share * np.stack([gaussian_filter(small[..., q], reach, mode="constant") for q in range(3)], -1) for reach, share in ((2.5, 1.0), (7.0, 0.06), (20.0, 0.004), (60.0, 0.0003)))
+        motion = near[..., :2] / np.maximum(near[..., 2:], 1e-9)
         big = resized(s[..., :4], tw, th, window)
         glow = np.maximum(big[..., 1:4], 0.0) * 1000.0
-        # A few pixels at a tile's rim are left empty, or its neighbour shows there from afar.
-        rim = np.minimum.outer(np.minimum(np.arange(th), 1e9), np.full(tw, 1e9))
-        edge = np.clip(np.minimum(np.arange(tw), np.arange(tw)[::-1]) / 6.0 - 0.3, 0, 1)[None, :] * np.clip(np.arange(th) / 6.0 - 0.3, 0, 1)[:, None]
+        edge = faded(tw, th, TOP[name])
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 0] = np.clip(big[..., 0], 0, 1) * edge
-        a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 1] = np.clip(glow[..., 0] / GLOW, 0, 1) ** (1 / 3) * edge
+        a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 1] = np.clip(glow[..., 0] * edge / GLOW, 0, 1) ** 0.25
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 2] = np.clip(2.0 * glow[..., 1] / np.maximum(glow[..., 0], 1.0), 0, 1)
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 3] = 1.0
-        lit = np.clip(resized(l, tw // half, th // half, window) * share, 0, 1)
+        lit = np.clip(resized(l, tw // half, th // half, window) * share, 0, 1) * faded(tw // half, th // half, TOP[name])[..., None]
         cut = (slice(y * th // half, (y + 1) * th // half), slice(x * tw // half, (x + 1) * tw // half))
         b[cut] = lit[..., [0, 1, 2, 3]]
         c[cut] = np.concatenate([np.clip(motion / MOTION * 0.5 + 0.5, 0, 1), lit[..., [4, 5]]], -1)
@@ -165,81 +167,89 @@ def paint(n=1024):
 
 
 def glass(n=2048, metres=1.7):
-    """A windscreen's web round the place it was struck, a square of 1.7 m: laminated glass cracks in rays from there and in rings between them, finer and finer towards the middle.
+    """A windscreen's web round the place it was struck, a square of 1.7 m: laminated glass cracks in rays from there and in rings between them, finer and finer towards the middle, and
+    stays where it is. Where the frame or the bonnet struck it too there is a second, smaller web.
     Red the cracks themselves (their width and depth), green how much light each piece of a crack throws back (its own slant, so that some glint and others are dark), blue
-    the crushed glass in the middle, alpha the tilt of the pieces between the cracks (what is seen through them jumps a little)."""
+    how far the glass is crushed to white grains, alpha the tilt of the pieces between the cracks."""
+    from scipy.spatial import Voronoi, cKDTree
     rng = np.random.default_rng(12)
     big = 2
     size = n * big
     px = size / metres                 # pixels a metre
-    crack, glint = Image.new("F", (size, size), 0.0), Image.new("F", (size, size), 0.5)
-    draw, shine = ImageDraw.Draw(crack), ImageDraw.Draw(glint)
-    middle = size / 2
+    crack, glint, crush = Image.new("F", (size, size), 0.0), Image.new("F", (size, size), 0.5), Image.new("F", (size, size), 0.0)
+    draw, shine, dust = ImageDraw.Draw(crack), ImageDraw.Draw(glint), ImageDraw.Draw(crush)
+    at = lambda q: (size / 2 + q[0] * px, size / 2 + q[1] * px)
 
     def line(points, width, deep):
         for a, b in zip(points[:-1], points[1:]):
-            slant = float(np.clip(rng.beta(0.7, 1.3), 0, 1))
+            slant = float(np.clip(rng.beta(0.8, 1.2), 0, 1))
+            wide = max(int(round(width * px * rng.uniform(0.7, 1.3))), 1)
             # A crack's plane turns as it runs: the light it throws back changes along it.
-            shine.line([a, b], fill=slant, width=int(width * px * 3 + 5))
-            draw.line([a, b], fill=float(deep), width=max(int(round(width * px)), 1))
+            shine.line([at(a), at(b)], fill=slant, width=wide + 5)
+            draw.line([at(a), at(b)], fill=float(deep), width=wide)
 
-    def ray(angle, start, end, bend, step=0.02):
-        points, r, turn = [], start, 0.0
-        while r < end:
-            points.append((middle + math.cos(angle) * r * px, middle + math.sin(angle) * r * px))
-            turn = turn * 0.8 + rng.normal(0, bend)
-            angle += turn * step / max(r, 0.05)
-            r += step * rng.uniform(0.6, 1.4)
-        return points, angle
-
-    rays = 34
-    angles = np.sort((np.arange(rays) + rng.uniform(-0.36, 0.36, rays)) / rays * 2 * np.pi)
-    ends = np.clip(rng.gamma(3.0, 0.16, rays) + 0.12, 0.16, 1.3)
-    paths = []
-    for angle, end in zip(angles, ends):
-        points, _ = ray(angle, 0.012, end, 0.10)
-        paths.append(points)
-        for k in range(len(points) - 1):
-            far = k / max(len(points) - 1, 1)
-            line(points[k:k + 2], 0.0011 * (1.25 - far), 1.0 - 0.45 * far)
-        # Long ones fork.
-        for _ in range(rng.poisson(end * 1.4)):
-            at = rng.integers(len(points) // 3, len(points))
-            r = 0.012 + (end - 0.012) * at / len(points)
-            twig, _ = ray(math.atan2(points[at][1] - middle, points[at][0] - middle) + rng.choice([-1, 1]) * rng.uniform(0.08, 0.25), r, r + rng.uniform(0.08, 0.4), 0.12)
-            if len(twig) > 1:
-                line([points[at]] + twig[1:], 0.0008, 0.6)
-    # Rings: pieces of polygons from ray to ray, closer together towards the middle, with gaps further out.
-    radii = [0.018]
-    while radii[-1] < 0.62:
-        radii.append(radii[-1] * rng.uniform(1.10, 1.24) + 0.006)
-    for radius in radii:
-        for k in range(rays):
-            if ends[k] < radius or ends[(k + 1) % rays] < radius or rng.random() > np.clip(1.12 - radius * 1.35, 0.12, 0.97):
+    everything = []
+    for centre, reach, rays in (((0.0, 0.0), 1.35, 15), ((0.40, 0.17), 0.42, 9), ((-0.52, 0.24), 0.26, 7)):
+        centre = np.array(centre)
+        # Places for the pieces: rings of them, each ring wider than the one within, the pieces longer along the rays than across.
+        places, r = [centre + rng.normal(0, 0.002, 2)], 0.007
+        while r < reach:
+            step = 0.004 + 0.155 * r
+            count = int(np.clip(2 * np.pi * r / (step * 0.62), 9, 74))
+            t = (np.arange(count) + rng.uniform(-0.42, 0.42, count)) / count * 2 * np.pi + rng.random() * 6.0
+            far = r + rng.uniform(-0.55, 0.55, count) * step
+            places += list(centre + np.stack([np.cos(t) * far, np.sin(t) * far], 1))
+            r += step
+        cells = Voronoi(np.array(places))
+        for (i, j), ridge in zip(cells.ridge_points, cells.ridge_vertices):
+            if -1 in ridge:
                 continue
-            def on(path, r):
-                i = min(range(len(path)), key=lambda q: abs(math.hypot(path[q][0] - middle, path[q][1] - middle) - r * px))
-                return path[i]
-            r1, r2 = radius * rng.uniform(0.93, 1.07), radius * rng.uniform(0.93, 1.07)
-            a, b = on(paths[k], r1), on(paths[(k + 1) % rays], r2)
-            mid = ((a[0] + b[0]) / 2 + rng.normal(0, 0.05) * radius * px, (a[1] + b[1]) / 2 + rng.normal(0, 0.05) * radius * px)
-            line([a, mid, b], 0.0009, np.clip(1.0 - radius * 0.7, 0.45, 1.0))
-    # The crushed middle: a handful of white dust and splinters.
-    crush = Image.new("F", (size, size), 0.0)
-    dust = ImageDraw.Draw(crush)
-    for _ in range(2600):
-        r = abs(rng.normal(0, 0.030)); t = rng.random() * 2 * np.pi
-        x, y = middle + math.cos(t) * r * px, middle + math.sin(t) * r * px
-        l = rng.uniform(0.001, 0.007) * px; u = rng.random() * np.pi
-        dust.line([(x, y), (x + math.cos(u) * l, y + math.sin(u) * l)], fill=float(rng.uniform(0.3, 1.0)), width=int(rng.integers(1, 4)))
-    # The pieces between the cracks, each turned a little of its own.
+            a, b = cells.vertices[ridge[0]] - centre, cells.vertices[ridge[1]] - centre
+            middle = (a + b) / 2
+            r = float(np.hypot(*middle))
+            if r > reach or np.hypot(*(b - a)) > 0.35:
+                continue
+            along = abs(float((b - a) @ middle)) / max(r * float(np.hypot(*(b - a))), 1e-9)      # 1 for a ray, 0 for a ring
+            share = r / reach
+            keep = np.clip(1.25 - 1.9 * share, 0.0, 1.0) * along + np.clip(1.10 - 2.9 * share, 0.0, 1.0) * (1 - along)
+            if rng.random() > keep:
+                continue
+            deep = np.clip(1.05 - 1.1 * share, 0.32, 1.0) * rng.uniform(0.75, 1.0)
+            half = (a + b) / 2 + rng.normal(0, 0.035, 2) * np.hypot(*(b - a))
+            line([a + centre, half + centre, b + centre], 0.0009 + 0.0009 * math.exp(-r / 0.07), deep)
+        # The great rays, which run on to the frame.
+        for t in (np.arange(rays) + rng.uniform(-0.38, 0.38, rays)) / rays * 2 * np.pi:
+            end, r, turn, path = reach * np.clip(rng.gamma(2.6, 0.24), 0.25, 1.0), 0.004, 0.0, []
+            while r < end:
+                path.append(centre + r * np.array([math.cos(t), math.sin(t)]))
+                turn = turn * 0.82 + rng.normal(0, 0.10)
+                step = 0.012 + 0.05 * r
+                t += turn * step / max(r, 0.05)
+                r += step * rng.uniform(0.6, 1.5)
+            for k in range(1, len(path)):
+                away = float(np.hypot(*(path[k] - centre))) / end
+                line(path[k - 1:k + 1], 0.0017 * (1 - 0.6 * away), np.clip(1.1 - 0.5 * away, 0.45, 1.0))
+        # Crushed white where it was struck, grains and splinters round it.
+        strength = min(reach, 1.0)
+        for _ in range(int(5200 * strength)):
+            r = abs(rng.normal(0, 0.036 * strength ** 0.5)) if rng.random() < 0.8 else rng.uniform(0, 0.14)
+            t = rng.random() * 2 * np.pi
+            q = centre + r * np.array([math.cos(t), math.sin(t)])
+            l, u = rng.uniform(0.0008, 0.006), rng.random() * np.pi
+            dust.line([at(q), at(q + l * np.array([math.cos(u), math.sin(u)]))], fill=float(rng.uniform(0.25, 1.0)), width=int(rng.integers(1, 4)))
+        everything.append((centre, reach))
+    # The pieces between the cracks, each turned a little of its own; the small ones near the middle are clouded.
     from scipy import ndimage
-    whole = np.asarray(crack.resize((n, n), Image.Resampling.BOX), np.float32)
-    label, count = ndimage.label(whole < 0.06)
-    turned = np.concatenate([[0.5], np.clip(rng.normal(0.5, 0.16, count), 0, 1)])[label]
     down = lambda im: np.clip(np.asarray(im.resize((n, n), Image.Resampling.BOX), np.float32), 0, 1)
-    Image.fromarray(np.round(np.stack([down(crack), down(glint), down(crush), turned], -1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "cracks.png"))
-    print(f"cracks.png: {rays} rays, {len(radii)} rings, {count} pieces")
+    whole = down(crack)
+    label, count = ndimage.label(whole < 0.10)
+    turned = np.concatenate([[0.5], np.clip(rng.normal(0.5, 0.17, count), 0, 1)])[label]
+    cloud = np.concatenate([[0.0], rng.random(count) ** 2.2])[label]
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / n * metres - metres / 2
+    near = sum(math.sqrt(reach) * np.exp(-np.hypot(xx - c[0], yy - c[1]) / (0.085 * reach ** 0.5)) for c, reach in everything)
+    white = np.clip(down(crush) + 0.75 * cloud * np.clip(near, 0, 1), 0, 1)
+    Image.fromarray(np.round(np.stack([whole, down(glint), white, turned], -1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "cracks.png"))
+    print(f"cracks.png: {count} pieces between the cracks")
 
 
 def bits():

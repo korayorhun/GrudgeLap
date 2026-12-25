@@ -17,6 +17,9 @@ OVER = 0.001         # how far the pane lies over the model's glass
 FLAT = 0.9           # cosine between a piece of the glass and the whole of it: a convex mirror, not its bezel
 AREA = 0.005, 0.03   # square metres a mirror's glass can have
 TALL = 1.2           # its height over its width at the most: a strip of the painted door frame is taller
+# The black rubber edge of a glass that stands in painted metal: without it the paint ran up to the glass, and the mirror read as a coloured outline round a hole. How far the edge reaches over
+# the glass and over the housing, and how far it stands out there (metres). The Testarossa's housing is a flat frame 1.2 mm over the pane, the others' glass lies deep in its shell.
+EDGE = {"flat12": (0.0052, 0.0040, 0.0024), "458": (0.0060, 0.0008, 0.0016), "brz": (0.0055, 0.0008, 0.0016), "turbohatch": (0.0050, 0.0008, 0.0016), "hothatch": (0.0045, 0.0008, 0.0016)}
 
 
 def patches(triangles):
@@ -32,6 +35,58 @@ def patches(triangles):
         if (new == label).all():
             return label[corner[:, 0]]
         label = new
+
+
+def edge(points, normals, index, key):
+    """The rubber round a pane of find(): (positions, normals, indices), or None for a car whose housing is dark already."""
+    if key not in EDGE:
+        return None
+    over, beyond, proud = EDGE[key]
+    whole = normals.mean(axis=0)
+    whole /= np.linalg.norm(whole)
+    right = np.cross([0.0, 1.0, 0.0], whole)
+    right /= np.linalg.norm(right)
+    down = np.cross(right, whole)
+    middle = points.mean(axis=0)
+    flat = np.stack([(points - middle) @ right, (points - middle) @ down], axis=1)
+    # The glass is slightly domed and may lean against its mean normal: its height as a quadratic of the place.
+    terms = lambda q: np.stack([np.ones(len(q)), q[:, 0], q[:, 1], q[:, 0] ** 2, q[:, 0] * q[:, 1], q[:, 1] ** 2], axis=1)
+    dome, *_ = np.linalg.lstsq(terms(flat), (points - middle) @ whole, rcond=1e-8)
+    # The outline: the sides that only one triangle has, walked round.
+    sides = np.concatenate([index[:, [0, 1]], index[:, [1, 2]], index[:, [2, 0]]])
+    _, first, count = np.unique(np.sort(sides, axis=1), axis=0, return_index=True, return_counts=True)
+    after = {int(a): int(b) for a, b in sides[first[count == 1]]}
+    way = [next(iter(after))]
+    while after.get(way[-1]) not in (None, way[0]) and len(way) <= len(after):
+        way.append(after[way[-1]])
+    if len(way) < 6:
+        return None
+    line = flat[way]
+    # Its corners rounded as rubber lies: even steps, then a mean over a few millimetres.
+    steps = np.linalg.norm(np.roll(line, -1, axis=0) - line, axis=1)
+    run = np.r_[0.0, np.cumsum(steps)]
+    n = max(48, int(run[-1] / 0.0025))
+    at = np.linspace(0.0, run[-1], n, endpoint=False)
+    line = np.stack([np.interp(at, run, np.r_[line[:, k], line[:1, k]]) for k in (0, 1)], axis=1)
+    weight = np.exp(-0.5 * (np.arange(-4, 5) / 1.6) ** 2)
+    line = sum(w * np.roll(line, k, axis=0) for k, w in zip(range(-4, 5), weight / weight.sum()))
+    along = np.roll(line, -1, axis=0) - np.roll(line, 1, axis=0)
+    outward = np.stack([along[:, 1], -along[:, 0]], axis=1)
+    outward /= np.linalg.norm(outward, axis=1, keepdims=True)
+    if ((line - line.mean(axis=0)) * outward).sum() < 0:
+        outward = -outward
+    rows, slopes = [], []
+    for reach, height, lean in ((-over, 0.0001, -1.1), (-over + 0.0008, 0.65 * proud, -0.8), (-over + 0.0022, proud, -0.15), (beyond - 0.0014, proud, 0.15), (beyond - 0.0004, 0.72 * proud, 0.8), (beyond, 0.45 * proud, 1.1)):
+        q = line + outward * reach
+        rows.append(middle + q[:, :1] * right + q[:, 1:] * down + (terms(q) @ dome + height)[:, None] * whole)
+        slopes.append(np.cos(lean) * whole + np.sin(lean) * (outward[:, :1] * right + outward[:, 1:] * down))
+    i, j = np.meshgrid(np.arange(len(rows) - 1), np.arange(n), indexing="ij")
+    a, b, c, d = i * n + j, i * n + (j + 1) % n, (i + 1) * n + j, (i + 1) * n + (j + 1) % n
+    faces = np.concatenate([np.stack([a, b, d], axis=-1).reshape(-1, 3), np.stack([a, d, c], axis=-1).reshape(-1, 3)])
+    position, normal = np.concatenate(rows), np.concatenate(slopes)
+    wrong = np.einsum("ij,ij->i", np.cross(position[faces[:, 1]] - position[faces[:, 0]], position[faces[:, 2]] - position[faces[:, 0]]), normal[faces].sum(axis=1)) < 0
+    faces[wrong] = faces[wrong][:, ::-1]
+    return position, normal, faces
 
 
 def find(triangles, materials, key, eye):

@@ -8,7 +8,9 @@ namespace GrudgeLap.Physics.Race;
 /// both directions. Kinematic: they ride the road frames and never leave their lane, so avoiding them is the
 /// player's problem; but since 0.9.1 they keep their distance like drivers do, slowing behind a slower drone or the
 /// player's car in their lane (before, a faster drone drove through a slower one, and a car stopped in a lane was
-/// run down at full speed), and a knock from the player changes their speed.
+/// run down at full speed), and a knock from the player changes their speed. Since 0.92 one of them may be a tipper
+/// truck and one a school bus (<see cref="TrafficKind"/>), each with its own size, weight and manners
+/// (<see cref="TrafficBody"/>); they ride the same loop, which never touches the stunt route.
 /// </summary>
 public sealed class Traffic
 {
@@ -20,25 +22,28 @@ public sealed class Traffic
     /// lifts it by the difference).
     /// </summary>
     public const float RideHeight = 0.61f;
-    /// <summary>Half a drone's length and width (m), for the gap ahead and the knocks.</summary>
+    /// <summary>Half a car's length and width (m), for the gap ahead and the knocks; the heavy drones have their own (<see cref="TrafficBody"/>).</summary>
     public const float HalfLength = 2.15f;
     public const float HalfWidth = 0.95f;
-    /// <summary>A drone, kg.</summary>
+    /// <summary>A car among the drones, kg.</summary>
     public const float Mass = 1250f;
-    /// <summary>How far ahead a drone looks for something in its lane (m).</summary>
-    private const float Lookahead = 70f;
-    /// <summary>The gap (m, bumper to bumper) a drone stops at behind a standing car, and its time gap (s) behind a moving one.</summary>
+    /// <summary>The gap (m, bumper to bumper) a drone stops at behind a standing car.</summary>
     private const float StandingGap = 3f;
-    private const float Headway = 1.2f;
-    /// <summary>The deceleration a drone plans its stops with, and the hardest it brakes (m/s^2).</summary>
-    private const float ComfortBraking = 4f;
-    private const float Braking = 7f;
-    private const float Accelerating = 1.6f;
+    /// <summary>
+    /// The fewest drones going the player's way for one of them to be the truck, and the fewest coming the other way for
+    /// one of them to be the bus: on an emptier road every drone stays a car.
+    /// </summary>
+    public const int FewestWithTruck = 3, FewestWithBus = 2;
 
     private readonly TrackGeometry _track;
     private readonly List<TrafficCar> _cars = new();
 
-    public Traffic(TrackGeometry track, int sameDirection, int oncoming, int seed = 11)
+    /// <param name="heavies">
+    /// Whether the truck and the bus take part. The truck is the second of the drones going the player's way: the first
+    /// drives just ahead of the start, where a slow, broad vehicle would block the first seconds of a credit. The bus is
+    /// the first of the oncoming ones, so that it passes on the start straight, which both routes share.
+    /// </param>
+    public Traffic(TrackGeometry track, int sameDirection, int oncoming, int seed = 11, bool heavies = false)
     {
         _track = track;
         var random = new Random(seed);
@@ -48,19 +53,33 @@ public sealed class Traffic
         for (var i = 0; i < sameDirection; i++)
         {
             var s = 260f + loop * i / MathF.Max(sameDirection, 1);
-            var cruise = 20f + (float)random.NextDouble() * 4f;
-            var car = new TrafficCar { Oncoming = false, LaneOffset = LaneOffset, Speed = cruise, CruiseSpeed = cruise, Colour = i % 3 };
+            var kind = heavies && i == 1 && sameDirection >= FewestWithTruck ? TrafficKind.Truck : TrafficKind.Car;
+            var cruise = Cruise(kind, 20f, 4f, (float)random.NextDouble());
+            var car = new TrafficCar { Kind = kind, Oncoming = false, LaneOffset = LaneOffset, Speed = cruise, CruiseSpeed = cruise, Colour = i % 3 };
             Place(car, s % loop);
             _cars.Add(car);
         }
         for (var i = 0; i < oncoming; i++)
         {
             var s = 700f + loop * i / MathF.Max(oncoming, 1);
-            var cruise = 21f + (float)random.NextDouble() * 5f;
-            var car = new TrafficCar { Oncoming = true, LaneOffset = -LaneOffset, Speed = cruise, CruiseSpeed = cruise, Colour = (i + 1) % 3 };
+            var kind = heavies && i == 0 && oncoming >= FewestWithBus ? TrafficKind.Bus : TrafficKind.Car;
+            var cruise = Cruise(kind, 21f, 5f, (float)random.NextDouble());
+            var car = new TrafficCar { Kind = kind, Oncoming = true, LaneOffset = -LaneOffset, Speed = cruise, CruiseSpeed = cruise, Colour = (i + 1) % 3 };
             Place(car, s % loop);
             _cars.Add(car);
         }
+    }
+
+    /// <summary>
+    /// A drone's speed on an empty road: a car's between <paramref name="slowest"/> and <paramref name="spread"/> m/s more,
+    /// a heavy one's from its own, narrower range at the cars' lower end. Drones do not overtake each other, so a truck much
+    /// slower than the cars would gather all of them behind it within a credit.
+    /// </summary>
+    private static float Cruise(TrafficKind kind, float slowest, float spread, float share)
+    {
+        if (kind == TrafficKind.Car) return slowest + share * spread;
+        var body = TrafficBody.Of(kind);
+        return body.SlowestCruise + share * body.CruiseSpread;
     }
 
     public IReadOnlyList<TrafficCar> Cars => _cars;
@@ -72,29 +91,31 @@ public sealed class Traffic
 
     /// <summary>
     /// Moves the drones on by <paramref name="dt"/>. Each keeps to its cruising speed unless something is in its lane
-    /// ahead within <see cref="Lookahead"/> metres of road: the player's car (<paramref name="player"/>) or a slower
+    /// ahead within <see cref="TrafficBody.Lookahead"/> metres of road: the player's car (<paramref name="player"/>) or a slower
     /// drone; then it slows to keep its distance (<see cref="Follow"/>), braking at up to 7 m/s^2 (a driver's firm
-    /// stop), and picks up again at 1.6 m/s^2. Distances are measured along the road, so a bend does not hide a car.
+    /// stop; the heavy ones 5), and picks up again at 1.6 m/s^2 (the heavy ones at half of that or less). Distances are
+    /// measured along the road, so a bend does not hide a car.
     /// </summary>
     public void Step(float dt, RoadUser? player)
     {
         var loop = LoopLength;
         foreach (var car in _cars)
         {
+            var body = car.Body;
             var target = car.CruiseSpeed;
             var here = LoopPosition(car.Path, car.Distance);
-            if (player is { } p && !float.IsNaN(LoopPosition(p.Path, p.Distance)) && MathF.Abs(p.Lateral - car.LaneOffset) < 1.8f)
+            if (player is { } p && !float.IsNaN(LoopPosition(p.Path, p.Distance)) && MathF.Abs(p.Lateral - car.LaneOffset) < body.HalfWidth + 0.85f)
             {
-                var gap = Ahead(car, here, LoopPosition(p.Path, p.Distance), loop);
-                if (gap < Lookahead) target = MathF.Min(target, Follow(gap, Vector3.Dot(p.Velocity, car.Forward)));
+                var gap = Ahead(car, here, LoopPosition(p.Path, p.Distance), loop, HalfLength);
+                if (gap < body.Lookahead) target = MathF.Min(target, Follow(body, gap, Vector3.Dot(p.Velocity, car.Forward)));
             }
             foreach (var other in _cars)
             {
                 if (ReferenceEquals(other, car) || other.Oncoming != car.Oncoming) continue;
-                var gap = Ahead(car, here, LoopPosition(other.Path, other.Distance), loop);
-                if (gap < Lookahead) target = MathF.Min(target, Follow(gap, other.Speed));
+                var gap = Ahead(car, here, LoopPosition(other.Path, other.Distance), loop, other.Body.HalfLength);
+                if (gap < body.Lookahead) target = MathF.Min(target, Follow(body, gap, other.Speed));
             }
-            car.Speed = MathUtil.MoveToward(car.Speed, target, (target < car.Speed ? Braking : Accelerating) * dt);
+            car.Speed = MathUtil.MoveToward(car.Speed, target, (target < car.Speed ? body.Braking : body.Accelerating) * dt);
         }
         foreach (var car in _cars)
         {
@@ -122,11 +143,11 @@ public sealed class Traffic
 
     /// <summary>
     /// A knock from the player's car: <paramref name="impulse"/> (N s) changes the drone's speed by its share along the
-    /// drone's way (it cannot leave its lane, so the rest is lost), never below a standstill.
+    /// drone's way (it cannot leave its lane, so the rest is lost), never below a standstill. A loaded truck hardly feels it.
     /// </summary>
     public static void Knock(TrafficCar car, Vector3 impulse)
     {
-        car.Speed = MathF.Max(car.Speed + Vector3.Dot(impulse, car.Forward) / Mass, 0f);
+        car.Speed = MathF.Max(car.Speed + Vector3.Dot(impulse, car.Forward) / car.Body.Mass, 0f);
     }
 
     /// <summary>Distance along the traffic loop (start straight, speed route, final stretch), NaN off it.</summary>
@@ -138,13 +159,13 @@ public sealed class Traffic
         _ => float.NaN,
     };
 
-    /// <summary>The gap (m of road, bumper to bumper) from a drone at loop position <paramref name="here"/> to something at <paramref name="there"/> ahead of it, its way round.</summary>
-    private static float Ahead(TrafficCar car, float here, float there, float loop)
+    /// <summary>The gap (m of road, bumper to bumper) from a drone at loop position <paramref name="here"/> to something half as long as <paramref name="halfLength"/> says at <paramref name="there"/> ahead of it, its way round.</summary>
+    private static float Ahead(TrafficCar car, float here, float there, float loop, float halfLength)
     {
         var along = car.Oncoming ? here - there : there - here;
         along %= loop;
         if (along < 0f) along += loop;
-        return along - 2f * HalfLength;
+        return along - car.Body.HalfLength - halfLength;
     }
 
     /// <summary>
@@ -152,11 +173,11 @@ public sealed class Traffic
     /// <paramref name="gap"/> metres ahead: no faster than one can still stop from, braking gently, before the standing
     /// gap; and settling over a second and a half to the time gap behind it.
     /// </summary>
-    private static float Follow(float gap, float speedAhead)
+    private static float Follow(TrafficBody body, float gap, float speedAhead)
     {
         var room = MathF.Max(gap - StandingGap, 0f);
-        var stopping = speedAhead + MathF.Sqrt(2f * ComfortBraking * room);
-        var settling = speedAhead + (gap - StandingGap - Headway * MathF.Max(speedAhead, 0f)) / 1.5f;
+        var stopping = speedAhead + MathF.Sqrt(2f * body.ComfortBraking * room);
+        var settling = speedAhead + (gap - StandingGap - body.Headway * MathF.Max(speedAhead, 0f)) / 1.5f;
         return MathF.Max(MathF.Min(stopping, settling), 0f);
     }
 
@@ -165,7 +186,8 @@ public sealed class Traffic
     {
         foreach (var car in _cars)
         {
-            if (Vector3.Distance(car.Position, point) > radius) continue;
+            // Measured from a car's nose: a bus reaches three metres further than a car does.
+            if (Vector3.Distance(car.Position, point) > radius + car.Body.HalfLength - HalfLength) continue;
             var shift = radius * 1.5f;
             car.Distance += car.Oncoming ? -shift : shift;
             if (car.Oncoming)
@@ -231,14 +253,47 @@ public sealed class Traffic
         return (frame.Origin + frame.Lateral * laneOffset + frame.Normal * RideHeight, LookRotation(forward, frame.Normal));
     }
 
-    private static void Pose(TrafficCar car)
+    private void Pose(TrafficCar car)
     {
         var frame = car.Path.FrameAt(car.Distance);
         car.Frame = frame;
-        car.Position = frame.Origin + frame.Lateral * car.LaneOffset + frame.Normal * RideHeight;
-        var forward = car.Oncoming ? -frame.Tangent : frame.Tangent;
+        var body = car.Body;
+        if (body.FrontAxle <= 0f)
+        {
+            car.Position = frame.Origin + frame.Lateral * car.LaneOffset + frame.Normal * RideHeight;
+            car.Forward = car.Oncoming ? -frame.Tangent : frame.Tangent;
+            car.Orientation = LookRotation(car.Forward, frame.Normal);
+            return;
+        }
+        // A long vehicle stands on its axles. Posed at its middle like a car, its front wheels, over four metres ahead of
+        // that, would hang over a crest's far side or sink into the foot of a hill.
+        var (front, frontUp) = LaneAt(car, body.FrontAxle);
+        var (rear, rearUp) = LaneAt(car, -body.RearAxle);
+        var forward = Vector3.Normalize(front - rear);
+        var up = frontUp + rearUp;
+        up = Vector3.Normalize(up - forward * Vector3.Dot(up, forward));
         car.Forward = forward;
-        car.Orientation = LookRotation(forward, frame.Normal);
+        car.Position = rear + forward * body.RearAxle + up * RideHeight;
+        car.Orientation = LookRotation(forward, up);
+    }
+
+    /// <summary>The middle of a drone's lane on the road's surface, <paramref name="ahead"/> metres on along its way, and the road's normal there.</summary>
+    private (Vector3 Position, Vector3 Normal) LaneAt(TrafficCar car, float ahead)
+    {
+        var path = car.Path;
+        var distance = car.Distance + (car.Oncoming ? -ahead : ahead);
+        if (distance < 0f)
+        {
+            path = Previous(path);
+            distance += path.Length;
+        }
+        else if (distance > path.Length)
+        {
+            distance -= path.Length;
+            path = Next(path);
+        }
+        var frame = path.FrameAt(distance);
+        return (frame.Origin + frame.Lateral * car.LaneOffset, frame.Normal);
     }
 
     /// <summary>Orientation with the given forward (+Z) and up (+Y) axes, as the simulation's car uses them.</summary>
@@ -260,9 +315,53 @@ public sealed class Traffic
 /// </summary>
 public readonly record struct RoadUser(TrackPath Path, float Distance, float Lateral, Vector3 Velocity);
 
+/// <summary>What a drone is.</summary>
+public enum TrafficKind
+{
+    /// <summary>One of the everyday cars; which one, the view decides.</summary>
+    Car,
+    /// <summary>A two-axle tipper of the 1980s with a load of gravel, as the 1989 original had one.</summary>
+    Truck,
+    /// <summary>A North American school bus.</summary>
+    Bus,
+}
+
+/// <summary>
+/// A kind of drone as the simulation needs it: its size (m, from the middle of its length; the height over the road),
+/// its wheels' rolling radius (m), its mass (kg), its range of cruising speeds (m/s) and how it is driven.
+/// </summary>
+/// <param name="Lookahead">How far ahead it looks for something in its lane (m).</param>
+/// <param name="Headway">Its time gap (s) behind something that moves.</param>
+/// <param name="ComfortBraking">The deceleration its driver plans a stop with (m/s^2).</param>
+/// <param name="Braking">The hardest it brakes (m/s^2): air brakes on a loaded truck do about two thirds of a car's.</param>
+/// <param name="Accelerating">How it picks up speed again (m/s^2).</param>
+/// <param name="FrontAxle">How far ahead of its middle the front axle is (m); 0 for a car, which is posed at its middle.</param>
+/// <param name="RearAxle">How far behind its middle the rear axle is (m).</param>
+public sealed record TrafficBody(float HalfLength, float HalfWidth, float Height, float WheelRadius, float Mass, float SlowestCruise, float CruiseSpread,
+    float Lookahead, float Headway, float ComfortBraking, float Braking, float Accelerating, float FrontAxle = 0f, float RearAxle = 0f)
+{
+    /// <summary>The figures every drone had until 0.92.</summary>
+    public static readonly TrafficBody Car = new(Traffic.HalfLength, Traffic.HalfWidth, 1.4f, 0.33f, Traffic.Mass, 20f, 4f, 70f, 1.2f, 4f, 7f, 1.6f);
+    /// <summary>6.67 m from bumper to tailgate, 2.42 m over the tipper body, 11.5 t with its load (unreal/Scripts/world/heavy_truck.py draws it to these).</summary>
+    public static readonly TrafficBody Truck = new(3.335f, 1.21f, 2.74f, 0.505f, 11500f, 19f, 1.5f, 100f, 1.8f, 2.8f, 5f, 0.7f, 2.41f, 2.06f);
+    /// <summary>10.73 m from bumper to bumper, 2.45 m wide, 10.5 t half full (heavy_bus.py).</summary>
+    public static readonly TrafficBody Bus = new(5.365f, 1.225f, 3.09f, 0.505f, 10500f, 19.5f, 1.5f, 100f, 2f, 2.5f, 5f, 0.6f, 4.44f, 1.86f);
+
+    public static TrafficBody Of(TrafficKind kind) => kind switch
+    {
+        TrafficKind.Truck => Truck,
+        TrafficKind.Bus => Bus,
+        _ => Car,
+    };
+}
+
 /// <summary>One drone: where it is on the road graph and its pose for rendering and collision.</summary>
 public sealed class TrafficCar
 {
+    /// <summary>Car, truck or bus; it stays what it was made as.</summary>
+    public TrafficKind Kind { get; init; }
+    /// <summary>The size, weight and manners of its kind.</summary>
+    public TrafficBody Body => TrafficBody.Of(Kind);
     public TrackPath Path = null!;
     public float Distance;
     /// <summary>Speed along its way now, m/s.</summary>

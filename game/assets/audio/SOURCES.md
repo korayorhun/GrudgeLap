@@ -834,6 +834,20 @@ is beside the microphone and makes three seconds of noise with it, which go roun
 
 The wet one is also the water under the player's own tyres (`GlpCarNoise`).
 
+The tipper truck and the school bus have recordings of their own, numbered after the catalogue's cars, all from the HQ
+previews of Freesound by `tools/make-heavies.py`. No recording holds a heavy diesel at one engine speed, near by and
+pulling, for longer than a second or two, so the crankshaft's phase is followed through the pulls, the sound is unwound to
+one engine speed and its cycles of two turns are strung together anew; the idles are loops of the recordings as they are.
+
+| Clip | Source | Stretch | License |
+|---|---|---|---|
+| `traffic/engine14.wav` | Freesound #521273 "dump truck_full stop_air breaks.wav" by leo153, https://freesound.org/people/leo153/sounds/521273/ | the pulls at 39.8, 46.4 and 54.6 s, at 1,450 rpm | CC0 1.0 |
+| `traffic/idle14.wav` | Freesound #435656 "FORD LTL 9000_engine start and idle.wav" by YellowJacketStudios (a tractor of the 1980s), https://freesound.org/people/YellowJacketStudios/sounds/435656/ | from 10 s | CC0 1.0 |
+| `traffic/air14.wav` | Freesound #504865 "air_brakes_loud_fade_out.wav" by rabbydaw, https://freesound.org/people/rabbydaw/sounds/504865/ | 0 to 1.6 s | CC0 1.0 |
+| `traffic/engine15.wav` | Freesound #831721 "Diesel bus pulling away" by pnwheeler (an old bus in Oaxaca), https://freesound.org/people/pnwheeler/sounds/831721/ | the pulls at 3.7, 5.65 and 8.4 s, at 1,770 rpm | CC0 1.0 |
+| `traffic/idle15.wav` | Freesound #450808 "school bus old rattly idle various diesel truck semi dump.wav" by kyles, https://freesound.org/people/kyles/sounds/450808/ | from 6 s | CC0 1.0 |
+| `traffic/air15.wav` | Freesound #607820 "bus air brakes and drive away" by PostProdDog, https://freesound.org/people/PostProdDog/sounds/607820/ | 3.18 to 4.78 s | CC0 1.0 |
+
 ## Train (`train/steam.wav`, `train/whistle.wav`; the Unreal version's diesel: `train/diesel.wav`, `train/horn1.wav` … `horn4.wav`, `train/roll.wav`, `train/clack1.wav` … `clack6.wav`)
 
 | Clip | Source | Slice | License |

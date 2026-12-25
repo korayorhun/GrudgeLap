@@ -60,7 +60,7 @@ car.material("C_Seat", "vinyl", TAN, rough=0.95)
 car.material("C_Card", "vinyl", TAN2, rough=1.0)
 car.material("C_Lining", "lining_vinyl", (0.60, 0.56, 0.48))
 car.material("C_Visor", "vinyl", (0.56, 0.52, 0.44))
-car.material("C_Frame", "gloss_black", 0.031, rough=1.5)                                            # the window frames from inside: black, because the player may paint the car in any colour
+car.material("C_Frame", "plastic_fine", 0.031, rough=0.70, bump=0.15)                               # the window frames from inside: satin black, because the player may paint the car in any colour (glossy they mirrored a blue streak)
 car.material("C_Carpet", "carpet", (0.070, 0.047, 0.032))
 car.material("C_White", "plastic_fine", (0.62, 0.60, 0.53), rough=0.8, bump=0.2)
 car.material("C_Gloss", "gloss_black", 0.030)
@@ -93,7 +93,7 @@ def dash():
     car.add("Cabin_Dash", two_sided(take(107, mat="C_Shroud", shift=1)), 0.035)
     # Behind the grille's slots and under the pad: darkness.
     for a, b in (((0.474, 0.236), (0.482, 0.311)), ((0.360, 0.247), (0.474, 0.240))):
-        x = np.linspace(-0.632, 0.634 if a[1] < 0.24 else 0.600, 30)                                       # its right end shone beside the dash
+        x = np.linspace(-0.632, 0.634, 30) if a[1] < 0.24 else np.linspace(-0.600, 0.050, 16)              # the upper one only under the hood: at the shelf's ends it stood out
         car.add("Cabin_Dash", strip([np.stack([x, 0 * x + p[0], 0 * x + p[1]], 1) for p in (a, b)], mat="C_Dark").flip().aged(0, 0), 0.05)
         car.add("Cabin_Dash", strip([np.stack([x, 0 * x + p[0] + 0.001, 0 * x + p[1] - 0.001], 1) for p in (a, b)], mat="C_Dark").aged(0, 0), 0.05)
     # The strip: the old one's outline; openings for the levers, the lighter and three switches.
@@ -193,7 +193,11 @@ def dials():
     car.needle("rpm", D, hand, table(REVS, 0, 8))
     for name, scale, ends in (("volts", VOLTS, (11, 16)), ("water", WATER, (50, 120)), ("fuel", FUEL, (0, 1))):
         car.needle(name, shifted(D, APART, 0), small, table(scale, *ends))
-    car.live("odo", shifted(D, -APART, 0.0098, 0.0003), 0.0280, 0.0040, "white")
+    # Five figures, as on the real one: the game's picture has a sixth in front and light tenths behind, which this quad leaves out.
+    u, w, h = (1 / 7, 6 / 7), 0.0200, 0.0040
+    five = Geo([(-w / 2, -h / 2, 0), (w / 2, -h / 2, 0), (w / 2, h / 2, 0), (-w / 2, h / 2, 0)], [(0, 1, 2), (0, 2, 3)], [(u[0], 1), (u[1], 1), (u[1], 0), (u[0], 0)], "C_Live").aged(0, 0)
+    car._single("Live_odo", shifted(D, -APART, 0.0098, 0.0003), five, False, size=1.0)
+    car.pictures["odo"] = "white"
     car.live("trip", shifted(D, -APART, -0.0165, 0.0003), 0.0176, 0.0044, "white")
     car.sees({"speed": (shifted(D, -APART, 0), 0.040), "revs": (D, 0.040), "small": (shifted(D, APART, 0), 0.040)})
 
@@ -265,6 +269,20 @@ def shut_off(rows, out):
     return g if (g.normals()[2].reshape(-1, 3) @ np.asarray(out, float)).mean() > 0 else g.flip()
 
 
+def joint(s):
+    """Beside the dash's end, between the door and the wing: a dark sheet 4 mm inside the wing's skin, for the eye and for the sun. The skin's painted inside showed there, and a slit of the road."""
+    y, rows = np.linspace(0.396, 0.540, 10), []
+    over = [car.shell.ray((s * 0.640, b, 0.95), (0, 0, -1), "paint", True) for b in y]
+    top = np.array([min(0.303, h[1][2] - 0.012) if h is not None else 0.270 for h in over])                 # in front of the pillar the wing's top is lower
+    for t in np.linspace(0, 1, 6):
+        z = 0.200 + t * (top - 0.200)
+        hits = [car.shell.ray((s * 0.600, b, c), (s, 0, 0), "paint", True) for b, c in zip(y, z)]
+        x = np.array([h[0] if h is not None and h[0] < 0.112 else np.nan for h in hits])
+        rows.append(np.stack([s * (0.596 + np.interp(y, y[~np.isnan(x)], x[~np.isnan(x)])), y, z], 1))
+        log(f"  joint {s:+d}: z {z[0]:.3f} to {z[-1]:.3f}, |x| {np.abs(rows[-1][:, 0]).round(3).tolist()}, {int(np.isnan(x).sum())} bridged")
+    return shut_off(rows, (-s, 0, 0)) + shut_off([r + (s * 0.001, 0, 0) for r in rows], (s, 0, 0))
+
+
 def doors():
     for side, card, rear, arms, handles, knobs, cranks, dots, frames, posts in (
             ("Cabin_Door_L", 92, 91, (95, 94), (97, 96), (105, 104), (102, 101), (162, 161), (30, 26, 28, 32, 27), (29,)),
@@ -276,6 +294,7 @@ def doors():
         wall = lambda x, *yz: shut_off([[(x, y, z) for y, z in ((yz[0], yz[2]), (yz[1], yz[2]))], [(x, y, z) for y, z in ((yz[0], yz[3]), (yz[1], yz[3]))]], (x, 0, 0))
         car.add(side, top(card, 700) + top(rear, 300), 0.2)
         car.add(side, wall(0.676 if side[-1] == "R" else -0.676, -0.46, 0.55, -0.31, 0.213) + wall(0.712 if side[-1] == "R" else -0.712, 0.32, 0.64, -0.285, -0.18), 0.3)
+        car.add(side, joint(1 if side[-1] == "R" else -1), 0.3)
         car.add(side, take(*arms, mat="C_Pad", tris=9000, shift=5), 0.02)
         car.add(side, take(*handles, mat="C_Chrome", tris=3600), 0.02)
         car.add(side, take(*knobs, mat="C_Small", tris=3000), 0.02)

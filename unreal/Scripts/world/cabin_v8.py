@@ -12,8 +12,8 @@ QUICK = "quick" in sys.argv
 car = start("v8")
 car.drop(node=r"^Object_(14|16|8|6|10|4|12)$")
 
-car.material("C_Suede", "alcantara", 0.031, fuzz=0.38)
-car.material("C_Nap", "alcantara", 0.062, fuzz=0.55)                            # the roof's and the pillars': the same charcoal in the photographs, but in the dash's 0.031 they were a black hole over the picture
+car.material("C_Suede", "alcantara", 0.024, fuzz=0.15)                          # nearly black; more nap than this stands pale at the flat angle the lid is seen at
+car.material("C_Nap", "alcantara", 0.080, fuzz=0.55)                            # the roof's and the pillars': the same charcoal in the photographs, but in the dash's 0.031 they were a black hole over the picture
 car.material("C_Hide", "leather_fine", 0.031, rough=1.05)
 car.material("C_Grey", "leather_fine", (0.330, 0.325, 0.312))
 car.material("C_Wheel", "leather_wheel", 0.030)
@@ -718,4 +718,4 @@ if only is None:
     car.slice(x=X, name="new_x", low=(0.35, -0.15), high=(1.45, 0.55))
     car.slice(x=0.0, name="new_0", low=(0.35, -0.25), high=(1.45, 0.55))
 keep_in(car)
-car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.45}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")
+car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.9}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")

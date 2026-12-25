@@ -44,8 +44,8 @@ sys.path.append(site.getusersitepackages())
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import car_blockers  # noqa: E402
 import car_mirrors  # noqa: E402
+import car_panes  # noqa: E402
 from prepare_car_model import COMPONENTS, SPECS, TYPES, find_node, load, mesh_bounds, merge, save, world_matrices  # noqa: E402
 
 # The prepared models a car is drawn with, its own first (CarView.ModelKeys): another car's model is fitted to this
@@ -537,6 +537,38 @@ class Merger:
             bucket["indices"] = [remap[triangles].astype(np.uint32).ravel()]
             bucket["count"] = len(used)
         return dropped
+
+    def smooth_panes(self):
+        """The windows' normals from one smooth surface a pane (car_panes.py). A corner that the pane shares with its rounded rim is copied, so that the rim keeps its bend and the pane loses it."""
+        glass = [m for m, bucket in self.buckets.items()
+                 if m >= 0 and bucket["indices"] and bucket["normals"] and (self.model["materials"][m].get("name") or "").startswith("GLP_Glass")]
+        if not glass:
+            return []
+        parts = [(np.vstack(self.buckets[m]["position"]), np.vstack(self.buckets[m]["normal"]), np.concatenate(self.buckets[m]["indices"]).astype(np.int64).reshape(-1, 3)) for m in glass]
+        first = np.cumsum([0] + [len(p) for p, _, _ in parts])
+        chosen, corner, said = car_panes.smooth(np.vstack([p for p, _, _ in parts]), np.vstack([n for _, n, _ in parts]), np.vstack([t + k for (_, _, t), k in zip(parts, first)]))
+        ends = np.cumsum([0] + [len(t) for _, _, t in parts])
+        for material, (p, n, t), low, high in zip(glass, parts, ends, ends[1:]):
+            pane = chosen[low:high]
+            if not pane.any():
+                continue
+            bucket, new = self.buckets[material], corner[low:high]
+            # Every corner of the pane once more, with its new normal; what only the pane used goes.
+            used, back = np.unique(t[pane], return_inverse=True)
+            normal = np.zeros((len(used), 3))
+            normal[back.ravel()] = new[pane].reshape(-1, 3)
+            rest = np.unique(t[~pane])
+            place = np.full(len(p), -1, np.int64)
+            place[rest] = np.arange(len(rest))
+            triangles = place[t]
+            triangles[pane] = len(rest) + back.reshape(-1, 3)
+            for key in ("position", "uv0", "uv1", "colour"):
+                all_ = np.vstack(bucket[key])
+                bucket[key] = [all_[rest], all_[used]]
+            bucket["normal"] = [n[rest], normal.astype(np.float32)]
+            bucket["indices"] = [triangles.astype(np.uint32).ravel()]
+            bucket["count"] = len(rest) + len(used)
+        return said
 
 
 def inner_layer(positions, triangles, eye, reach=0.035, cell=0.1):
@@ -1042,8 +1074,8 @@ def main():
             print(f"{car}: {material['name']} is the model's paint (MISSED_PAINT)")
             material["name"] = "GLP_Paint"
     special = {"Wheel0", "Wheel1", "Wheel2", "Wheel3", "Steering", "Eye", "Dials", "Mirror", "MirrorHung"}
-    # The gauges' needles and the live pictures of a cabin made again (0.90): nodes of their own, which the game turns and draws.
-    gauges = {name: c for name, c in top.items() if name.startswith(("Needle_", "Live_"))}
+    # The gauges' needles, the live pictures and the wipers of a cabin made again (0.90): nodes of their own, which the game turns and draws.
+    gauges = {name: c for name, c in top.items() if name.startswith(("Needle_", "Live_", "Wiper_"))}
     special |= set(gauges)
     body_nodes = [i for name, c in top.items() if name not in special for i in mesh_nodes(model, c)]
     # The brake lamps' material's parts that are no tail lamp get materials of their own before the model's are merged
@@ -1090,6 +1122,8 @@ def main():
                 solid_body.append(np.vstack(bucket["position"])[np.concatenate(bucket["indices"]).astype(np.int64).reshape(-1, 3)])
         if eye is not None:
             count["inner panes"] = glass.drop_inner_panes(eye)
+            for pane in glass.smooth_panes():
+                print(f"{car}: a window of {pane}")
             cowl["point"] = glass.cowl(eye)
         nodes = []
         for prefix, merger in (("Mdl_", opaque), ("Mdl_Glass_", glass)):
@@ -1100,6 +1134,7 @@ def main():
         return nodes
 
     children = []
+    import car_blockers  # not above: it needs scipy, which Blender's Python has not, and cabin_lib, car_plates, crash_prepare and driver take read_accessor from this file
     solid_body = []   # every opaque triangle of the body and its cabin, for car_blockers
 
     # The body, its cabin and whatever else hangs on it (arch liners, the plate), baked in the car's frame.
@@ -1117,7 +1152,8 @@ def main():
         position, normal, triangles = closed
         body.append(b.node("Mdl_Blockers", None, b.mesh("Mdl_Blockers", position, normal, position[:, [0, 2]], triangles.reshape(-1, 1).astype(np.uint32), b.material("GLP_Dark", (0.012, 0.012, 0.012), 0.0, 0.95))))
     print(f"{car}: open {100 * share['floor']:.1f} % of the floor, {100 * share['radiator']:.1f} % of the bay behind the nose; {', '.join(f'{len(q)} {name}' for name, q in sheets.items())} strips close it")
-    children.append(b.node("ModelBody", None, None, body))
+    shell = b.node("ModelBody", None, None, body)
+    children.append(shell)
     # The outer mirrors' glass over the model's own: from the seat the game shows the road behind in it (0.90).
     if "Eye" in top:
         faces, worn = [], []
@@ -1130,12 +1166,17 @@ def main():
                 index = index[: len(index) // 3 * 3].reshape(-1, 3)
                 faces.append(position[index])
                 worn += [model["materials"][primitive["material"]].get("name", "") if "material" in primitive else ""] * len(index)
-        silver = None
+        silver = black = None
         for side, position, normal, uv, index in car_mirrors.find(np.concatenate(faces), np.array(worn), key, worlds[top["Eye"]][:3, 3]):
             silver = b.material("GLP_WingGlass", linear([0.86, 0.87, 0.88]), 1.0, 0.03) if silver is None else silver
             name = "WingGlassL" if side < 0 else "WingGlassR"
             children.append(b.node(name, None, b.mesh(name, position, normal, uv, index.reshape(-1, 1), silver)))
             print(f"{car}: outer mirror {name[-1]}, {1000 * np.ptp(uv[:, 0]):.0f} x {1000 * np.ptp(uv[:, 1]):.0f} mm")
+            rubber = car_mirrors.edge(position, normal, index, key)
+            if rubber is not None:
+                black = b.material("GLP_WingRubber", (0.030, 0.030, 0.031), 0.0, 0.80) if black is None else black
+                rim, slope, corners = rubber
+                doc["nodes"][shell].setdefault("children", []).append(b.node(f"Mdl_WingRubber{name[-1]}", None, b.mesh(f"Mdl_WingRubber{name[-1]}", rim, slope, rim[:, :2], corners.reshape(-1, 1), black)))
 
     # The wheels on their hubs, each spinning in a Spin node of its own; another car's model is fitted to these tyres.
     spec = SPECS.get(car)

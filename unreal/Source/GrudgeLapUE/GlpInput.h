@@ -31,6 +31,12 @@ public:
 	bool Down(const FKey& Key) const;
 	bool Pressed(const FKey& Key) const;
 
+	/** The key's press has been taken: it counts as nothing else on this frame. */
+	void Take(const FKey& Key) { WasHeld.Add(Key); }
+
+	/** That the engine keeps its hands off the game's keys (-GlpSelfTest; Config/DefaultInput.ini). Returns how many checks were made. */
+	static int32 SelfTest(TArray<FString>& Failures);
+
 	/** Driver inputs for this frame (KeyboardDriver.Sample). */
 	glp_inputs Drive(float DeltaSeconds, float SpeedMps);
 

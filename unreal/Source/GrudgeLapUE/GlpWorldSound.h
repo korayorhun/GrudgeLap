@@ -22,7 +22,7 @@ struct FGlpSoundScene
 	const FGlpLibrary* Library = nullptr;
 	glp_session Session = 0;
 	glp_car_spec Car = {};
-	const TArray<int32>* TrafficModels = nullptr;   // each drone's catalogue car
+	const TArray<int32>* TrafficModels = nullptr;   // each drone's catalogue car, or after the last of them the tipper truck and the school bus
 	FVector3f Eye = FVector3f::ZeroVector;          // the listener: the picture's camera
 	FVector3f EyeRight = FVector3f(1.f, 0.f, 0.f);
 	FVector3f EyeAhead = FVector3f(0.f, 0.f, 1.f);
@@ -58,7 +58,7 @@ public:
 		FVector3f At = FVector3f::ZeroVector, Right = FVector3f(1.f, 0.f, 0.f), Ahead = FVector3f(0.f, 0.f, 1.f), Velocity = FVector3f::ZeroVector;
 	};
 
-	static constexpr int32 Drones = 16, Coaches = 8, Herd = 4, Claps = 3;
+	static constexpr int32 Drones = 16, Coaches = 8, Herd = 4, Claps = 3, Cars = 14, Heavies = 2;
 
 	/** Everything that sounds from a place, one voice each. */
 	enum ESource
@@ -66,12 +66,14 @@ public:
 		DroneEngine = 0,
 		DroneTyres = DroneEngine + Drones,
 		DroneSpray = DroneTyres + Drones,
-		CoachRoll = DroneSpray + Drones,
+		HeavyIdle = DroneSpray + Drones,   // the truck's engine and the bus's, standing
+		CoachRoll = HeavyIdle + Heavies,
 		Locomotive = CoachRoll + Coaches,
 		Horn,
 		Cow,
 		Thunder = Cow + Herd,
-		Sources = Thunder + Claps
+		HeavyAir = Thunder + Claps,        // what their brakes let go
+		Sources = HeavyAir + Heavies
 	};
 
 	/** A recording to start in a voice, from its beginning. */
@@ -145,7 +147,8 @@ public:
 	{
 		GlpSound::FTake Prairie, Night, RainOutside, RainRoof, Wipers, Tread, Spray, Steam, Whistle, Diesel, Roll;
 		GlpSound::FTake Horns[4], Clacks[6], Moos[5], Claps[3];
-		GlpSound::FTake Engines[14];   // each catalogue car's own at the traffic's pace
+		GlpSound::FTake Engines[Cars + Heavies];   // each catalogue car's own at the traffic's pace, the truck's and the bus's at theirs
+		GlpSound::FTake Idles[Heavies], Airs[Heavies];
 	};
 
 private:
@@ -171,6 +174,7 @@ private:
 
 	static FHeard Place(const FEar& Ear, const FVector3f& At, const FVector3f& Velocity, float Unit, float Most, float Reach, float Gain);
 	void PlaceTraffic(const glp_state& State, const FGlpSoundScene& Scene, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out);
+	void PlaceHeavy(int32 Drone, int32 Kind, const FVector3f& At, const FVector3f& Way, float Pace, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out);
 	void PlaceTrain(const FGlpSoundScene& Scene, const FEar& Ear, float DeltaSeconds, FFrame& Out);
 	void PlaceCows(const glp_state& State, const FGlpSoundScene& Scene, const FEar& Ear, FFrame& Out);
 	void Brew(bool bRain, float DeltaSeconds);
@@ -191,6 +195,20 @@ private:
 	FVector3f EarAt = FVector3f::ZeroVector, EarVelocity = FVector3f::ZeroVector;
 	float Wet = 0.f, DroneShare = 0.f, RoofNow = 0.f, ReplayShare = 1.f;
 	float DroneTune[Drones] = {};
+	/** The truck and the bus are driven through their gears: at most one of each is on the road. */
+	struct FHaul
+	{
+		int32 Drone = INDEX_NONE;
+		int32 Gear = 0;
+		float Turns = 0.f;     // of the governor's
+		float Pull = 0.5f;     // 0 rolling with the foot off, 0.5 keeping its pace, 1 pulling
+		float Pace = 0.f;      // m/s, the last frame's
+		float Gains = 0.f;     // m/s^2
+		float Stood = 0.f;     // s
+		bool bParked = false;  // its brake is set
+		float Air = 1.f;       // how much of it the brakes last let go
+	};
+	FHaul Hauls[Heavies];
 	bool bSteamEngine = true;
 	bool bCrossingKnown = false;
 	FVector3f Crossing = FVector3f::ZeroVector;
@@ -213,7 +231,7 @@ private:
 	struct FClap { float Azimuth = 0.f, Gain = 0.f, Pitch = 1.f; };
 	FClap Clapping[Claps];
 	int32 NextClap = 0;
-	struct FTraced { float Distance = 9999.f, Side = 0.f, Left = 0.f, Right = 0.f, Pitch = 1.f; };
+	struct FTraced { float Distance = 9999.f, Side = 0.f, Left = 0.f, Right = 0.f, Pitch = 1.f; int32 Model = INDEX_NONE; float Turns = 0.f; };
 	FTraced TracedDrone, TracedTrain;
 
 	// Audio thread.

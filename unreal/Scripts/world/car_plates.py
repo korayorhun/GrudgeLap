@@ -34,7 +34,10 @@ KINDS = {
     "us": dict(w=305.0, h=152.0, r=15.0, cap=70.0, wide=262.0, k=6.4, sheet=(2048, 1024), inset=5.5, bead=3.0),
     "eu": dict(w=520.0, h=110.0, r=11.0, cap=74.0, wide=404.0, k=3.8, sheet=(2048, 512), inset=3.6, bead=2.6),
 }
-CREAM, WHITE = (0.735, 0.695, 0.555), (0.735, 0.735, 0.700)
+# Reflecting sheeting is beads behind a film: by day clearly darker than white paper or a painted line. As bright as paper it burned out in the sun and its letters went with it.
+CREAM, WHITE = (0.50, 0.475, 0.385), (0.50, 0.50, 0.48)
+UPRIGHT = 0.165            # an upright stroke's width as a share of the characters' height, after the line was pressed to its room
+FILM = 0.1                 # how strongly that film mirrors, as the engine's Specular: the signs' share of a plastic's 0.5
 BLUE, BLACK = (0.0105, 0.0235, 0.105), (0.0125, 0.0125, 0.0135)
 
 # at: the plate's middle in the car's frame (metres, x right, y up); size: a plate cut a little smaller where the recess is; lean: degrees (its foot further out: minus),
@@ -108,7 +111,15 @@ class Face:
         strip = strip.crop((ink[0], 120, ink[2], 180 + tall))
         f = cap / tall * self.k * self.FINE
         w = strip.width * f
-        w = min(w, wide * self.k * self.FINE) if wide else w
+        if wide and w > wide * self.k * self.FINE:
+            # Pressed together, a line loses its upright strokes first (8 mm beside lying ones of 13), and from the car behind they were gone: they are widened before.
+            one = Image.new("L", (900, 900), 0)
+            ImageDraw.Draw(one).text((100, 150 - box[1]), "I", font=font, fill=255)
+            stem = int((np.asarray(one)[150 + tall // 2] > 127).sum())      # the drawn stroke: the font's own box counts the room beside it too
+            n = round((UPRIGHT * cap * strip.width - stem * wide) / (wide - UPRIGHT * cap)) + 1
+            if n > 1:
+                strip = Image.fromarray(ndi.grey_dilation(np.pad(np.asarray(strip), ((0, 0), (n // 2, n // 2))), size=(1, n)))
+            w = wide * self.k * self.FINE
         strip = strip.resize((max(1, round(w)), max(1, round(strip.height * f))), Image.LANCZOS)
 
         def draw(im, d):
@@ -144,12 +155,12 @@ def picture(kind, text, ground, ink, seed):
     scale = 1000.0 / (1000.0 * k) * 1000.0                          # noise() counts cycles a metre at 1 mm a texel; here a texel is 1/k mm
     n = lambda beta, s, low, high, along=1.0, across=1.0: noise(H, W, beta, seed * 100 + s, low / k, high / k, along, across).astype(np.float32)
     if kind == "us":
-        chars = f.text(text, d["cap"], 0.0, -5.0, 750, 0.10, d["wide"])
+        chars = f.text(text, d["cap"], 0.0, -5.0, 820, 0.10, d["wide"])
         small = np.maximum(f.text("GRUDGE COUNTY", 10.5, 0.0, 60.0, 700, 0.14), f.text("WHERE ROADS LOOP", 7.6, 0.0, -60.5, 600, 0.22))
         tabs = [(f.box(-126.0, 58.0, 25.0, 19.0, 1.2), (0.60, 0.20, 0.010), "DEC", -126.0), (f.box(126.0, 58.0, 25.0, 19.0, 1.2), (0.60, 0.20, 0.010), "26", 126.0)]
         holes = [(-88.9, 60.3), (88.9, 60.3), (-88.9, -60.3), (88.9, -60.3)]
     else:
-        chars = f.text(text, d["cap"], 0.0, 0.0, 750, 0.16, d["wide"])
+        chars = f.text(text, d["cap"], 0.0, 0.0, 820, 0.16, d["wide"])
         small = np.maximum(f.text("GRUDGE", 5.6, -233.0, 24.0, 700, 0.12), f.text("COUNTY", 5.6, -233.0, -24.0, 700, 0.12))
         tabs = [(f.disc(233.0, 25.0, 9.0), (0.60, 0.20, 0.010), "26", 233.0)]
         holes = screws(kind)
@@ -166,7 +177,7 @@ def picture(kind, text, ground, ink, seed):
     if kind == "us":                                                  # a paler band behind the top line, as if the sheet had been printed twice
         band = step(Y, 43.0, 45.0)[..., None] * 0.10
         col = col * (1.0 - band) + np.array(ink, np.float32) * band
-    rough = 0.44 + 0.03 * n(1.0, 4, 20.0, 400.0)
+    rough = 0.30 + 0.03 * n(1.0, 4, 20.0, 400.0)                       # with FILM the glossy film of the road signs' sheeting (built.py)
     metal = np.zeros((H, W), np.float32)
     for m, tint, word, x in tabs:
         col = col * (1 - m[..., None]) + np.array(tint, np.float32) * m[..., None]
@@ -541,7 +552,7 @@ class File:
         self.doc["textures"].append({"source": len(self.doc["images"]) - 1, "sampler": 0})
         return {"index": len(self.doc["textures"]) - 1}
 
-    def material(self, name, maps=None, base=(1, 1, 1), metal=1.0, rough=1.0):
+    def material(self, name, maps=None, base=(1, 1, 1), metal=1.0, rough=1.0, specular=None):
         m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*(float(v) for v in base), 1.0], "metallicFactor": metal, "roughnessFactor": rough}}
         if maps:
             orm = self.image(maps["orm"])
@@ -549,6 +560,9 @@ class File:
             m["occlusionTexture"] = dict(orm)
             if "normal" in maps:
                 m["normalTexture"] = self.image(maps["normal"])
+        if specular is not None:                                       # the engine's importer takes the factor as its own Specular (0.5 is plastic)
+            m["extensions"] = {"KHR_materials_specular": {"specularFactor": specular}}
+            self.doc["extensionsUsed"] = ["KHR_materials_specular"]
         self.doc["materials"].append(m)
         return len(self.doc["materials"]) - 1
 
@@ -610,7 +624,7 @@ def main():
     for key in keys:
         mesh, maps, drop = build(key)
         f = File()
-        f.node("Body_Plates", f.mesh("Body_Plates", [(mesh, f.material("CarPlate", maps))]))
+        f.node("Body_Plates", f.mesh("Body_Plates", [(mesh, f.material("CarPlate", maps, specular=FILM))]))
         f.save(os.path.join(out, f"{key}.glb"))
         json.dump({"drop": drop}, open(os.path.join(out, f"{key}.json"), "w", encoding="utf-8"), indent=1)
 

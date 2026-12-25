@@ -15,8 +15,8 @@ car.drop(material="set_plastique|uv_moquette|interior", keep_low=(-1.0, -2.6, -0
 X = -0.344
 car.seat(eye=(X, -0.345, 0.466))
 
-car.material("C_Skin", "plastic_coarse", (0.044, 0.045, 0.047), rough=1.02)
-car.material("C_Module", "plastic_coarse", (0.054, 0.056, 0.060), rough=1.04, bump=0.55)
+car.material("C_Skin", "plastic_coarse", (0.0313, 0.0320, 0.0334), rough=1.02)                 # charcoal in the sun; at 0.045 the lid was as pale as the road over it
+car.material("C_Module", "plastic_coarse", (0.0367, 0.0380, 0.0407), rough=1.04, bump=0.55)
 car.material("C_Hard", "plastic_fine", (0.040, 0.041, 0.043), rough=1.08, bump=0.6)
 car.material("C_Small", "plastic_fine", 0.033, rough=0.95, bump=0.35)
 car.material("C_Tunnel", "plastic_fine", 0.032, rough=1.2, bump=0.5)

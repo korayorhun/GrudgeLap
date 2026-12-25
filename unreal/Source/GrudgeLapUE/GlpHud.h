@@ -16,15 +16,15 @@ struct FGlpFrameRate
 {
 	static constexpr double Window = 0.5;
 
-	/** A frame is being drawn at this time of a clock that runs in seconds. */
-	void Frame(double Now);
-	/** Frames a second over the last whole window; 0 until the first has passed. */
-	int32 Shown() const { return Rate; }
+	/** A frame is being drawn at this time of a clock that runs in seconds; the screen got so many pictures for the last one, the generated ones with it (0.92). */
+	void Frame(double Now, int32 Pictures = 1);
+	/** Pictures a second on the screen over the last whole window, and those of them the game drew; 0 until the first has passed. */
+	int32 Shown() const { return Rate; } int32 Drawn() const { return DrawnRate; }
 
 private:
 	double Since = -1.0;   // the window's start; negative before the first frame
-	int32 Frames = 0;
-	int32 Rate = 0;
+	int32 Frames = 0, OnScreen = 0;
+	int32 Rate = 0, DrawnRate = 0;
 };
 
 /** What the readouts under the clock say and where they stand, apart from the drawing so that the game can check them. */

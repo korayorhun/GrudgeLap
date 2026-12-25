@@ -49,7 +49,7 @@ class UMaterialInstanceDynamic;
  * -GlpCabinEv=<stops>, -GlpCabinFill=<share> set the seat's local exposure, its extra exposure and its fill, -GlpGlass=<transmittance>,<specular>,<opacity>
  * the glass the windows wear from the seat.
  *
- * The menu, the upscaler and the updater (0.78): -GlpUpscaling=off|native|quality|balanced|performance|ultra sets the
+ * The menu, the upscaler and the updater (0.78): -GlpFrameGen=off|2x|3x|4x|auto generates pictures for a run (0.92), -GlpNoFG leaves NVIDIA's frame generation and Reflex out of it and -GlpFrameGenTour=<seconds> shows each mode for so long; -GlpRefresh=<Hz> holds the frame rate as for such a screen, -GlpFocus as if the window had the keyboard; -GlpUpscaling=off|native|quality|balanced|performance|ultra sets the
  * upscaler's mode for a run; -GlpData=<folder> names the folder the settings, scores and best laps are kept in (a
  * check's own, so that it leaves the player's alone), -GlpImport and -GlpGodotData=<folder> try the take-over of the
  * earlier versions' files (GlpInstance::Import), -GlpUpdateRoot=<folder> lets the editor's build run the updater
@@ -181,6 +181,8 @@ public:
 	bool UsesKmh() const { return bKmh; }
 	/** The HUD shows the frame rate under the clock (F6 or the menu; kept with the settings). */
 	bool ShowsFrameRate() const { return bFrameRate; }
+	/** How many pictures the screen got for the last one the game drew (0.92): more than one where the card generates some. */
+	int32 PicturesShown() const { return FrameGen.Shown(); }
 	float DrivingSeconds() const { return DrivingTime; }
 	float DashOffset() const { return Dash; }
 	bool Attract() const { return bAttract; }
@@ -208,6 +210,8 @@ public:
 	const FString& Version() const { return VersionText; }
 	/** The updater's line for the title screen and the HUD's corner; empty when it has nothing to say. */
 	FString UpdateNotice() const;
+	/** What the first start chose for this graphics card, while the title screen says so (0.92). */
+	const FString& PictureNotice() const { return SuitNotice; }
 	/** Where the updater stands (GLP_UPDATE_IDLE .. GLP_UPDATE_FAILED), -1 when this copy does not update itself. */
 	int32 UpdatePhase() const { return Updater.Running() ? Updater.Phase() : -1; }
 
@@ -258,6 +262,10 @@ private:
 	FString BestLapFile() const;
 	void ShowSideMirrors(bool bInside);
 	void ApplyFrameCap();
+	/** The refresh rate the frame cap goes by: the primary screen's, or -GlpRefresh's. */
+	float ScreenRefresh() const;
+	/** Frame generation on or off for this frame (0.92), and the change of the window it has to be off for. */
+	void StepFrameGen();
 	/** The credit's weather (glp_state.weather) on the level: the sun, the fog, the clouds, the exposure, MPC_Weather and the rain. */
 	void ApplyWeather();
 	/** What the view asks of the picture (0.78): the seat's local exposure and its share more exposure. */
@@ -340,6 +348,9 @@ private:
 	/** The imported car of each catalogue entry (the level may hold only some). */
 	TArray<TUniquePtr<FGlpCarView>> Cars;
 	TArray<TUniquePtr<FGlpCarView>> TrafficCars;
+	/** The traffic's truck and school bus (0.92, the level's GLP.Truck and GLP.Bus), which only drones are; null in a level without them. */
+	TUniquePtr<FGlpCarView> Heavies[2];
+	TArray<glp_traffic_body> DroneBodies;   // each drone's kind and size
 	int32 DroneSerial = 0;
 	TArray<float> DroneSpeeds;    // each drone's speed a frame ago, for its brake lamps (0.76)
 	TArray<float> DroneBraking;   // seconds its brake lamps stay lit   // the next drone's car and colour (0.74, as Bootstrap._droneSerial)
@@ -399,6 +410,7 @@ private:
 	/** The same for the views from outside (0.90): a camera's file of a sunlit scene keeps the shaded side of a barn readable; until then the shade was nearly black. */
 	static constexpr float OpenShadow = 0.82f;
 	static constexpr float OpenHighlight = 0.94f;
+	static constexpr float SunriseHighlight = 0.64f;   // what stands upright has all of the low sun behind the camera, the ground a tenth of it
 	/** The night's own, gentler: a camera set for a sky this blue keeps its shades at a tenth, not at nothing, and lifted as far as the day's they turn to grey (0.91). */
 	static constexpr float NightCabinShadow = 0.78f;
 	static constexpr float NightOpenShadow = 0.88f;
@@ -452,6 +464,7 @@ private:
 	int32 Transmission = GLP_MANUAL_AUTO_CLUTCH;
 	bool bKmh = true;   // metric by default since 0.14 (the Godot version too); U toggles, the choice is kept
 	bool bFrameRate = false;   // the HUD's frame rate counter (0.81, the Godot version's F6); the choice is kept
+	bool bHands = true;   // the driver's arms on the wheel, seen from the seat (0.92); the choice is kept, -GlpHands=0 and =1 set it for a run
 	bool bAttract = false;
 	bool bTraffic = true;
 	bool bSpeedRoute = false;
@@ -578,6 +591,8 @@ private:
 	void FillMenu();
 	/** A line taken (Direction 0: Enter, A or a click) or changed (-1 left, 1 right). */
 	void TakeMenuLine(EGlpMenuLine Line, int32 Direction);
+	/** The driver's arms on every car as the menu's HANDS ON THE WHEEL has them (0.92). */
+	void ShowHands();
 	/** The next car to drive, or the one before; the session is rebuilt around it. */
 	void StepCar(int32 Direction);
 	void ToggleFullScreen();
@@ -644,10 +659,19 @@ private:
 	// The settings' upscaling=: 0 off (DLSS cards only: TSR takes over), 1 native (DLAA), 2 quality, 3 balanced,
 	// 4 performance, 5 ultra performance (DLSS only).
 	int32 UpscaleChoice = 2;
+	EGlpGraphics Graphics = GlpGraphics::Default;   // the settings' graphics= (0.92)
+	/** The first start (0.92): the title screen's pictures are timed on the card and the preset and the upscaler's mode chosen by it, once; from then on they are the player's. */
+	void SuitCard(float DeltaSeconds);
+	bool bPictureChosen = false;      // the settings have a graphics= line, or a run named a preset
+	float SuitClock = 0.f;
+	TArray<float> SuitTimes;          // ms
+	FString SuitNotice;               // what the title screen says about it
 	bool bRayReconstruction = true;   // the settings' rr=
 	bool bDlss = false;               // the card and the plugin run DLSS
 	bool bDlssRR = false;             // and Ray Reconstruction, with hardware ray tracing
 	int32 BilateralBefore = -1;       // r.Lumen.Reflections.BilateralFilter as the game found it
+	FGlpFrameGen FrameGen;            // the settings' framegen= (0.92)
+	int32 TurnWindowIn = 0;           // frames until the window goes to full screen or back, once frame generation is off
 
 	// The updater (0.78): a button in the menu, and nothing fetched until it is pressed (the owner's rule of 14 November 2026).
 	FGlpUpdate Updater;

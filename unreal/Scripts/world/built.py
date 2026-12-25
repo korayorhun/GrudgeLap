@@ -1,6 +1,7 @@
 """Everything built or cast in the country (dress.py's steps rural, steel, buildings): one surface shader (shaders/hard.hlsl) for all of it, its instances made
 from the materials the glTF files name, and the pieces set where the original's stood (place.py writes the tables)."""
 import json
+import math
 import os
 
 import unreal
@@ -68,7 +69,8 @@ def returned_light(m, coefficient, lobe, entrance):
 # How a kind of surface differs from the plain one: "retro" (cd per lux per m2, the lobe in degrees), "glow" (a lens lit from behind, its light a parameter),
 # "rough" (a share of the scan's roughness), "specular". Sheeting is beads under a clear, glossy film: as rough as the paint it was scanned as, a low sun behind the player veiled the whole
 # sign; and the engine's highlight has so long a tail that even the glossy film's lay over the green four degrees beside the sun's mirror image, where a photograph shows none: a fifth of it is left.
-KINDS = {"plain": {}, "sheeting": dict(retro=(70.0, 1.5), rough=0.3, specular=0.1), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
+# "wire": as thick as it must be to stay a line.
+KINDS = {"plain": {}, "wire": dict(wire=True), "sheeting": dict(retro=(70.0, 1.5), rough=0.3, specular=0.1), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
 
 
 def master(kind):
@@ -85,6 +87,19 @@ def master(kind):
             outputs["specular"] = how["specular"]
         if how.get("glow"):
             outputs["emissive"] = ue.vector(m, "Glow", (0.0, 0.0, 0.0, 0.0), -400, 900)
+        if how.get("wire"):
+            m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+            m.set_editor_property("opacity_mask_clip_value", 0.5)
+
+            def wide(y):
+                """wire.hlsl; once for the vertices, once for the pixels."""
+                return ue.custom(m, ue.shader("wire.hlsl"), {
+                    "Away": scene.node(m, unreal.MaterialExpressionWorldPosition, -900, y, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS),
+                    "Normal": scene.node(m, unreal.MaterialExpressionVertexNormalWS, -900, y + 100), "Radius": ue.scalar(m, "Radius", 0.75, -900, y + 200)},
+                    {"Cover": 1}, x=-500, y=y, description="Wire")
+            outputs["offset"] = (wide(2000), "return")
+            holes = ue.custom(m, "return Cover + 0.5 - InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8);", {"Cover": (wide(2400), "Cover")}, {}, x=-200, y=2400, size=1, description="Holes")
+            outputs["mask"] = holes
         _masters[kind] = ue.finish(m, **outputs)
     return _masters[kind]
 
@@ -99,7 +114,7 @@ def pane():
 
 
 # Slots whose surface is not the plain one; everything else follows from the file's own material.
-SURFACES = {"W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_Lens": "prism", "W_Steel_LampGreen": "lit"}
+SURFACES = {"W_Rural_Wire": "wire", "W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_Lens": "prism", "W_Steel_LampGreen": "lit"}
 
 
 def looks(package, path, plant=None):
@@ -183,10 +198,10 @@ def tagged(tag):
     return next((a for a in ue.actor_sub.get_all_level_actors() if a.actor_has_tag(tag)), None)
 
 
-def piece(package, file, preserve=None, fallback=0.05):
+def piece(package, file, preserve=None, fallback=0.05, nanite=True):
     """One file's mesh and its materials."""
     path = os.path.join(SOURCES, package, file)
-    return next(iter(ue.meshes(package, path, preserve=preserve, fallback=fallback).values())), path
+    return next(iter(ue.meshes(package, path, nanite=nanite, preserve=preserve, fallback=fallback).values())), path
 
 
 def place(label, package, files, table, plant=None, folder="World/Built", preserve=None, **how):
@@ -243,9 +258,10 @@ def rural(plant):
         way = unreal.Vector((x1 - x0) * 100.0, (z1 - z0) * 100.0, (y1 - y0) * 100.0)
         middle = unreal.Vector((x0 + x1) * 50.0, (z0 + z1) * 50.0, (y0 + y1) * 50.0)
         pieces.append(unreal.Transform(middle, unreal.MathLibrary.make_rot_from_z(way), unreal.Vector(1.0, 1.0, way.length() / 100.0)))
-    for label, file, reach in (("Rural-Wires", "wire_1m", dict(cull=42.0)), ("Rural-WiresAfar", "wire_afar", dict(begin=34.0, cull=1500.0))) if pieces else ():
-        mesh, path = piece("Rural", f"poles/{file}.glb", preserve="area")
-        ue.instances(label, mesh, pieces, materials=looks("Rural", path), shadows=False, folder="World/Built", **reach)
+    if pieces:
+        mesh, path = piece("Rural", "poles/wire_1m.glb", nanite=False)
+        # Its material moves its vertices as far as it is drawn (ue.instances, wind).
+        ue.instances("Rural-Wires", mesh, pieces, materials=looks("Rural", path), shadows=False, folder="World/Built", cull=1500.0, wind=1500.0)
 
     # The game moves the train's vehicles by their tags, hangs the headlamp on the first and shows them only while the train runs: any place will do.
     for i, name in enumerate(TRAIN):
@@ -357,6 +373,25 @@ def steel():
             mesh, path = piece("Steel", file, fallback=0.03)
             ue.spawn(os.path.splitext(file)[0], mesh, (x * 100.0, z * 100.0, 0.0), folder="World/Built/Steel", materials=looks("Steel", path))
         log(f"{stem}*: {len(parts)} parts")
+    # The loop's guys and the bridge's ropes: too thin for a pixel from thirty metres on, they broke into dashes. Lines of the power line's kind lie inside the modelled ropes and
+    # come out where those get thinner than a pixel.
+    ue.remove(["Steel-Ropes*"])
+    for name, tint in (("loop", (2.0, 1.94, 1.8, 1.0)), ("bridge", (0.67, 0.62, 0.55, 1.0))):
+        table = os.path.join(folder, f"ropes_{name}.json")
+        if not os.path.exists(table):
+            log(f"no {table}: python steel_{name}.py ropes")
+            continue
+        mesh, path = piece("Rural", "poles/wire_1m.glb", nanite=False)
+        placed, thick = [], 0.0
+        for x0, y0, z0, x1, y1, z1, sag, radius in json.load(open(table)):
+            thick = 0.92 * radius
+            count = max(2, round(math.dist((x0, y0, z0), (x1, y1, z1)) / 2.0))
+            line = [unreal.Vector((x0 + (x1 - x0) * k) * 100.0, (z0 + (z1 - z0) * k) * 100.0, (y0 + (y1 - y0) * k - 4.0 * sag * k * (1.0 - k)) * 100.0) for k in (i / count for i in range(count + 1))]
+            for a, b in zip(line, line[1:]):
+                placed.append(unreal.Transform((a + b) * 0.5, unreal.MathLibrary.make_rot_from_z(b - a), unreal.Vector(thick / 0.0075, thick / 0.0075, (b - a).length() / 100.0)))
+        plain_wire = looks("Rural", path)
+        own = {slot: ue.instance(BUILT, f"MI_Rope_{name}", material, scalars={"Radius": 100.0 * thick}, vectors={"Tint": tint}) for slot, material in plain_wire.items()}
+        ue.instances(f"Steel-Ropes-{name}", mesh, placed, materials=own, shadows=False, folder="World/Built/Steel", cull=1200.0, wind=1200.0)
     # The column on the skid pad is a town's water tower.
     clear("Tower")
     ue.remove(["Steel-WaterTower"])

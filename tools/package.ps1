@@ -145,15 +145,20 @@ if ($uncompiled.Count -gt 0) {
 # Without the debug symbols (2.6 GB), the build's manifests, any Saved folder of a run, the DLSS plugin's
 # development libraries (150 MB that the engine stages with a Development build as debug files: the plugin loads them
 # only when it is told to, and NVIDIA's are for development machines, not for players), Vulkan's checker for developers (the game runs on
-# DirectX 12), and the engine's extras (a viewer for GPU dumps with the scripts that open it: a developer's tool that a Development build brings along).
+# DirectX 12), the engine's extras (a viewer for GPU dumps with the scripts that open it: a developer's tool that a Development build brings along), and NVIDIA's
+# colour filter that comes with frame generation and is not used (deepdvc).
 $stage = Join-Path $root 'build\unreal'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $dlssDevelopment = Join-Path $archive 'Windows\GrudgeLapUE\Plugins\DLSS\Binaries\ThirdParty\Win64\Development'
 $engineExtras = Join-Path $archive 'Windows\Engine\Extras'
-robocopy (Join-Path $archive 'Windows') $stage /E /XF *.pdb Manifest_*.txt VkLayer_* /XD Saved $dlssDevelopment $engineExtras /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy (Join-Path $archive 'Windows') $stage /E /XF *.pdb Manifest_*.txt VkLayer_* sl.deepdvc.dll nvngx_deepdvc.dll /XD Saved $dlssDevelopment $engineExtras /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "copying the packaged game failed (robocopy $LASTEXITCODE)" }
 Rename-Item (Join-Path $stage 'GrudgeLapUE.exe') 'GrudgeLap.exe'
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY.md') $stage
+# The pictures of the start (0.92): Splash.jpg, which the engine shows before it has a window, and start.jpg, which the game shows while it loads (GlpLoading.cpp).
+$pictures = Join-Path $stage 'GrudgeLapUE\Content\Splash'
+New-Item -ItemType Directory -Force $pictures | Out-Null
+Copy-Item (Join-Path $root 'unreal\Pictures\Splash.jpg'), (Join-Path $root 'unreal\Pictures\start.jpg') $pictures
 # The car models' credits beside the game, as their CC BY licences ask of every copy.
 python (Join-Path $root 'tools\portable_zip.py') --credits (Join-Path $stage 'CREDITS-car-models.txt')
 if ($LASTEXITCODE -ne 0) { throw 'the car models'' credits could not be written' }

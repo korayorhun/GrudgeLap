@@ -1,6 +1,8 @@
 #include "GlpInput.h"
 
+#include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "Misc/CommandLine.h"
 
 namespace
@@ -163,6 +165,22 @@ void FGlpInput::Update(const APlayerController* Player, float Time)
 			Press.bSeen = true;
 		}
 	}
+}
+
+int32 FGlpInput::SelfTest(TArray<FString>& Failures)
+{
+	// Read where the engine reads them, as the packaged game's settings came out: a scripted key never passes through the engine, so no run with -GlpKeys shows a clash.
+	const UInputSettings* Settings = GetDefault<UInputSettings>();
+	if (Settings->bF11TogglesFullscreen || Settings->bAltEnterTogglesFullscreen)
+	{
+		Failures.Add(TEXT("the engine takes F11 or Alt+Enter before the game"));
+	}
+	UClass* const Reader = UInputSettings::GetDefaultPlayerInputClass();
+	if (!Reader || Reader->GetDefaultObject<UPlayerInput>()->DebugExecBindings.Num() > 0)
+	{
+		Failures.Add(TEXT("the engine's debug keys are bound (F5 would switch its views)"));
+	}
+	return 2;
 }
 
 bool FGlpInput::Down(const FKey& Key) const

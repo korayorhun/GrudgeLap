@@ -61,6 +61,7 @@ def surface_inputs(m, maps):
         "Up": node(m, unreal.MaterialExpressionVertexNormalWS, -900, -600),
         "Wetness": ue.weather(m, "Wetness", -900, -500),
         "Seed": ue.scalar(m, "Seed", 0.0, -900, -400),
+        "Span": ue.scalar(m, "Span", 88.0, -900, -350),
         "Relief": ue.scalar(m, "Relief", 1.0, -900, -300),
         "Tint": (ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, -200), "RGBA"),
         "DecksA": (ue.vector(m, "DecksA", (-1.0, -1.0, -1.0, -1.0), -900, -50), "RGBA"),
@@ -104,24 +105,25 @@ def lit(m, look, **outputs):
 
 def road_material(maps):
     m = ue.new_material("Road", "M_Road", tangent_space_normal=False)
-    look = ue.custom(m, road_shaders.ROAD_HLSL, surface_inputs(m, maps), {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1}, description="Road")
-    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.25))
+    inputs = {**surface_inputs(m, maps), "Raining": ue.weather(m, "Rain", -900, 1700)}
+    look = ue.custom(m, road_shaders.ROAD_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Shine": 1}, description="Road")
+    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=(look, "Shine")))
 
 
 def shoulder_material(maps):
     m = ue.new_material("Road", "M_RoadShoulder", tangent_space_normal=False)
     inputs = {**surface_inputs(m, maps), "Width": ue.scalar(m, "Width", 2.6, -900, 1700)}
     look = ue.custom(m, road_shaders.SHOULDER_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1}, description="Shoulder")
-    # The sky's blue in a stone's sheen turned the orange pink (build_scene.shoulder_material): a low specular keeps it orange.
-    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.2))
+    # The sky's blue in a stone's sheen turned the orange pink (build_scene.shoulder_material): a low specular keeps it orange. At 0.2 a low sun's sheen still made beach sand of it (0.92).
+    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.05))
 
 
 def pad_material(maps, centre):
     m = ue.new_material("Road", "M_RoadPad", tangent_space_normal=False)
     inputs = {**surface_inputs(m, maps), "Centre": (ue.vector(m, "Centre", (*centre, 0.0, 0.0), -900, 1700), "RGBA")}
     inputs["DecksA"] = (ue.vector(m, "Everywhere", (-1.0, 1.0e7, -1.0, -1.0), -900, -50), "RGBA")          # no gravel in the lanes' joints: all of it counts as a deck
-    look = ue.custom(m, road_shaders.PAD_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1}, description="Skid pad")
-    return ue.finish(m, usages=("nanite",), base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.25)
+    look = ue.custom(m, road_shaders.PAD_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Shine": 1}, description="Skid pad")
+    return ue.finish(m, usages=("nanite",), base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=(look, "Shine"))
 
 
 def beads(m, tint, whole):
@@ -179,7 +181,13 @@ def stone_material():
     look = ue.custom(m, STONE_HLSL, {"Skin": (skin, "RGB"), "Vertex": scene.linear_vertex_colour(m, -900, -300), "Chance": node(m, unreal.MaterialExpressionPerInstanceRandom, -900, -150),
                                      "Tint": ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, 550), "Wetness": ue.weather(m, "Wetness", -900, 700),
                                      "Up": node(m, unreal.MaterialExpressionVertexNormalWS, -900, 850)}, {"Roughness": 1}, description="Stone")
-    return ue.finish(m, usages=("nanite", "instances"), base=(look, "return"), normal=(bump, "RGB"), roughness=(look, "Roughness"), specular=0.2)
+    return ue.finish(m, usages=("nanite", "instances"), base=(look, "return"), normal=(bump, "RGB"), roughness=(look, "Roughness"), specular=0.05)
+
+
+def span(path):
+    """How long one of the 88 m sections lies on a path, so that a whole number of them fills it (road_shaders.py Section)."""
+    ends = [row[13] for row in ue.floats(os.path.join(SOURCES, "Data", "frames.f32"), 17) if int(row[0]) == PATHS.index(path)] if os.path.exists(os.path.join(SOURCES, "Data", "frames.f32")) else []
+    return max(ends) / max(1, round(max(ends) / 88.0)) if ends else 88.0
 
 
 def decks(path):
@@ -208,12 +216,13 @@ def materials():
     pad(maps)
     made = {"stone": stone_material()}
     for seed, path in enumerate(PATHS):
-        d = decks(path)
-        common = dict(scalars={"Seed": float(seed)}, vectors={"DecksA": d[:4], "DecksB": d[4:]})
+        d, long = decks(path), span(path)
+        log(f"road: {path}'s sections lie {long:.2f} m long")
+        common = dict(scalars={"Seed": float(seed), "Span": long}, vectors={"DecksA": d[:4], "DecksB": d[4:]})
         made["Road", path] = ue.instance("Road", f"MI_Road_{path}", road, **common)
         made["Shoulder", path] = ue.instance("Road", f"MI_RoadShoulder_{path}", shoulder, scalars={"Seed": float(seed)})
-        made["Lines", path] = ue.instance("Road", f"MI_RoadPaint_{path}", paint, scalars={"Seed": float(seed), "Edge": 0.0}, vectors=common["vectors"])
-        made["EdgeLines", path] = ue.instance("Road", f"MI_RoadEdge_{path}", paint, scalars={"Seed": float(seed), "Edge": 1.0}, vectors=common["vectors"])
+        made["Lines", path] = ue.instance("Road", f"MI_RoadPaint_{path}", paint, scalars={"Seed": float(seed), "Span": long, "Edge": 0.0}, vectors=common["vectors"])
+        made["EdgeLines", path] = ue.instance("Road", f"MI_RoadEdge_{path}", paint, scalars={"Seed": float(seed), "Span": long, "Edge": 1.0}, vectors=common["vectors"])
     return made
 
 

@@ -5,8 +5,9 @@ Usage: python driver.py fetch            MakeHuman's base mesh, body shapes and 
        python driver.py <key...>         one figure per car (starts Blender, whose path stands in GLP_BLENDER)
        blender --background --python driver.py -- <key...> [--draft] [--pose]
                                          --draft: a coarse cloth, a minute a car; --pose: the body alone, no cloth (work/<key>.npz to look at)
+GLP_DRIVER_OUT=<folder>: the finished files go there, for a trial.
 
-One man, one overall, one helmet; what differs from car to car is numbers. The seat, the steering wheel, the roof, the pedals' bulkhead and the belt's guide are read
+One figure, one overall, one helmet; what differs from car to car is numbers. The seat, the steering wheel, the roof, the pedals' bulkhead and the belt's guide are read
 from the car's own file; CARS below holds what is a matter of taste (how far the figure slouches, where the hands lie, the colours).
 
 How it is made, and why so:
@@ -83,7 +84,7 @@ CARS = {
     "estate": {"lean": 20.9, "slouch": 8.0, "sink": (0.020, 0.075), "protract": -7.0, "look_of": "navy"},
     "five": {"lean": 20.4, "slouch": 8.0, "sink": (0.088, 0.004), "protract": 13.0, "look_of": "red"},
     "fleet": {"lean": 22.2, "slouch": 14.0, "sink": (0.020, 0.004), "protract": 13.0, "look_of": "red"},
-    "hothatch": {"lean": 18.3, "slouch": 8.0, "sink": (0.064, 0.020), "protract": 8.0, "look_of": "blue", "guide": (-0.577, -0.765, 0.470)},
+    "hothatch": {"lean": 18.3, "slouch": 8.0, "sink": (0.064, 0.020), "protract": 8.0, "look_of": "blue"},
     "turbohatch": {"lean": 16.2, "slouch": 14.0, "sink": (0.051, 0.004), "protract": 13.0, "look_of": "stone"},
     "saloon": {"lean": 17.5, "slouch": 8.0, "sink": (0.020, 0.016), "protract": 8.0, "look_of": "stone"},
 }
@@ -91,11 +92,11 @@ USUAL = {"lean": None, "tuck": 14.0, "slouch": 10.0, "nod": -4.0, "look": (4.0, 
 
 # Colours, linear: the overall, its belt and stripes, gloves; the helmet's shell and its one stripe (width in metres).
 LOOKS = {
-    "navy": {"suit": (0.040, 0.056, 0.105), "band": (0.170, 0.205, 0.240), "glove": 0.034, "shell": (0.74, 0.69, 0.56), "mark": (0.035, 0.050, 0.100), "stripe": 0.046},
-    "blue": {"suit": (0.105, 0.170, 0.270), "band": (0.380, 0.410, 0.430), "glove": 0.034, "shell": (0.77, 0.75, 0.70), "mark": (0.040, 0.075, 0.190), "stripe": 0.046},
-    "stone": {"suit": (0.420, 0.390, 0.330), "band": (0.042, 0.050, 0.068), "glove": 0.036, "shell": (0.76, 0.75, 0.71), "mark": (0.300, 0.040, 0.030), "stripe": 0.046},
-    "grey": {"suit": (0.190, 0.200, 0.210), "band": (0.038, 0.042, 0.046), "glove": 0.034, "shell": (0.78, 0.78, 0.76), "mark": (0.036, 0.095, 0.060), "stripe": 0.046},
-    "red": {"suit": (0.150, 0.027, 0.023), "band": (0.520, 0.470, 0.360), "glove": 0.034, "shell": (0.75, 0.71, 0.60), "mark": (0.036, 0.036, 0.040), "stripe": 0.046},
+    "navy": {"suit": (0.031, 0.043, 0.080), "band": (0.150, 0.180, 0.212), "glove": 0.034, "leather": (0.088, 0.043, 0.021), "thread": 0.26, "shell": (0.74, 0.69, 0.56), "mark": (0.035, 0.050, 0.100), "stripe": 0.046},
+    "blue": {"suit": (0.036, 0.057, 0.103), "band": (0.270, 0.295, 0.315), "glove": 0.034, "leather": (0.036, 0.034, 0.033), "thread": 0.14, "shell": (0.77, 0.75, 0.70), "mark": (0.040, 0.075, 0.190), "stripe": 0.046},
+    "stone": {"suit": (0.150, 0.134, 0.106), "band": (0.042, 0.050, 0.068), "glove": 0.036, "leather": (0.088, 0.043, 0.021), "thread": 0.26, "shell": (0.76, 0.75, 0.71), "mark": (0.300, 0.040, 0.030), "stripe": 0.046},
+    "grey": {"suit": (0.076, 0.080, 0.087), "band": (0.038, 0.042, 0.046), "glove": 0.034, "leather": (0.036, 0.034, 0.033), "thread": 0.14, "shell": (0.78, 0.78, 0.76), "mark": (0.036, 0.095, 0.060), "stripe": 0.046},
+    "red": {"suit": (0.110, 0.022, 0.019), "band": (0.400, 0.360, 0.276), "glove": 0.034, "leather": (0.036, 0.034, 0.033), "thread": 0.14, "shell": (0.75, 0.71, 0.60), "mark": (0.036, 0.036, 0.040), "stripe": 0.046},
 }
 
 
@@ -1214,6 +1215,41 @@ def hems(overall, P, mat, tint):
     return parts
 
 
+def armhole(figure, s, sign):
+    """Where the sleeve is set in: the middle of the ring round the root of the arm and its normal, leaning in at the top."""
+    shoulder = figure.head(f"upperarm01.{s}")
+    arm = unit(figure.head(f"lowerarm01.{s}") - shoulder)
+    return shoulder - arm * 0.012 + np.array([0, -0.004, 0.004]), unit(arm * 0.55 + np.array([sign, 0, 0.15]) * 0.8)
+
+
+def armhole_seam(figure, pattern, s, sign):
+    centre, n = armhole(figure, s, sign)
+    u = unit(np.cross(n, (0, 1, 0)))
+    v = np.cross(n, u)
+    ring = [pattern.cut(centre + 0.30 * (u * math.cos(a) + v * math.sin(a)), -(u * math.cos(a) + v * math.sin(a))) for a in np.radians(np.arange(0, 360, 9.0))]
+    ring = np.array([q for q in ring if q is not None and np.linalg.norm(q - centre) < 0.16])
+    return [pattern.band(ring, 0.0075, 0.0011, "C_DriverSuit", 3, (0.80, 0.80, 0.80), closed=True, step=0.005)] if len(ring) > 24 else []
+
+
+def stripe(figure, pattern, s, sign):
+    """The line of a sleeve's stripe on the cut: from the armhole down the outside of the arm to the cuff."""
+    shoulder, elbow, wrist = (figure.head(f"{n}.{s}") for n in ("upperarm01", "lowerarm01", "wrist"))
+    centre, n = armhole(figure, s, sign)
+    line = []
+    for a, b in ((shoulder, elbow), (elbow, wrist)):
+        way = unit(b - a)
+        out = np.cross(way, (0, sign, 0))
+        out = unit(out if out[2] > 0 else -out)
+        for t in np.linspace(-0.16 if a is shoulder else 0.0, 1.0 if a is shoulder else 1.05, 26):
+            q = pattern.cut(a + (b - a) * t + out * 0.25, -out)
+            if q is not None and (q - centre) @ n > 0.001:
+                line.append(q)
+    line = np.array(line)
+    for _ in range(3):
+        line[1:-1] = 0.5 * line[1:-1] + 0.25 * (line[2:] + line[:-2])
+    return line
+
+
 def sewing(figure, overall, pattern, look):
     """The seams and the parts put on: fly, waist belt, armholes, straps on the shoulders, stripes down the sleeves."""
     f, parts, k = figure, [], figure.scale / 0.0987
@@ -1227,31 +1263,9 @@ def sewing(figure, overall, pattern, look):
     ring = np.array([q for q in ring if q is not None and abs(q[0]) < 0.26])
     parts.append(pattern.band(ring, 0.040, 0.0016, "C_DriverBand", 6, closed=True))
     for s, sign in (("L", -1.0), ("R", 1.0)):
-        shoulder, elbow, wrist = f.head(f"upperarm01.{s}"), f.head(f"lowerarm01.{s}"), f.head(f"wrist.{s}")
-        arm = unit(elbow - shoulder)
-        # The armhole: a ring round the root of the arm, leaning in at the top.
-        n = unit(arm * 0.55 + np.array([sign, 0, 0.15]) * 0.8)
-        u = unit(np.cross(n, (0, 1, 0)))
-        v = np.cross(n, u)
-        centre = shoulder - arm * 0.012 + np.array([0, -0.004, 0.004])
-        ring = [pattern.cut(centre + 0.30 * (u * math.cos(a) + v * math.sin(a)), -(u * math.cos(a) + v * math.sin(a))) for a in np.radians(np.arange(0, 360, 9.0))]
-        ring = np.array([q for q in ring if q is not None and np.linalg.norm(q - centre) < 0.16])
-        if len(ring) > 24:
-            parts.append(pattern.band(ring, 0.0075, 0.0011, "C_DriverSuit", 3, (0.80, 0.80, 0.80), closed=True, step=0.005))
-        # The stripe: from the armhole down the outside of the sleeve to the cuff.
-        line = []
-        for a, b in ((shoulder, elbow), (elbow, wrist)):
-            d = unit(b - a)
-            out = np.cross(d, (0, sign, 0))
-            out = unit(out if out[2] > 0 else -out)
-            for t in np.linspace(-0.16 if a is shoulder else 0.0, 1.0 if a is shoulder else 1.05, 26):
-                q = pattern.cut(a + (b - a) * t + out * 0.25, -out)
-                if q is not None and (q - centre) @ n > 0.001:
-                    line.append(q)
-        line = np.array(line)
-        for _ in range(3):
-            line[1:-1] = 0.5 * line[1:-1] + 0.25 * (line[2:] + line[:-2])
-        parts.append(pattern.band(line, 0.026, 0.0010, "C_DriverBand", 8, step=0.004))
+        shoulder = f.head(f"upperarm01.{s}")
+        parts += armhole_seam(f, pattern, s, sign)
+        parts.append(pattern.band(stripe(f, pattern, s, sign), 0.026, 0.0010, "C_DriverBand", 8, step=0.004))
         # The strap on the shoulder, by which a driver is pulled out.
         line = [pattern.cut((sign * x, shoulder[1] - 0.004, shoulder[2] + 0.4), (0, 0, -1)) for x in np.arange(0.082, 0.170, 0.008) * k]
         parts.append(pattern.band([q for q in line if q is not None], 0.036, 0.0024, "C_DriverSuit", 5, (0.90, 0.90, 0.90)))
@@ -1398,13 +1412,15 @@ def work_folder():
 class Finish(lib.Cabin):
     """The cabin library's own finishing (normals, occlusion among what stands round, wear, the file) for a figure in a car that is finished."""
 
-    def __init__(self, car):
+    def __init__(self, car, rim=False):
+        """rim: the steering wheel casts its shade too (for the hands that hold it)."""
         self.key, self.work, self.eye = f"driver_{car.key}", work_folder(), car.eye
         self.nodes, self.looks, self.scales, self.pictures, self.rules, self.seat_said, self.looks_used = {}, {}, {}, {}, [], {}, set()
         self.table = json.load(open(os.path.join(lib.CABIN, "surfaces.json"), encoding="utf-8"))
-        mat = car.mat[car.whole]
+        stands = car.whole | rim
+        mat = car.mat[stands]
         kind = np.where(np.char.startswith(mat.astype(str), "GLP_Glass"), "glass", np.where(np.char.startswith(mat.astype(str), "GLP_Paint"), "paint", "other"))
-        self._shell = lib.Shell(car.T[car.whole], kind, np.zeros(len(mat), int), mat, ["car"])
+        self._shell = lib.Shell(car.T[stands], kind, np.zeros(len(mat), int), mat, ["car"])
 
 
 def straps(figure, car, P, at, hips, want):
@@ -1432,7 +1448,26 @@ def straps(figure, car, P, at, hips, want):
                 guide = hits[1][0] + way * 0.006
                 break
         else:
-            guide = slot if slot is not None else shoulder + (out * 0.10, -0.12, 0.10)
+            # A pillar further back than that (a two-door car): walk along the door's side at shoulder height until trim, not glass, stands beside, for a hand's breadth on end. Seats
+            # are looked through; the belt passes them on the outside.
+            def beside(y, up):
+                at_, left = np.array([shoulder[0] + out * 0.015, y, shoulder[2] + up]), 0.34
+                for _ in range(6):
+                    hit = kinds(at_, (out, 0.0, 0.0), left)
+                    if hit is None or hit[1] != "seat":
+                        return hit
+                    left -= abs(hit[0][0] - at_[0]) + 0.001
+                    at_ = hit[0] + (out * 0.001, 0.0, 0.0)
+                return None
+            for y in np.arange(shoulder[1] - 0.05, shoulder[1] - 0.60, -0.015) if slot is None else ():
+                hits = [beside(y - far, up) for far in (0.0, 0.03) for up in (0.12, 0.17, 0.21)]
+                if all(h is not None and h[1] == "other" for h in hits):
+                    guide = hits[4][0] + (out * 0.006, 0.0, 0.0)
+                    break
+            else:
+                guide = slot if slot is not None else shoulder + (out * 0.10, -0.12, 0.10)
+                if slot is None:
+                    log(car.key, "NO PLACE FOR THE BELT'S GUIDE: give one in CARS")
         if want.get("slot"):
             # A seat whose wing stands beside the shoulder: the belt goes in where the way to its guide meets the wing.
             start = shoulder * 0.45 + collar * 0.55 + (0.0, -0.03, 0.075)

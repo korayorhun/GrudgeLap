@@ -54,8 +54,11 @@ class FGlpDamage
 public:
 	~FGlpDamage();
 
-	/** The car now driven: its crash file's meshes are fetched in the background (the tag GLP.Crash= on its root, Scripts/world/crash.py). */
-	void TakeCar(FGlpCarView* Car);
+	/**
+	 * The car now driven: its crash file's meshes are fetched in the background (the tag GLP.Crash= on its root, Scripts/world/crash.py). Like: the level's car that this one is a
+	 * copy of (a drone's), whose tags name the file. The meshes are written to, so two cars of a kind cannot both be bent.
+	 */
+	void TakeCar(FGlpCarView* Car, FGlpCarView* Like = nullptr);
 
 	/** Forgets the car; the level's own meshes are back. */
 	void Leave();
@@ -81,7 +84,7 @@ public:
 	};
 	TArray<FLoose> TakeLoose();
 
-	/** The panes the last blow broke, by kind: "rear", "left", "right" fall to crumbs, "screen" stays, a web of cracks. Emptied by the call. */
+	/** The panes the last blow broke, by kind: "rear", "left", "right" and a "lamp" fall to crumbs, "screen" stays, a web of cracks. Emptied by the call. */
 	struct FPane
 	{
 		FString Kind;
@@ -100,8 +103,12 @@ public:
 	bool Bent() const { return bBent; }
 	/** The body's box in the car's frame, cm. */
 	FBox3f Body() const { return Box; }
-	/** How the field moves a point of the car: for the lamps' cards, the fire's seat. */
+	/** How the field moves a point of the car: for the lamps' cards. */
 	FVector3f Moved(const FVector3f& Point) const;
+	/** Where a fire comes out after this blow, in the car's frame, cm: just under the fold of the bonnet, which hides where the flames begin from ahead and from the seat; else from the struck place. */
+	FVector3f Hearth(const FGlpBlow& Blow) const;
+	/** The way it has gone by now, cm: while the metal still gives way a part of it (what hangs on the metal goes along). */
+	FVector3f Shift(const FVector3f& Point) const;
 
 private:
 	struct FVertex
@@ -119,16 +126,17 @@ private:
 		TArray<uint8> Skin;             // the vertices whose material shows damage
 		TArray<int8> Hand;              // the tangent frame's handedness
 		FBox3f Box = FBox3f(ForceInit);
-		bool bPart = false, bPane = false, bGone = false, bWasGone = false;
+		bool bPart = false, bPane = false, bLid = false, bGone = false;
 		bool bUploaded = false;         // the buffers hold something else than Rest
 		bool bChanged = false;          // To differs from From
 	};
 	struct FWork;                       // what the background task hands back
 	struct FFrame;                      // a blow as Give reads it
 
-	static FFrame Frame(const FGlpBlow& Blow, const FBox3f& Body);
+	FFrame Frame(const FGlpBlow& Blow) const;
 	static bool Give(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain = nullptr);
-	static void Bend(const FFrame& B, TArray<FVertex>& Vertices, bool bRigid, const FBox3f& Around, bool& bAny);
+	static bool FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain = nullptr);
+	static void Bend(const FFrame& B, TArray<FVertex>& Vertices, const FPiece& Piece, bool& bAny);
 
 	void Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell);
 	void Fetched();
@@ -136,6 +144,7 @@ private:
 	void Dress();
 	void Upload(FPiece& Piece, float Share);
 	void Collect(bool bWait);
+	bool Compiling();
 
 	FGlpCarView* Car = nullptr;
 	TWeakObjectPtr<AActor> Root;
@@ -148,7 +157,7 @@ private:
 	TSharedPtr<FStreamableHandle> Fetching;
 	TArray<FString> Names;
 	FString Folder;
-	FBox3f Box = FBox3f(ForceInit);
+	FBox3f Box = FBox3f(ForceInit), Lid = FBox3f(ForceInit);      // the body's and the bonnet's
 	TArray<FGlpBlow> Blows;            // what the car has taken
 	TArray<FLoose> Loosened;
 	TArray<FPane> Broken;
@@ -159,5 +168,7 @@ private:
 	float SootAmount = 0.f, SootShown = 0.f;
 	FVector3f SootSeat = FVector3f::ZeroVector;
 	FVector3f Web = FVector3f::ZeroVector;
+	double AskedAt = 0.0;              // s: since when the first blow waits for the pipelines
 	bool bReady = false, bBent = false, bInsideNow = false, bScreen = false;
+	bool bCabin = false;               // the cabin is part of the body
 };

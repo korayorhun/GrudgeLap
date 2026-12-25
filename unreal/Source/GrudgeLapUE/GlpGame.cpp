@@ -11,8 +11,10 @@
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/Engine.h"
+#include "Engine/GameEngine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureLightProfile.h"
@@ -163,6 +165,7 @@ void AGlpGame::ProbeUpscaler()
 	UE_LOG(LogGlpGame, Log, TEXT("upscaler: DLSS %s, Ray Reconstruction %s (supported %d, ray tracing %d)"), bDlss ? TEXT("available") : TEXT("not available"),
 		bDlssRR ? TEXT("available") : TEXT("not available"), UDLSSLibrary::IsDLSSRRSupported() ? 1 : 0, UDLSSLibrary::IsRayTracingAvailable() ? 1 : 0);
 #endif
+	FrameGen.Probe();
 }
 
 void AGlpGame::ApplyUpscaling()
@@ -229,6 +232,7 @@ void AGlpGame::StepUpscaling(int32 Direction)
 	const int32 Count = (bDlss ? 5 : 4) - First + 1;
 	UpscaleChoice = First + (FMath::Clamp(UpscaleChoice, First, First + Count - 1) - First + (Direction < 0 ? Count - 1 : 1)) % Count;
 	ApplyUpscaling();
+	SuitNotice.Reset();   // it names the choice made for the player, which this one replaces
 	SaveSettings();
 }
 
@@ -258,6 +262,11 @@ void AGlpGame::BeginPlay()
 		return;
 	}
 
+	if (FParse::Param(FCommandLine::Get(), TEXT("GlpFocus")))
+	{
+		// A check in a window that must not take the keyboard: held at the player's frame rate, not at the background's.
+		FApp::SetHasFocusFunction([] { return true; });
+	}
 	// On a screen the game holds its own frame rate (ApplyFrameCap); the off-screen automation runs set theirs.
 	bFrameCap = GEngine && !FParse::Param(FCommandLine::Get(), TEXT("RenderOffScreen"));
 	if (bFrameCap)
@@ -465,6 +474,16 @@ void AGlpGame::BeginPlay()
 			Facts[Line].Add(Library->CarFacts(i, Line));
 		}
 	}
+	// The traffic's truck and school bus (0.92), which nobody drives; the level keeps them out of sight.
+	Heavies[0] = FGlpCarView::FromLevel(GetWorld(), TEXT("GLP.Truck"));
+	Heavies[1] = FGlpCarView::FromLevel(GetWorld(), TEXT("GLP.Bus"));
+	for (const TUniquePtr<FGlpCarView>& Heavy : Heavies)
+	{
+		if (Heavy && bTraffic)
+		{
+			Heavy->SetVisible(false);   // a level made for pictures of them stands them on the road
+		}
+	}
 	Paints.Reset(CarCount);
 	Worn.Init(FGlpPaintChoice(), CarCount);
 	if (!Cars.IsValidIndex(0) || !Cars[0])
@@ -509,6 +528,12 @@ void AGlpGame::BeginPlay()
 		}
 	}
 	BuildNightLamps();
+	// The motion blur reads the picture between its pixels, not at them: with the samples no longer scattered (Config/DefaultEngine.ini, r.MotionBlurSeparable) a moving
+	// edge is a smooth ramp instead of a comb (0.92). The engine takes this one from code alone.
+	if (IConsoleVariable* Between = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlurFiltering")))
+	{
+		Between->Set(1, ECVF_SetByCode);
+	}
 
 	Instruments = NewObject<UGlpInstruments>(this);
 	Instruments->Create(this);
@@ -575,15 +600,42 @@ void AGlpGame::BeginPlay()
 	if (GlpCrashScene::On())
 	{
 		Crash = MakeShared<FGlpCrash>(this, Library);
+		Crash->AskDrone = [this](int32 Drone, FGlpCarView*& Like) -> FGlpCarView*
+		{
+			const int32 Model = TrafficModels.IsValidIndex(Drone) ? TrafficModels[Drone] : INDEX_NONE;
+			Like = Cars.IsValidIndex(Model) ? Cars[Model].Get() : nullptr;
+			return Like && TrafficCars.IsValidIndex(Drone) ? TrafficCars[Drone].Get() : nullptr;
+		};
 	}
 
 	LoadSettings();
+	if (int32 Hands = 1; FParse::Value(FCommandLine::Get(), TEXT("GlpHands="), Hands))
+	{
+		bHands = Hands != 0;
+	}
+	ShowHands();
+	// The picture's preset (0.92): the player's (the settings), -GlpGraphics for a run.
+	if (FString Preset; FParse::Value(FCommandLine::Get(), TEXT("GlpGraphics="), Preset))
+	{
+		Graphics = GlpGraphics::Named(Preset, Graphics);
+		bPictureChosen = true;
+	}
+	bPictureChosen |= FApp::IsUnattended() && !FParse::Param(FCommandLine::Get(), TEXT("GlpSuitCard"));   // no automated run may choose for itself
+	GlpGraphics::Apply(Graphics);
 	// The upscaler's mode (0.78): the player's (the settings), -GlpUpscaling for a run.
 	if (FString Mode; FParse::Value(FCommandLine::Get(), TEXT("GlpUpscaling="), Mode))
 	{
 		UpscaleChoice = UpscaleOf(Mode, UpscaleChoice);
 	}
 	ApplyUpscaling();
+	// Frame generation (0.92): the player's (the settings), -GlpFrameGen for a run, -GlpFrameGenTour for each mode in turn.
+	FString Generated;
+	FParse::Value(FCommandLine::Get(), TEXT("GlpFrameGen="), Generated);
+	FrameGen.Choose(FGlpFrameGen::Named(Generated, FrameGen.Chosen()));
+	if (float Stop = 0.f; FParse::Value(FCommandLine::Get(), TEXT("GlpFrameGenTour="), Stop))
+	{
+		FrameGen.Tour(Stop);
+	}
 	// This copy's version and its updater (0.78), which contacts nobody until the player asks.
 	VersionText = GetDefault<UGeneralProjectSettings>()->ProjectVersion;
 	Updater.Start(VersionText, GlpInstance::DataDir());
@@ -654,7 +706,7 @@ void AGlpGame::BeginPlay()
 		// The paints' and the showroom's own checks (0.79), the windscreen's (0.80) and the HUD's (0.81), for an automated
 		// run: the result in the log, and out with it as the exit code (0 when every check held).
 		TArray<FString> Failures;
-		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures);
+		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures);
 		for (const FString& Failure : Failures)
 		{
 			UE_LOG(LogGlpGame, Error, TEXT("self test failed: %s"), *Failure);
@@ -710,6 +762,10 @@ void AGlpGame::ApplyWeather()
 	const bool bOvercast = Weather != GLP_WEATHER_DRY;
 	const bool bRaining = Weather == GLP_WEATHER_RAIN;
 	FGlpLook Look = GlpLookFor(Hour, Weather);
+	if (Gauges)
+	{
+		Gauges->SetClock(GlpLook::ClockAt(Hour));
+	}
 	UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather"));
 	if (Collection)
 	{
@@ -817,15 +873,19 @@ void AGlpGame::ApplyWeather()
 		// Where the light stands, for the haze it lays on the windscreen's dust (SyncWindscreen).
 		LightTowards = -Sun->GetActorForwardVector();
 		LightLux = SunLux * Look.SunShare;
+		FLinearColor LightColour = Look.Colour;
 		if (Look.GroundLux > 0.f)
 		{
-			// The moon's light is given on the ground, as an eye or a light meter would read it; the light's own value is
-			// the illuminance above the atmosphere, which a low light loses most of on its way down.
-			const FVector Direction = -Sun->GetActorForwardVector();
-			LightLux = Sky ? Sky->GetAtmosphericLightToMatchIlluminanceOnGround(Direction, Look.GroundLux) : Look.GroundLux;
+			// The moon's light is given on the ground, as an eye or a light meter would read it; the light's own value and colour are
+			// those above the atmosphere, which a low light loses most of on its way down, and more of its blue than of its red.
+			const FLinearColor Air = Sky ? Sky->GetAtmosphereTransmitanceOnGroundAtPlanetTop(Light) : FLinearColor::White;
+			LightColour = FLinearColor(Look.Colour.R / FMath::Max(Air.R, 0.02f), Look.Colour.G / FMath::Max(Air.G, 0.02f), Look.Colour.B / FMath::Max(Air.B, 0.02f));
+			LightColour *= 1.f / FMath::Max3(LightColour.R, LightColour.G, LightColour.B);
+			LightColour.A = 1.f;
+			LightLux = Look.GroundLux / FMath::Max((LightColour * Air).GetLuminance(), 0.01f);
 		}
 		Light->SetIntensity(LightLux);
-		Light->SetLightColor(Look.Colour);
+		Light->SetLightColor(LightColour);
 		Light->SetLightSourceAngle(Look.SourceAngle);
 		// The last centimetres of shadow under blades and stones, traced in the picture's own depth (Scripts/world/dress.py look), are for the day's high sun. Under one
 		// eight degrees up the ray of 14 cm stays within two centimetres of the asphalt, and from ten metres on the depth cannot tell the two apart: at dusk the road
@@ -855,6 +915,10 @@ void AGlpGame::ApplyWeather()
 		Fog->SetFogDensity(bDeckAir ? Look.Haze * 10.f : FogDensity * Look.PlainFog);
 		Fog->SetFogHeightFalloff(bDeckAir ? 0.002f : FogFalloff);
 		Fog->SetFogInscatteringColor(bDeckAir ? DomeHaze : FogColour);
+		// Not over the photographed sky itself (0.92): its dome stands at 90 km round a track that reaches 1.5 km from its middle, and its photograph has its own air in it.
+		// Until then the rain's haze laid one even grey card over the whole deck, for the puddles to mirror, and dusk lost its gold horizon. Not sooner either: the range's
+		// corners stand behind 75 km and would come out of the rain clear and dark.
+		Fog->SetFogCutoffDistance(bDeckAir ? 8700000.f : 0.f);
 		// The rain's air at night (Godot's RainNightAir): volumetric fog, in which the beams' cones show (GlpLookFor's
 		// AirExtinction and AirAnisotropy; -GlpRainAir for checks).
 		Fog->SetVolumetricFog(Look.bVolumetricFog || bLevelVolumetricFog);
@@ -1051,6 +1115,12 @@ void AGlpGame::HurryLight(float DeltaSeconds)
 			Switch->Set(LightHurry > 0.f ? 1 : 0, ECVF_SetByCode);
 		}
 	}
+	// The bounced light's own average keeps four fifths of the old value at every update, and a closed, light cabin gives much of it back to itself: three seconds
+	// after sunrise had become night the seats still burned orange, for a night's exposure is twelve stops longer (0.92).
+	if (IConsoleVariable* Average = IConsoleManager::Get().FindConsoleVariable(TEXT("r.LumenScene.Radiosity.Temporal")))
+	{
+		Average->Set(LightHurry > 0.f ? 0 : 1, ECVF_SetByCode);
+	}
 	const APlayerController* Player = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 	if (Player && Player->PlayerCameraManager && LightHurry > 1.4f && FMath::FloorToInt(Before * 4.f) != FMath::FloorToInt(LightHurry * 4.f))
 	{
@@ -1091,10 +1161,13 @@ void AGlpGame::ApplyViewLook()
 		Settings.bOverride_LocalExposureShadowContrastScale = true;
 		Settings.LocalExposureShadowContrastScale = bViewLookInside ? (bNight ? NightCabinShadow : CabinShadow) : bNight ? NightOpenShadow : OpenShadow;
 		Settings.bOverride_LocalExposureHighlightContrastScale = true;
-		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : bNight ? 1.f : OpenHighlight;
+		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : bNight ? 1.f : Hour == EGlpHour::Sunrise ? SunriseHighlight : OpenHighlight;
 		Settings.bOverride_LocalExposureDetailStrength = true;
 		Settings.LocalExposureDetailStrength = bLift ? CabinDetail : 1.f;
 		Settings.MotionBlurAmount = bViewLookFilm ? FMath::Max(LookShutter, FilmShutter) : LookShutter;
+		// At night the glass mirrors nothing sharp from the seat (0.92): the wheel's yellow button hung in the sky as a pale disc, upside down.
+		Settings.bOverride_LumenFrontLayerTranslucencyReflections = bViewLookInside && bNight;
+		Settings.LumenFrontLayerTranslucencyReflections = false;
 	}
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather")))
 	{
@@ -1309,6 +1382,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		LightHurry = KINDA_SMALL_NUMBER;
 		HurryLight(1.f);
 	}
+	FrameGen.Close();
 	if (bFrameCap && GEngine)
 	{
 		// Play in the editor: the editor gets its own frame rate back.
@@ -1319,12 +1393,12 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AGlpGame::CloseSession(bool bDestroyCopies)
 {
-	TrafficCars.Reset();
-	Ghost.Reset();
 	if (Crash)
 	{
 		Crash->End();
 	}
+	TrafficCars.Reset();
+	Ghost.Reset();
 	if (Session && Library)
 	{
 		Library->Destroy(Session);
@@ -1505,6 +1579,8 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 		}
 		// The traffic's spray: behind each drone's rear wheels, 0.75 m out from its centre, 1.3 m back, at the road (its
 		// Godot frame); the drones have no wheels in the simulation.
+		// A truck and a bus (0.92) throw it from their own rear wheels, four tyres abreast: more of it, higher and longer in the air.
+		static const FKind HeavySpray{ 1.2f, 0.6f, 2.4f, 15.f, 0.2f, 160.f, Spray.Colour };
 		const int32 Drones = FMath::Min(TrafficCars.Num(), Bodies.Num());
 		TrafficSprayDue.SetNum(Drones * 2);
 		TrafficSprayLast.SetNum(Drones * 2);
@@ -1512,6 +1588,7 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 		{
 			const AActor* Drone = TrafficCars[i] ? TrafficCars[i]->Root() : nullptr;
 			const float Amount = Drone && (Wet > 0.f || bTest) ? FMath::Max(Wet, bTest ? 1.f : 0.f) * FMath::Clamp((FMath::Abs(Bodies[i].speed) - 8.f) / 25.f, 0.f, 1.f) * 0.45f : 0.f;
+			const bool bHeavy = DroneBodies.IsValidIndex(i) && DroneBodies[i].kind != GLP_DRONE_CAR;
 			for (int32 Side = 0; Side < 2; Side++)
 			{
 				const int32 e = i * 2 + Side;
@@ -1521,10 +1598,11 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 					TrafficSprayDue[e] = 0.f;
 					continue;
 				}
-				const FVector At = Drone->GetActorTransform().TransformPosition(GlpSpace::GodotLocalToUnreal(Side ? 0.75 : -0.75, -0.5, 1.3));
+				const FVector At = bHeavy ? TrafficCars[i]->WheelHub(2 + Side) - Drone->GetActorUpVector() * (DroneBodies[i].wheel_radius * 90.f)
+					: Drone->GetActorTransform().TransformPosition(GlpSpace::GodotLocalToUnreal(Side ? 0.75 : -0.75, -0.5, 1.3));
 				const FVector From = TrafficSprayLast[e].Get(At);
 				TrafficSprayLast[e] = At;
-				Throw(Spray, From, At, Amount, TrafficSprayDue[e]);
+				Throw(bHeavy ? HeavySpray : Spray, From, At, Amount, TrafficSprayDue[e]);
 			}
 		}
 	}
@@ -1600,7 +1678,8 @@ void AGlpGame::LaySkidMarks()
 	// to the present one, 1.5 cm over the road, 21 cm wide; 6000 strips, the oldest giving way.
 	constexpr int32 Capacity = 6000;
 	FGlpCarView* Car = PlayerCar();
-	if (!Skids || !Car || !Car->Root() || Current.phase != GLP_PHASE_DRIVING)
+	const bool bWreck = Crash && Crash->Wrecked();      // slides on on wheels that no longer turn
+	if (!Skids || !Car || !Car->Root() || (Current.phase != GLP_PHASE_DRIVING && !bWreck))
 	{
 		for (TOptional<FVector>& Last : SkidLast)
 		{
@@ -1611,8 +1690,8 @@ void AGlpGame::LaySkidMarks()
 	const FVector Up = Car->Root()->GetActorUpVector();
 	for (int32 w = 0; w < 4; w++)
 	{
-		const float Intensity = FMath::Clamp(FMath::Max(FMath::Abs(Current.wheel_slip_ratio[w]) * 2.5f, FMath::Abs(Current.wheel_slip_angle[w]) * 4.f) - 0.25f, 0.f, 1.f);
-		if (!Current.wheel_contact[w] || Current.wheel_surface[w] != GLP_SURFACE_ROAD || Intensity < 0.32f)
+		const float Intensity = bWreck ? 1.f : FMath::Clamp(FMath::Max(FMath::Abs(Current.wheel_slip_ratio[w]) * 2.5f, FMath::Abs(Current.wheel_slip_angle[w]) * 4.f) - 0.25f, 0.f, 1.f);
+		if (!Current.wheel_contact[w] || Current.wheel_surface[w] != GLP_SURFACE_ROAD || Intensity < 0.32f || (bWreck && Crash->WheelGone(w)))
 		{
 			SkidLast[w].Reset();
 			continue;
@@ -1657,7 +1736,8 @@ void AGlpGame::NewSession()
 	// the core draw one for every credit, as the Godot version's RANDOM does).
 	const int32 Choice = FixedWeather >= 0 ? FixedWeather : WeatherChoice;
 	const int32 WeatherFlags = Choice == 4 ? GLP_RANDOM_WEATHER : (FMath::Clamp(Choice, 0, 3) << GLP_WEATHER_SHIFT);
-	Session = Library->Create(CarIndex, (bTraffic ? GLP_TRAFFIC : 0) | (bSpeedRoute ? GLP_SPEED_ROUTE : 0) | WeatherFlags);
+	const int32 HeavyFlag = Heavies[0] && Heavies[1] ? GLP_HEAVY_TRAFFIC : 0;
+	Session = Library->Create(CarIndex, (bTraffic ? GLP_TRAFFIC | HeavyFlag : 0) | (bSpeedRoute ? GLP_SPEED_ROUTE : 0) | WeatherFlags);
 	if (!Session)
 	{
 		UE_LOG(LogGlpGame, Error, TEXT("no session: %s"), *Library->LastError());
@@ -1665,6 +1745,7 @@ void AGlpGame::NewSession()
 	}
 	Library->CarSpec(CarIndex, &CarSpec);
 	CarNameText = CarNames[CarIndex];
+	FrameGen.Hold(1.0);
 	LoadBestLap();
 	for (int32 i = 0; i < Cars.Num(); i++)
 	{
@@ -1752,8 +1833,21 @@ void AGlpGame::NewSession()
 	bRetroShown = true;   // written again on the first frame
 	Bodies.SetNum(FMath::Max(Drones, 1));
 	Library->Traffic(Session, Bodies.GetData(), Bodies.Num());
+	DroneBodies.Init(glp_traffic_body{}, Bodies.Num());
+	Library->TrafficBodies(Session, DroneBodies.GetData(), DroneBodies.Num());
 	for (int32 i = 0; i < Drones; i++)
 	{
+		if (const int32 Heavy = DroneBodies[i].kind - GLP_DRONE_TRUCK; Heavy >= 0 && Heavy < UE_ARRAY_COUNT(Heavies) && Heavies[Heavy])
+		{
+			// The truck and the bus (0.92) in their own paint, numbered after the catalogue's cars.
+			if (TUniquePtr<FGlpCarView> Copy = Heavies[Heavy]->Clone(GetWorld(), FString::Printf(TEXT("Drone%d"), i), nullptr, nullptr))
+			{
+				Copy->Root()->Tags.Add(TEXT("GLP.Copy"));
+				TrafficCars.Add(MoveTemp(Copy));
+				TrafficModels.Add(Cars.Num() + Heavy);
+			}
+			continue;
+		}
 		const int32 Serial = DroneSerial++ % (UE_ARRAY_COUNT(Traffic) * UE_ARRAY_COUNT(TrafficPaints));
 		const int32 Index = Traffic[Serial % UE_ARRAY_COUNT(Traffic)];
 		FGlpCarView* Source = Cars.IsValidIndex(Index) && Cars[Index] ? Cars[Index].Get() : Cars[0].Get();
@@ -1970,11 +2064,18 @@ void AGlpGame::FitOutCockpit()
 
 void AGlpGame::ShowSideMirrors(bool bInside)
 {
+	// An outside mirror shows a strip of the car's own side (M_MirrorView) in the paint it wears now, the mesh's numbers 2 to 4; the car's own colour stands in the level (world/cars.py).
+	const TOptional<FGlpPaint> Chosen = Worn.IsValidIndex(CarIndex) ? Worn[CarIndex].Paint() : TOptional<FGlpPaint>();
 	for (int32 i = 0; i < SideMirrors.Num(); i++)
 	{
 		if (UStaticMeshComponent* Mesh = SideMirrors[i].Get())
 		{
 			Mesh->SetMaterial(0, bInside && SideMirrorView ? static_cast<UMaterialInterface*>(SideMirrorView) : SideMirrorGlass[i].Get());
+			if (const TArray<float>& Own = Mesh->GetDefaultCustomPrimitiveData().Data; bInside && Own.Num() > 4)
+			{
+				const FLinearColor Paint = Chosen.IsSet() ? Chosen->Linear() : FLinearColor(Own[2], Own[3], Own[4]);
+				Mesh->SetCustomPrimitiveDataVector3(2, FVector(Paint.R, Paint.G, Paint.B));
+			}
 		}
 	}
 }
@@ -2010,6 +2111,8 @@ void AGlpGame::Tick(float DeltaSeconds)
 		return;
 	}
 	Time += DeltaSeconds;
+	StepFrameGen();
+	SuitCard(DeltaSeconds);
 	if (bFrameCap && Time >= FrameCapCheck)
 	{
 		// The window may have lost the focus or moved to a screen with another refresh rate.
@@ -2023,6 +2126,13 @@ void AGlpGame::Tick(float DeltaSeconds)
 		Player->SetViewTarget(this);
 	}
 	Input.Update(Player, Time);
+	const bool bAltEnter = Input.Pressed(EKeys::Enter) && Player && (Player->IsInputKeyDown(EKeys::LeftAlt) || Player->IsInputKeyDown(EKeys::RightAlt));
+	if (bAltEnter || Input.Pressed(EKeys::F11))
+	{
+		// Here and not with the other keys: they work over the menu and in the showroom too. With Alt held, Enter is not the menu's or the starter's.
+		Input.Take(EKeys::Enter);
+		ToggleFullScreen();
+	}
 	RunUpdater();
 	if (GlpInstance::Summoned())
 	{
@@ -2117,7 +2227,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 	}
 	if (Crash)
 	{
-		Crash->Drive(Controls, Current, DriveTime);
+		Crash->Drive(Controls, Current, DriveTime, Rig.View);
 	}
 	const bool bSettling = bHold && HeldSeconds < 2.5f;
 	if (bSettling)
@@ -2141,6 +2251,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 	if (Crash)
 	{
 		Crash->Watch(Current, DeltaSeconds);
+		Crash->Carry(Current);
 	}
 	if (Current.phase == GLP_PHASE_FINISHED)
 	{
@@ -2214,7 +2325,13 @@ void AGlpGame::Tick(float DeltaSeconds)
 
 	SyncViews(DeltaSeconds);
 	UpdateTipping();
-	SyncSound(Current, InCockpit(), DeltaSeconds);
+	glp_state Heard = Current;
+	if (Crash && Crash->TakeBang())
+	{
+		// The replay has come to the blow.
+		Heard.events |= 1u << GLP_EVENT_CRASHED;
+	}
+	SyncSound(Heard, InCockpit(), DeltaSeconds);
 	SyncStorm(DeltaSeconds);
 	glp_state Shown = Current;
 	if (const FGlpStill* Still = StillClock >= 0.f && !Stills.IsEmpty() ? &Stills[0] : nullptr; Still && Still->Drive)
@@ -2237,7 +2354,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 	if (FGlpCarView* Car = PlayerCar(); Car && Gauges)
 	{
 		Gauges->Update(this, Shown, CarSpec, bKmh, DeltaSeconds);
-		Car->TurnNeedles([this](const FString& Gauge) { return Gauges->Read(Gauge); });
+		Car->TurnNeedles([this](const FString& Gauge) { return Gauge.StartsWith(TEXT("wiper_")) ? Wipers.Swept() : Gauges->Read(Gauge); });
 	}
 	Automate(DeltaSeconds);
 }
@@ -2379,10 +2496,6 @@ void AGlpGame::HandleGlobalKeys()
 			Library->ChooseTransmission(Session, AttractGearbox);
 		}
 	}
-	if (Input.Pressed(EKeys::F11))
-	{
-		ToggleFullScreen();
-	}
 	// Esc or the pad's Back opens the menu (0.78, the Godot version's PauseMenu). From 0.74 to 0.77 Esc quit from the
 	// title screen and went back to it from a credit; the pad's Back started a new game.
 	if (Input.Pressed(EKeys::Escape) || Input.Pressed(EKeys::Gamepad_Special_Left))
@@ -2414,6 +2527,35 @@ void AGlpGame::HandleGlobalKeys()
 	}
 }
 
+float AGlpGame::ScreenRefresh() const
+{
+	// -GlpRefresh=<Hz>: the frame rate held as for a screen of that rate, whatever this one is (a remote session's says 60).
+	static const float Asked = []
+	{
+		float Hertz = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("GlpRefresh="), Hertz);
+		return Hertz;
+	}();
+	return Asked > 0.f ? Asked : static_cast<float>(FPlatformMisc::GetMaxRefreshRate());
+}
+
+void AGlpGame::StepFrameGen()
+{
+	if (TurnWindowIn > 0 && --TurnWindowIn == 0)
+	{
+		ToggleFullScreen();
+		FrameGen.Hold(1.0);
+	}
+	const EGlpFrameGen Before = FrameGen.Running();
+	const bool bRoad = bFrameCap && FApp::HasFocus() && TurnWindowIn == 0 && !PauseMenu.bOpen && !Room.bOpen && !OnTitle() && Current.phase != GLP_PHASE_FINISHED;
+	FrameGen.Tick(bRoad, ScreenRefresh(), FPlatformTime::Seconds());
+	if (FrameGen.Running() != Before)
+	{
+		// Each mode has its own cap: looked at on this frame.
+		FrameCapCheck = 0.f;
+	}
+}
+
 void AGlpGame::ApplyFrameCap()
 {
 	// The Godot version's Bootstrap.ApplyFrameCap: an even fraction of the screen's refresh rate, at most 90 (72 on a
@@ -2421,10 +2563,12 @@ void AGlpGame::ApplyFrameCap()
 	// kept its GPU (an RTX 5060 drawing for an Intel-driven panel) flat out, and the driver timed out within a
 	// minute: a black screen and a lost device (28 October 2026). Vsync alone does not hold a hybrid laptop's
 	// discrete GPU back; the engine's limiter does. The refresh rate is the primary display's.
-	const float Refresh = static_cast<float>(FPlatformMisc::GetMaxRefreshRate());
+	// With frame generation (0.92) the drawn and the generated pictures together make up that fraction: 4X draws 36 for 144 Hz.
+	const float Refresh = ScreenRefresh();
 	const bool bFocused = FApp::HasFocus();
-	const int32 Cap = bFocused ? FMath::Max(30, FMath::RoundToInt(Refresh / FMath::CeilToFloat(Refresh / 90.f))) : 30;
-	if (Cap == FrameCap)
+	const int32 Cap = bFocused ? FGlpFrameGen::DrawnCap(Refresh, FrameGen.Running()) : 30;
+	// Compared with the engine's own number too: whatever else in the engine sets the limit does not leave the card running flat out.
+	if (Cap == FrameCap && FMath::IsNearlyEqual(GEngine->GetMaxFPS(), static_cast<float>(Cap)))
 	{
 		return;
 	}
@@ -2498,12 +2642,17 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 			Marked->MarkGlass(bShow ? GlassPane.Get() : nullptr);
 		}
 	}
+	// Wipers that are part of the car (0.92) are seen going from outside too; painted ones stand while the glass is not drawn, and go on from there back in the seat.
+	const FGlpCarView* Wiped = PlayerCar();
+	const bool bModelled = Wiped && Wiped->HasNeedle(TEXT("wiper_l"));
+	if (bShow || bModelled)
+	{
+		Wipers.Step(Water.Rain, DeltaSeconds);
+	}
 	if (!bShow)
 	{
-		// The wipers stand while the glass is not drawn, as the Godot version's: back in the seat they go on from there.
 		return;
 	}
-	Wipers.Step(Water.Rain, DeltaSeconds);
 	auto Set = [this](const TCHAR* Name, const FVector3f& V, float W = 0.f)
 	{
 		Windscreen->SetVectorParameterValue(Name, FLinearColor(V.X, V.Y, V.Z, W));
@@ -2514,7 +2663,8 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 	Set(TEXT("Wiper"), FVector3f(Wipers.Phase(), FGlpWipers::Sweep, Wipers.Period), FMath::Abs(Current.speed));
 	Set(TEXT("Light"), FVector3f(Glare, GlpWindscreen::Glint(Hour), GlassTune.X), GlassTune.Y);
 	Set(TEXT("SunView"), Sun);
-	const TStaticArray<GlpWindscreen::FBlade, 2> Blades = GlpWindscreen::Blades(CarIndex);
+	const TStaticArray<GlpWindscreen::FBlade, 2> Blades = GlpWindscreen::Blades(CarIndex, bModelled);
+	Set(TEXT("BladeRests"), FVector3f(Blades[0].Rest, Blades[1].Rest, Blades[0].bPainted ? 1.f : 0.f), Blades[1].bPainted ? 1.f : 0.f);
 	Set(TEXT("BladeLeft"), FVector3f(Blades[0].Pivot.X, Blades[0].Pivot.Y, Blades[0].Reach), Blades[0].Top);
 	Set(TEXT("BladeRight"), FVector3f(Blades[1].Pivot.X, Blades[1].Pivot.Y, Blades[1].Reach), Blades[1].Top);
 	// The car in the camera's frame: its right, its back (an imported car's nose is its local -Y, GlpSpace) and its roof,
@@ -2693,7 +2843,7 @@ void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 		TrafficCars[i]->SetPose(Bodies[i].position, Bodies[i].orientation);
 		if (bMoving)
 		{
-			TrafficCars[i]->AdvanceWheels(Bodies[i].speed * DeltaSeconds, 0.f, 0.33f);
+			TrafficCars[i]->AdvanceWheels(Bodies[i].speed * DeltaSeconds, 0.f, DroneBodies.IsValidIndex(i) ? DroneBodies[i].wheel_radius : 0.33f);
 		}
 		// A drone's brake lamps while it slows faster than 1.2 m/s^2, held 0.4 s (the Godot version's 0.69 rule).
 		DroneSpeeds.SetNum(Bodies.Num());
@@ -2705,7 +2855,12 @@ void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 		}
 		DroneSpeeds[i] = Bodies[i].speed;
 		TrafficCars[i]->SetBraking(DroneBraking[i] > 0.f ? 1.f : 0.f);
-		TrafficCars[i]->SetLamps(LampState(TrafficModels.IsValidIndex(i) ? TrafficModels[i] : 0, false), LampAssets);
+		FGlpLampState Lamps = LampState(TrafficModels.IsValidIndex(i) ? TrafficModels[i] : 0, false);
+		if (Crash && Crash->DroneHit(i))
+		{
+			Lamps.bCards = Lamps.bBeams = false;
+		}
+		TrafficCars[i]->SetLamps(Lamps, LampAssets);
 	}
 
 	TrainDistance = 1e9f;
@@ -2968,7 +3123,9 @@ void AGlpGame::Automate(float DeltaSeconds)
 	{
 		const FString Directory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Glp"));
 		IFileManager::Get().MakeDirectory(*Directory, true);
-		const FString File = FPaths::Combine(Directory, FString::Printf(TEXT("%s_%02d.png"), ViewTag(), FMath::RoundToInt(ShotTimes[NextShot])));
+		// Several pictures within a second (a crash) are told apart by their hundredths.
+		const float At = ShotTimes[NextShot];
+		const FString File = FPaths::Combine(Directory, FMath::IsNearlyEqual(At, FMath::RoundToFloat(At), 0.004f) ? FString::Printf(TEXT("%s_%02d.png"), ViewTag(), FMath::RoundToInt(At)) : FString::Printf(TEXT("%s_%05.2f.png"), ViewTag(), At));
 		FScreenshotRequest::RequestScreenshot(File, true, false);
 		UE_LOG(LogGlpGame, Log, TEXT("screenshot requested: %s"), *File);
 		NextShot++;
@@ -3136,14 +3293,27 @@ void AGlpGame::LoadSettings()
 		{
 			UpscaleChoice = UpscaleOf(Value, UpscaleChoice);
 		}
+		else if (Key == TEXT("graphics"))
+		{
+			Graphics = GlpGraphics::Named(Value, Graphics);
+			bPictureChosen = Value != TEXT("auto");   // written until the first start has timed the card
+		}
 		else if (Key == TEXT("rr"))
 		{
 			bRayReconstruction = FCString::Atoi(*Value) != 0;
+		}
+		else if (Key == TEXT("framegen"))
+		{
+			FrameGen.Choose(FGlpFrameGen::Named(Value, FrameGen.Chosen()));
 		}
 		else if (Key == TEXT("fps"))
 		{
 			// The Godot version's key for its counter (settings.cfg: fps=1).
 			bFrameRate = FCString::Atoi(*Value) != 0;
+		}
+		else if (Key == TEXT("hands"))
+		{
+			bHands = FCString::Atoi(*Value) != 0;
 		}
 		else
 		{
@@ -3155,10 +3325,51 @@ void AGlpGame::LoadSettings()
 
 void AGlpGame::SaveSettings() const
 {
-	const FString Text = FString::Printf(TEXT("car=%d\ntransmission=%d\nunits=%s\nweather=%d\nlight=%d\nview=%s\nupscaling=%s\nrr=%d\nfps=%d\n"), CarIndex, Transmission, bKmh ? TEXT("kmh") : TEXT("mph"),
-		WeatherChoice, LightChoice, ViewTag(), UpscaleTags[FMath::Clamp(UpscaleChoice, 0, 5)], bRayReconstruction ? 1 : 0, bFrameRate ? 1 : 0);
+	const FString Text = FString::Printf(TEXT("car=%d\ntransmission=%d\nunits=%s\nweather=%d\nlight=%d\nview=%s\ngraphics=%s\nupscaling=%s\nrr=%d\nframegen=%s\nfps=%d\nhands=%d\n"), CarIndex, Transmission, bKmh ? TEXT("kmh") : TEXT("mph"),
+		WeatherChoice, LightChoice, ViewTag(), bPictureChosen ? *FString(GlpGraphics::Name(Graphics)).ToLower() : TEXT("auto"), UpscaleTags[FMath::Clamp(UpscaleChoice, 0, 5)], bRayReconstruction ? 1 : 0, *FString(FGlpFrameGen::Name(FrameGen.Chosen())).ToLower(), bFrameRate ? 1 : 0, bHands ? 1 : 0);
 	// The paints after the rest: one line for every car that is not in its own colour.
 	FFileHelper::SaveStringToFile(Text + Paints.Lines(), *SavedFile(TEXT("settings.ini")));
+}
+
+void AGlpGame::SuitCard(float DeltaSeconds)
+{
+	if (bPictureChosen || Current.phase != GLP_PHASE_SELECT_TRANSMISSION || PauseMenu.bOpen || Room.bOpen)
+	{
+		return;
+	}
+	// The first seconds go to what the level streams in and to the light's first look round.
+	SuitClock += DeltaSeconds;
+	if (SuitClock < 4.f)
+	{
+		return;
+	}
+	SuitTimes.Add(static_cast<float>(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles())));
+	if (SuitClock < 6.5f || SuitTimes.Num() < 24)
+	{
+		return;
+	}
+	SuitTimes.Sort();
+	const float Ms = SuitTimes[SuitTimes.Num() / 2];
+	bPictureChosen = true;
+	if (Ms < 0.5f)
+	{
+		UE_LOG(LogGlpGame, Log, TEXT("first start: the card tells no times; the picture stays as it is"));
+		return;
+	}
+	const bool bReconstructs = bDlssRR && bRayReconstruction && UpscaleChoice != 0;
+	const GlpGraphics::FSuit Suit = GlpGraphics::Suiting(Ms, bReconstructs);
+	Graphics = Suit.Preset;
+	GlpGraphics::Apply(Graphics);
+	const bool bWithout = bReconstructs && !Suit.bRayReconstruction;
+	if (UpscaleChoice == 2 && (Suit.Upscaling != 2 || bWithout))   // a mode the player chose in an earlier version stays
+	{
+		UpscaleChoice = Suit.Upscaling;
+		bRayReconstruction &= Suit.bRayReconstruction;
+		ApplyUpscaling();
+	}
+	SuitNotice = FString::Printf(TEXT("the picture is set for this graphics card: %s, %s (the menu changes it)"), GlpGraphics::Name(Graphics), *UpscalingLine());
+	UE_LOG(LogGlpGame, Log, TEXT("first start: %.1f ms a picture on this card: %s"), Ms, *SuitNotice);
+	SaveSettings();
 }
 
 void AGlpGame::LoadScores()
@@ -3228,12 +3439,40 @@ void AGlpGame::StepCar(int32 Direction)
 	NewSession();
 }
 
+/** Whether the window fills the screen now; what the settings have kept can be another thing (a start with -windowed). */
+static bool FillsScreen(const UGameUserSettings* Settings)
+{
+	const UGameViewportClient* Client = GEngine ? GEngine->GameViewport : nullptr;
+	return Client && Client->Viewport ? Client->Viewport->IsFullscreen() : Settings && Settings->GetFullscreenMode() != EWindowMode::Windowed;
+}
+
 void AGlpGame::ToggleFullScreen()
 {
+	if (FrameGen.Running() != EGlpFrameGen::Off)
+	{
+		// NVIDIA asks for frame generation to be off before the window changes: StepFrameGen comes back here when the pictures on their way are out.
+		TurnWindowIn = 6;
+		return;
+	}
 	if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
 	{
-		Settings->SetFullscreenMode(Settings->GetFullscreenMode() == EWindowMode::Windowed ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
+		// On the screen where the window stands, which is kept for the next start, as the engine's own handling of the key does it.
+		const FViewport* View = GEngine->GameViewport ? GEngine->GameViewport->Viewport : nullptr;
+		const int32 Screen = View ? View->GetCurrentMonitorIndex() : INDEX_NONE;
+		if (const TArray<FMonitorInfo>& Screens = FSlateApplication::Get().GetCachedDisplayMetricsByRef().MonitorInfo; Screens.IsValidIndex(Screen))
+		{
+			Settings->SetDisplayProperties(Screens[Screen].ID, Screen);
+		}
+		// No size is asked for a window, so that the engine picks one that fits: one as large as the screen it leaves has its title bar above the screen's edge.
+		EWindowMode::Type Mode = FillsScreen(Settings) ? EWindowMode::Windowed : EWindowMode::WindowedFullscreen;
+		FIntPoint Size = Mode == EWindowMode::Windowed ? FIntPoint::ZeroValue : Settings->GetDesktopResolution();
+		UGameEngine::DetermineGameWindowResolution(Size.X, Size.Y, Mode, true, Screen);
+		Settings->SetScreenResolution(Size);
+		Settings->SetFullscreenMode(Mode);
+		// Not ApplySettings: it would put the frame limit and the graphics back to what they were when the engine started. Kept for the next start.
 		Settings->ApplyResolutionSettings(false);
+		Settings->ConfirmVideoMode();
+		Settings->SaveSettings();
 	}
 }
 
@@ -3241,6 +3480,11 @@ void AGlpGame::OpenMenu(EGlpMenuLine At)
 {
 	// The Godot version's PauseMenu: Esc or the pad's Back, any time. The game holds still behind it.
 	PauseMenu.bOpen = true;
+	if (Storm)
+	{
+		// The storm does not run on behind the menu: a flash that is on would stand there for as long as it is open.
+		Storm->Rest();
+	}
 	FillMenu();
 	PauseMenu.Cursor = FMath::Max(PauseMenu.Find(At), 0);
 	MenuMouse = FVector2f(-1.f, -1.f);
@@ -3285,10 +3529,16 @@ void AGlpGame::FillMenu()
 	Add(EGlpMenuLine::Car, FString::Printf(TEXT("CAR: %s"), *CarNameText));
 	Add(EGlpMenuLine::Paint, FString::Printf(TEXT("PAINT: %s"), *(RunPaint.IsSet() ? RunPaint->Name() : PaintName())));
 	Add(EGlpMenuLine::Camera, FString::Printf(TEXT("CAMERA: %s"), ViewName()));
+	Add(EGlpMenuLine::Graphics, FString::Printf(TEXT("GRAPHICS: %s"), GlpGraphics::Name(Graphics)));
+	Add(EGlpMenuLine::Hands, FString::Printf(TEXT("HANDS ON THE WHEEL: %s"), bHands ? TEXT("ON") : TEXT("OFF")));
 	Add(EGlpMenuLine::Upscaling, UpscalingLine());
 	if (bDlssRR)
 	{
 		Add(EGlpMenuLine::RayReconstruction, FString::Printf(TEXT("DLSS RAY RECONSTRUCTION: %s"), UpscaleChoice == 0 ? TEXT("OFF (NEEDS DLSS)") : bRayReconstruction ? TEXT("ON") : TEXT("OFF")));
+	}
+	if (FrameGen.HasLine())
+	{
+		Add(EGlpMenuLine::FrameGeneration, FrameGen.Line());
 	}
 	// The weather and the hour are a credit's: chosen during one, they come with the next game.
 	const bool bTitle = OnTitle();
@@ -3311,6 +3561,11 @@ void AGlpGame::FillMenu()
 	}
 	PauseMenu.Note = Says.IsEmpty() ? FString::Printf(TEXT("GrudgeLap v%s"), *VersionText) : FString::Printf(TEXT("v%s   %s"), *VersionText, *Says);
 	PauseMenu.bNoteWarns = Updater.Running() && Updater.Phase() == GLP_UPDATE_FAILED;
+	if (const FString Advice = FrameGen.Advice(); !Advice.IsEmpty() && Lines[PauseMenu.Cursor].Kind == EGlpMenuLine::FrameGeneration)
+	{
+		PauseMenu.Note = Advice;
+		PauseMenu.bNoteWarns = true;
+	}
 }
 
 void AGlpGame::RunMenu(APlayerController* Player)
@@ -3484,6 +3739,11 @@ void AGlpGame::StepPaint(int32 Step)
 	RunPaint.Reset();
 	SaveSettings();
 	SyncPaints();
+	if (bInsideShown)
+	{
+		// From the seat the outside mirrors show the car's own side, in the new paint from here on.
+		ShowSideMirrors(true);
+	}
 }
 
 void AGlpGame::PutOnShow(int32 Car)
@@ -3501,6 +3761,10 @@ void AGlpGame::OpenShowroom(bool bFromMenu, int32 Step)
 	if (Room.bOpen || !bStartKnown || !PlayerCar())
 	{
 		return;
+	}
+	if (Storm)
+	{
+		Storm->Rest();   // as in OpenMenu
 	}
 	// The first view is the front three-quarter from the driver's side; -GlpTurn holds the camera where a picture wants it.
 	Room.Open(CarIndex, &Paints, bFromMenu, HeldTurn.Get(FGlpShowroom::StartBearing), HeldTurn.IsSet());
@@ -4041,6 +4305,17 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	FallRain(DeltaSeconds, Eye, Look);
 }
 
+void AGlpGame::ShowHands()
+{
+	for (const TUniquePtr<FGlpCarView>& View : Cars)
+	{
+		if (View)
+		{
+			View->SetHands(bHands);
+		}
+	}
+}
+
 void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 {
 	// Enter steps a choice on as right does; a line that is a button takes Enter only.
@@ -4073,12 +4348,23 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		StepView(Step);
 		bRefreshViews = true;
 		break;
+	case EGlpMenuLine::Graphics:
+		bPictureChosen = true;
+		SuitNotice.Reset();
+		Graphics = static_cast<EGlpGraphics>((static_cast<int32>(Graphics) + GlpGraphics::Count + Step) % GlpGraphics::Count);
+		GlpGraphics::Apply(Graphics);
+		SaveSettings();
+		break;
 	case EGlpMenuLine::Upscaling:
 		StepUpscaling(Step);
 		break;
 	case EGlpMenuLine::RayReconstruction:
 		bRayReconstruction = !bRayReconstruction;
 		ApplyUpscaling();
+		SaveSettings();
+		break;
+	case EGlpMenuLine::FrameGeneration:
+		FrameGen.Step(Step);
 		SaveSettings();
 		break;
 	case EGlpMenuLine::Weather:
@@ -4113,6 +4399,11 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		break;
 	case EGlpMenuLine::FrameRate:
 		bFrameRate = !bFrameRate;
+		SaveSettings();
+		break;
+	case EGlpMenuLine::Hands:
+		bHands = !bHands;
+		ShowHands();
 		SaveSettings();
 		break;
 	case EGlpMenuLine::Update:

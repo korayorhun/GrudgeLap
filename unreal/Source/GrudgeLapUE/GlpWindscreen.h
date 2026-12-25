@@ -34,6 +34,9 @@ struct FGlpWipers
 
 	/** Whether a blade is on its way now (not parked between two sweeps). */
 	bool Sweeping() const { return bOn && Phase() < Sweep; }
+
+	/** How far along its sweep a blade is, 0 to 1: up and back with the eased motion of a crank (the glass's shader reckons the same). */
+	float Swept() const { return Sweeping() ? 0.5f - 0.5f * FMath::Cos(UE_TWO_PI * Phase() / Sweep) : 0.f; }
 };
 
 /**
@@ -89,16 +92,24 @@ namespace GlpWindscreen
 	 */
 	bool Hazy(const FVector3f& SunInView, float Share, bool bWasHazy);
 
-	/** A wiper on the pane: its pivot (metres right of the car's middle and up the glass from its lower edge), how far it reaches and the angle it sweeps up to, radians. */
+	/**
+	 * A wiper on the pane: its pivot (metres right of the car's middle and up the glass from its lower edge), how far it reaches (below nothing: it rests to the
+	 * left and its angles are counted from there), the angle it sweeps up to and the one it rests at, radians, and whether the glass's picture paints it.
+	 */
 	struct FBlade
 	{
 		FVector2f Pivot = FVector2f::ZeroVector;
 		float Reach = 0.f;
 		float Top = 1.62f;
+		float Rest = 0.10f;
+		bool bPainted = true;
 	};
 
-	/** A catalogue car's wipers, the driver's first: a pair, but for the Testarossa's single one from the middle. No reach, no wiper. */
-	TStaticArray<FBlade, 2> Blades(int32 Catalogue);
+	/**
+	 * A catalogue car's wipers, the driver's first. bModelled: the car's own model has them (nodes Wiper_L and Wiper_R, 0.92, the Testarossa's), the game turns them
+	 * (FGlpCarView::TurnNeedles) and the glass only has to know which fans they clear. No reach, no wiper.
+	 */
+	TStaticArray<FBlade, 2> Blades(int32 Catalogue, bool bModelled = false);
 
 	/** The glass's own checks (-GlpSelfTest): the wipers' clock and the rules above. Returns how many were made. */
 	int32 SelfTest(TArray<FString>& Failures);

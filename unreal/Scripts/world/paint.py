@@ -15,17 +15,28 @@ float2 film = float2(0.5, 0.0);
 side /= 110.0;
 film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
 #endif
-// The car's frame has its origin at the centre of gravity, 45 cm over the road; a wheel's turns with it, so its dust lies evenly.
-float low = Turns > 0.5 ? 0.62 : saturate(1.0 - (Local.z + 45.0) / 62.0);
-float lies = saturate(Dust * (low * low * (0.65 + 0.40 * film.x) + 0.03 * film.x + (0.05 + 0.4 * low) * film.y));
+// The car's frame has its origin at the centre of gravity, 45 cm over the road; a wheel's turns with it, so its dust lies evenly. As on the paint (build_scene.py CLEAR_COAT_HLSL).
+float low = Turns > 0.5 ? 0.62 : saturate(1.0 - (Local.z + 45.0) / 42.0);
+float lies = saturate(Dust * (low * low * (0.25 + 1.1 * film.x) + 0.03 * film.x + (0.05 + 0.4 * low) * film.y));
 lies *= 1.0 - 0.80 * Wet;
 Metallic = Metal * (1.0 - lies);
 Roughness = clamp(lerp(Rough * lerp(0.84, 1.18, film.x), 0.88, lies), 0.05, 1.0);
 // Under rain plastic and rubber drink the light and shine.
 Roughness = lerp(Roughness, min(Roughness, 0.24 + 0.10 * film.x), 0.9 * Wet);
-return lerp(Colour.rgb * Vertex, float3(0.27, 0.225, 0.175), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
+return lerp(Colour.rgb * Vertex, float3(0.16, 0.105, 0.065), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
 
 TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
+# Finishes a model has wrong, by the car's stem and the start of the material's name: colour, metallic, roughness, dust. The McLaren's tail and the BRZ's lower bumper are satin black, which
+# mirrors a pale sheen of the sky along its edges; at the models' 0.80 to 0.88 the sun lay on them as one even grey, and the tail that fills the chase picture was brown clay.
+# A material named here is dressed even if it has a picture (the McLaren's is one even grey).
+FINISH = {("v8", "plastic_black"): ((0.020, 0.020, 0.022), 0.0, 0.36, 0.20), ("v8", "McLaren_black"): ((0.020, 0.020, 0.022), 0.0, 0.36, 0.20),
+          ("brz", "black_car_material"): ((0.022, 0.022, 0.024), 0.0, 0.42, 0.20),
+          ("brz", "metal"): ((1.25, 1.25, 1.30), 1.0, 0.34, 0.18)}       # its rims, black holes in the wheels until 0.92; times the 0.36 that their mesh has as its vertex colour
+
+
+def finish_of(car, material):
+    name = material.get_name().removeprefix("MI_").removeprefix("GLP_")
+    return next((v for (stem, start), v in FINISH.items() if stem == scene.car_stem(car.get_actor_label()) and name.lower().startswith(start.lower())), None)
 SEAL = re.compile(r"seal", re.IGNORECASE)
 
 
@@ -84,17 +95,19 @@ def trims():
             for component in actor.get_components_by_class(unreal.StaticMeshComponent):
                 for slot in range(component.get_num_materials()):
                     material = component.get_material(slot)
+                    wanted = finish_of(car, material) if material is not None else None
                     said = flat(material)
-                    if said is None:
+                    if said is None and wanted is None:
                         continue
-                    colour, metal, rough = said
+                    colour, metal, rough = said if wanted is None else (unreal.LinearColor(*wanted[0], 1.0), wanted[1], wanted[2])
                     tyre = turns and bool(TYRE.search(material.get_name()))
                     key = (material.get_path_name(), turns)
                     if key not in made:
-                        tint = (0.026, 0.025, 0.024, 1.0) if tyre else (min(colour.r, 0.9), min(colour.g, 0.9), min(colour.b, 0.9), 1.0)
+                        most = 0.9 if wanted is None else 4.0
+                        tint = (0.022, 0.0215, 0.021, 1.0) if tyre else (min(colour.r, most), min(colour.g, most), min(colour.b, most), 1.0)
                         name = f"MI_Trim_{car.get_actor_label()}_{material.get_name()}{'_turning' if turns else ''}"
                         made[key] = ue.instance("Cars", re.sub(r"[^A-Za-z0-9_]", "_", name)[:120], master, vectors={"Colour": tint},
-                                                scalars={"Metal": 0.0 if tyre else metal, "Rough": 0.74 if tyre else max(rough, 0.05), "Dust": 0.75 if tyre else 0.35 if turns else 0.55, "Turns": float(turns)})
+                                                scalars={"Metal": 0.0 if tyre else metal, "Rough": 0.74 if tyre else max(rough, 0.05), "Dust": 0.30 if tyre else 0.25 if turns else wanted[3] if wanted else 0.35, "Turns": float(turns)})
                     component.set_material(slot, made[key])
                     dressed, tyres = dressed + 1, tyres + int(tyre)
     log(f"paint: {dressed} flat trims in {len(made)} looks, {tyres} of them tyres")

@@ -67,6 +67,8 @@ struct FGlpDamage::FFrame
 {
 	FVector3f Point, Push, Side, Middle, Half;
 	float Depth = 0.f, Wide = 0.f, Drawn = 0.f, Zone = 0.f, Slant = 1.f, Shift = 0.f, Fold = 1.f;
+	float Hinge = 0.f, Lip = 0.f, Broad = 0.f, Large = 0.23f;      // the bonnet: its rear and front edges (z), half its width; how much of the lost length one great fold takes up elsewhere
+	float Grain = 1.f;                                             // how coarse the small folds are, by how finely the crash file is cut there (crash_prepare.py, length_wanted)
 	uint32 Seed = 1;
 	EGlpStruck Struck = EGlpStruck::Wall;
 };
@@ -82,8 +84,9 @@ FGlpDamage::~FGlpDamage()
 	Leave();
 }
 
-FGlpDamage::FFrame FGlpDamage::Frame(const FGlpBlow& Blow, const FBox3f& Body)
+FGlpDamage::FFrame FGlpDamage::Frame(const FGlpBlow& Blow) const
 {
+	const FBox3f& Body = Box;
 	FFrame B;
 	B.Point = In(Blow.Point);
 	B.Push = Swapped(Blow.Push).GetSafeNormal(UE_SMALL_NUMBER, FVector3f(0.f, 0.f, 1.f));
@@ -108,6 +111,7 @@ FGlpDamage::FFrame FGlpDamage::Frame(const FGlpBlow& Blow, const FBox3f& Body)
 		B.Wide = FMath::Min(B.Wide, 0.12f + Blow.Speed * 0.02f);
 		B.Drawn = FMath::Min(B.Drawn, 0.24f + Blow.Speed * 0.012f);
 	}
+	B.Grain = B.Push.Z > 0.5f ? 1.f : 1.55f;
 	B.Zone = FMath::Clamp(1.9f * B.Depth + 0.35f, 0.40f, 1.35f);
 	B.Fold = FMath::Clamp(B.Depth / 0.15f, 0.2f, 1.f);
 	B.Slant = Blow.Seed & 1 ? 0.9f : -0.9f;
@@ -115,6 +119,13 @@ FGlpDamage::FFrame FGlpDamage::Frame(const FGlpBlow& Blow, const FBox3f& Body)
 	const FVector3f Low = In(Body.Min), High = In(Body.Max);
 	B.Middle = FVector3f(0.f, (Low.Y + High.Y) * 0.5f - 0.12f, (Low.Z + High.Z) * 0.5f);
 	B.Half = (High - Low) * 0.5f;
+	if (Lid.IsValid)
+	{
+		B.Hinge = Lid.Max.Y * 0.01f;
+		B.Lip = Lid.Min.Y * 0.01f;
+		B.Broad = Lid.Max.X * 0.01f;
+		B.Large = B.Push.Z > 0.5f ? 0.06f : 0.23f;
+	}
 	return B;
 }
 
@@ -163,14 +174,17 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 	Way -= B.Push * (Way | B.Push);
 	const float Second = CrumpleNoise(P * 2.2f + FVector3f(11.3f), B.Seed + 3u);
 	const float Large = Tri(S / (B.Zone * 0.98f) + 0.10f + 0.16f * A + 0.13f * Wob);
-	const float Phase = S / 0.27f + B.Slant * H + 0.35f * Wob + B.Shift;
-	const float Fine = (S * 0.8f + H * 0.6f) / 0.115f + 0.5f * Second;
-	const float Small = Tri(Fine) + Tri((S * 0.5f - H * 0.9f + V * 0.4f) / 0.145f + 0.5f * Wob) - 1.f;
+	const float Root = FMath::Sqrt(B.Grain);
+	const float Phase = S / (0.27f * Root) + B.Slant * H + 0.35f * Wob + B.Shift;
+	const float Fine = (S * 0.8f + H * 0.6f) / (0.115f * B.Grain) + 0.5f * Second;
+	const float Small = Tri(Fine) + Tri((S * 0.5f - H * 0.9f + V * 0.4f) / (0.145f * B.Grain) + 0.5f * Wob) - 1.f;
 	const float Top = FMath::Square(FMath::Clamp(Way.Y, 0.f, 1.f));
-	Move = B.Push * (Depth * Left * FMath::Sqrt(Left)) + Way * (Ways * B.Fold * (B.Zone * 0.23f * Large * Top + 0.055f * (Tri(Phase) - 0.5f) + 0.016f * Small));
+	Move = B.Push * (Depth * Left * FMath::Sqrt(Left)) + Way * (Ways * B.Fold * (B.Zone * B.Large * Large * Top + 0.055f * Root * (Tri(Phase) - 0.5f) + 0.016f * B.Grain * Small));
 	if (Crease)
 	{
-		*Crease = FMath::Clamp(Ways * 1.3f * (0.4f + 0.6f * B.Fold), 0.f, 1.f) * FMath::Max(AtCrease(Phase, 0.05f), 0.8f * AtCrease(Fine, 0.10f));
+		// As wide as the vertices are apart, or it comes out as a row of dots; and paint does not chip all along a fold.
+		const float Broken = FMath::Clamp(0.55f + 0.85f * CrumpleNoise(P * 7.f, B.Seed + 9u), 0.f, 1.f);
+		*Crease = FMath::Clamp(Ways * 1.3f * (0.4f + 0.6f * B.Fold), 0.f, 1.f) * AtCrease(Phase, 0.11f * Root) * Broken;
 	}
 	if (Strain)
 	{
@@ -184,8 +198,83 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 	return true;
 }
 
-void FGlpDamage::Bend(const FFrame& B, TArray<FVertex>& Vertices, bool bRigid, const FBox3f& Around, bool& bAny)
+/**
+ * The bonnet under a blow from ahead. It is held at its rear edge by the hinges and pushed at its front edge, and a sheet does not get shorter: it stands up in one sharp fold, two halves
+ * that lean on each other like a tent, highest where the front was pushed in most. The fold runs askew and up and down, and neither half stays flat: a straight ridge between two even
+ * faces is a cardboard box's.
+ */
+bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain)
 {
+	const float Whole = B.Hinge - B.Lip;
+	if (B.Push.Z < 0.5f || Whole < 0.25f)
+	{
+		return Give(B, P, Move, Crease, Contact, Strain);
+	}
+	Move = FVector3f::ZeroVector;
+	FVector3f Pushed;
+	float Touched = 0.f;
+	if (!Give(B, FVector3f(P.X, B.Point.Y, B.Lip), Pushed, nullptr, &Touched))
+	{
+		return false;
+	}
+	// The first hand's breadth is the bumper's and the lock's.
+	const float D = FMath::Min(Pushed.Z - 0.07f, 0.72f * Whole);
+	if (D < 0.004f)
+	{
+		return Give(B, P, Move, Crease, Contact, Strain);
+	}
+	const float T = FMath::Clamp((B.Hinge - P.Z) / Whole, 0.f, 1.f);
+	auto Along1 = [&P, &B](float Often, uint32 Which) { return CrumpleNoise(FVector3f(P.X * Often + B.Shift * 9.f, 0.5f, 0.5f), B.Seed + Which); };
+	const float One = Along1(1.7f, 11u), Two = Along1(5.3f, 12u), Three = Along1(2.6f, 13u);
+	const float Across = FMath::Clamp(P.X / FMath::Max(B.Broad, 0.1f), -1.2f, 1.2f);
+	const float Hard = FMath::Clamp(D / 0.22f, 0.f, 1.f);
+	const float Fold = 0.53f + 0.06f * One + 0.078f * B.Slant * Across + 0.012f * Two;
+	const float Rear = Fold * Whole, Fore = (1.f - Fold) * Whole, Base = FMath::Max(Whole - D, FMath::Abs(Rear - Fore) + 0.03f);
+	const float Cos = FMath::Clamp((Rear * Rear + Base * Base - Fore * Fore) / (2.f * Rear * Base), -1.f, 1.f);
+	const float Along = Rear * Cos, High = Rear * FMath::Sqrt(1.f - Cos * Cos) * (0.90f - 0.15f * Across * Across + 0.07f * Two), Foot = 0.015f + 0.10f * D;
+	const bool bRear = T < Fold;
+	const float U = bRear ? T / Fold : (T - Fold) / (1.f - Fold);
+	// The rear half sags between the hinges and the fold; the front one is pressed out or in by what it leans on and has a second fold across it.
+	const float Arch = FMath::Sin(UE_PI * U);
+	const float Bow = Hard * (bRear ? Rear * (-0.035f + 0.045f * Three) * Arch : Fore * ((0.05f + 0.10f * Three) * Arch + (0.10f + 0.08f * One) * Tri(U)));
+	const float Far = (bRear ? U * Along - Bow * High / Rear : FMath::Lerp(Along, Base, U) + Bow * (High - Foot) / Fore);
+	const float Up = (bRear ? U * High + Bow * Along / Rear : FMath::Lerp(High, Foot, U) + Bow * (Base - Along) / Fore);
+	// Shallow buckles run from the blow to the corners, and the free edges have sprung up.
+	const float H = P.X - B.Point.X;
+	const float Phase = (P.Z - B.Lip) / 0.31f + 0.95f * FMath::Abs(H) / 0.36f + B.Shift + 0.25f * Three, Second = (P.Z - B.Lip) / 0.21f - 1.2f * H / 0.40f + 0.4f * B.Shift + 0.2f * One;
+	const float Held = FMath::SmoothStep(0.f, 0.18f, T);
+	// Small creases fan out from the fold, finer the nearer to it.
+	const float Near = FMath::Exp(-FMath::Abs(T - Fold) * Whole / 0.15f);
+	const float Fan = (P.X + 0.45f * (T - Fold) * Whole * FMath::Sign(H)) / 0.17f + 0.55f * CrumpleNoise(P * 4.5f, B.Seed + 15u);
+	const float Buckles = 0.034f * (Tri(Phase) - 0.5f) + 0.018f * (Tri(Second) - 0.5f) + 0.010f * CrumpleNoise(P * 9.f, B.Seed + 14u) * FMath::Clamp(1.f - FMath::Abs(T - Fold) / 0.2f, 0.25f, 1.f)
+		+ 0.026f * Near * (Tri(Fan) - 0.5f) + 0.007f * FMath::Sqrt(Near) * (Tri(Fan * 2.3f + 0.3f) - 0.5f);
+	const float Free = FMath::Square(Across);
+	Move.X = Pushed.X * T + 0.05f * P.X * Up / FMath::Max(Whole, 0.1f);
+	Move.Y = Up + Hard * Held * (Buckles + 0.035f * Free * Free * T);
+	Move.Z = B.Hinge - Far - P.Z;
+	const float FromFold = FMath::Abs(T - Fold) * Whole;
+	if (Crease)
+	{
+		const float Broken = FMath::Clamp(0.55f + 0.85f * CrumpleNoise(P * 7.f, B.Seed + 9u), 0.f, 1.f);
+		const float Halfway = bRear ? 0.f : FMath::Max(1.f - FMath::Abs(U - 0.5f) * Fore / 0.03f, 0.f);
+		*Crease = FMath::Max3(FMath::Max(1.f - FromFold / 0.030f, 0.f) * FMath::Clamp(D / 0.12f, 0.f, 1.f) * (0.45f + 0.55f * Broken), 0.75f * Hard * Held * AtCrease(Phase, 0.09f) * Broken,
+			FMath::Max3(0.5f * Held * AtCrease(Second, 0.12f), 0.6f * Halfway, 0.7f * Near * AtCrease(Fan, 0.08f)) * Hard * Broken);
+	}
+	if (Strain)
+	{
+		*Strain = Hard * FMath::Max(0.30f, 1.f - FromFold / 0.12f);
+	}
+	if (Contact)
+	{
+		*Contact = Touched * FMath::Max(1.f - (1.f - T) * Whole / 0.09f, 0.f);
+	}
+	return true;
+}
+
+void FGlpDamage::Bend(const FFrame& B, TArray<FVertex>& Vertices, const FPiece& Piece, bool& bAny)
+{
+	const FBox3f& Around = Piece.Box;
+	const bool bRigid = Piece.bPart && Around.GetSize().GetMax() < 70.f;
 	const FVector3f Centre = In(Around.GetCenter());
 	const FVector3f Half = In(Around.GetExtent()).GetAbs();
 	const FVector3f Reach = B.Push.GetAbs();
@@ -193,13 +282,14 @@ void FGlpDamage::Bend(const FFrame& B, TArray<FVertex>& Vertices, bool bRigid, c
 	{
 		return;
 	}
-	auto Slopes = [&B](const FVector3f& P, const FVector3f& Move, float E, FVector3f J[3])
+	const auto Field = Piece.bLid ? &FGlpDamage::FoldLid : &FGlpDamage::Give;
+	auto Slopes = [&B, Field](const FVector3f& P, const FVector3f& Move, float E, FVector3f J[3])
 	{
 		for (int32 Axis = 0; Axis < 3; Axis++)
 		{
 			FVector3f Step = P, There;
 			Step[Axis] += E;
-			Give(B, Step, There, nullptr, nullptr);
+			Field(B, Step, There, nullptr, nullptr, nullptr);
 			J[Axis] = (There - Move) / E;
 			J[Axis][Axis] += 1.f;
 		}
@@ -235,7 +325,7 @@ void FGlpDamage::Bend(const FFrame& B, TArray<FVertex>& Vertices, bool bRigid, c
 		const FVector3f P = In(Vertex.P);
 		FVector3f Move;
 		float Crease = 0.f, Contact = 0.f, Strain = 0.f;
-		if (!Give(B, P, Move, &Crease, &Contact, &Strain) || (Move.SizeSquared() < 1e-9f && Contact < 0.01f))
+		if (!Field(B, P, Move, &Crease, &Contact, &Strain) || (Move.SizeSquared() < 1e-9f && Contact < 0.01f))
 		{
 			return;
 		}
@@ -257,7 +347,7 @@ void FGlpDamage::Bend(const FFrame& B, TArray<FVertex>& Vertices, bool bRigid, c
 	bAny |= bMoved.load();
 }
 
-void FGlpDamage::TakeCar(FGlpCarView* InCar)
+void FGlpDamage::TakeCar(FGlpCarView* InCar, FGlpCarView* Like)
 {
 	if (InCar == Car && Root.IsValid())
 	{
@@ -271,7 +361,8 @@ void FGlpDamage::TakeCar(FGlpCarView* InCar)
 	{
 		return;
 	}
-	for (const FName& Tag : Root->Tags)
+	const AActor* Model = Like ? Like->Root() : Root.Get();
+	for (const FName& Tag : Model ? Model->Tags : Root->Tags)
 	{
 		// GLP.Crash=<folder>|<mesh>,<mesh>,…
 		FString Text = Tag.ToString(), List;
@@ -280,13 +371,34 @@ void FGlpDamage::TakeCar(FGlpCarView* InCar)
 			List.ParseIntoArray(Names, TEXT(","));
 		}
 	}
-	for (AActor* Actor : Car->FindAll(*CrashBodyTag.ToString()))
+	TSet<const UStaticMesh*> Bodies;
+	for (AActor* Actor : (Like ? Like : Car)->FindAll(*CrashBodyTag.ToString()))
 	{
 		TArray<UStaticMeshComponent*> Meshes;
 		Actor->GetComponents<UStaticMeshComponent>(Meshes);
 		for (UStaticMeshComponent* Mesh : Meshes)
 		{
-			if (!FGlpCarView::IsMark(Mesh))
+			if (FGlpCarView::IsMark(Mesh))
+			{
+				continue;
+			}
+			Bodies.Add(Mesh->GetStaticMesh());
+			// An older model's cabin (the saloon's) is part of its body: that mesh is drawn from the seat too, and so has to be what takes its place.
+			bCabin |= Mesh->GetStaticMesh() && Mesh->GetStaticMesh()->GetName() == TEXT("Mdl_Body") && !Actor->ActorHasTag(TEXT("GLP.OutsideOnly"));
+			if (!Like)
+			{
+				Own.Add(Mesh);
+			}
+		}
+	}
+	if (Like)
+	{
+		// A copy is one actor with all its meshes (FGlpCarView::Clone): the body's are known by what they draw.
+		TArray<UStaticMeshComponent*> Meshes;
+		Root->GetComponents<UStaticMeshComponent>(Meshes);
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (!FGlpCarView::IsMark(Mesh) && Bodies.Contains(Mesh->GetStaticMesh()))
 			{
 				Own.Add(Mesh);
 			}
@@ -343,27 +455,33 @@ void FGlpDamage::Fetched()
 		Piece->Name = Name;
 		Piece->Mesh.Reset(Mesh);
 		Piece->bPart = Name.StartsWith(TEXT("part_"));
-		Piece->bPane = Name.StartsWith(TEXT("pane_"));
+		Piece->bPane = Name.StartsWith(TEXT("pane_")) || Name.StartsWith(TEXT("lens"));
+		Piece->bLid = Name == TEXT("bonnet");
 		Piece->Rest.SetNumUninitialized(Count);
 		Piece->Colour.SetNumUninitialized(Count);
 		Piece->Hand.SetNumUninitialized(Count);
 		Piece->Skin.SetNumZeroed(Count);
 		const FColorVertexBuffer& Colours = Lod.VertexBuffers.ColorVertexBuffer;
 		const bool bColours = static_cast<int32>(Colours.GetNumVertices()) == Count && Colours.GetVertexData();
-		for (int32 i = 0; i < Count; i++)
+		ParallelFor(TEXT("GlpRest"), Count, 16384, [&Positions, &Frames, &Colours, bColours, Into = Piece.Get()](int32 i)
 		{
-			FVertex& Vertex = Piece->Rest[i];
+			FVertex& Vertex = Into->Rest[i];
 			const FVector4f Normal = Frames.VertexTangentZ(i);
 			Vertex.P = Positions.VertexPosition(i);
 			Vertex.N = FVector3f(Normal);
 			Vertex.T = FVector3f(Frames.VertexTangentX(i));
 			Vertex.Crease = Vertex.Contact = Vertex.Strain = 0.f;
-			Piece->Hand[i] = Normal.W < 0.f ? -1 : 1;
-			Piece->Colour[i] = bColours ? Colours.VertexColor(i) : FColor::White;
+			Into->Hand[i] = Normal.W < 0.f ? -1 : 1;
+			Into->Colour[i] = bColours ? Colours.VertexColor(i) : FColor::White;
+		});
+		for (const FVertex& Vertex : Piece->Rest)
+		{
 			Piece->Box += Vertex.P;
 		}
-		Piece->From = Piece->Rest;
-		Piece->To = Piece->Rest;
+		if (Piece->bLid)
+		{
+			Lid = Piece->Box;
+		}
 		if (!bColours)
 		{
 			UE_LOG(LogGlpDamage, Warning, TEXT("the crash mesh %s has no vertex colours: its paint will not show what it took"), *Name);
@@ -456,7 +574,8 @@ void FGlpDamage::Leave()
 	Broken.Reset();
 	Car = nullptr;
 	Root.Reset();
-	bReady = bBent = bScreen = false;
+	Lid.Init();
+	bReady = bBent = bScreen = bCabin = false;
 	SootAmount = SootShown = 0.f;
 }
 
@@ -475,10 +594,10 @@ void FGlpDamage::Dress()
 			}
 		}
 	}
-	TMap<UMaterialInterface*, UMaterialInterface*> Made;
+	TMap<UMaterialInterface*, UMaterialInterface*> Made[2];
 	TArray<TStrongObjectPtr<UMaterialInstanceDynamic>> Before = MoveTemp(Hurt);
 	Hurt.Reset();
-	int32 Missing = 0;
+	TArray<FString> Missing;
 	for (const TUniquePtr<FPiece>& Piece : Pieces)
 	{
 		UStaticMeshComponent* Shown = Piece->Shown.Get();
@@ -494,7 +613,11 @@ void FGlpDamage::Dress()
 			UMaterialInterface* Material = Worn.FindRef(SlotNames[Slot]);
 			if (!Material)
 			{
-				Missing++;
+				// What is under the bonnet has its own.
+				if (!SlotNames[Slot].ToString().StartsWith(TEXT("Crash_")))
+				{
+					Missing.AddUnique(SlotNames[Slot].ToString());
+				}
 				continue;
 			}
 			const UMaterial* Base = Material->GetMaterial();
@@ -502,11 +625,18 @@ void FGlpDamage::Dress()
 			if (Parent)
 			{
 				Shows[Slot] = true;
-				UMaterialInterface*& Damaged = Made.FindOrAdd(Material);
+				// The paint is the cabin's lining within a box round the driver, from the windscreen's foot up (build_scene.py, paint_finish): a bonnet that has come up into it stays paint.
+				const bool bAhead = Piece->bLid || Piece->Name == TEXT("front");
+				UMaterialInterface*& Damaged = Made[bAhead].FindOrAdd(Material);
 				if (!Damaged)
 				{
 					UMaterialInstanceDynamic* Instance = UMaterialInstanceDynamic::Create(Parent, Shown);
 					Instance->K2_CopyMaterialInstanceParameters(Material, false);
+					if (bAhead)
+					{
+						Instance->SetVectorParameterValue(TEXT("CabinMin"), FLinearColor(1.f, 1.f, 1.f, 0.f));
+						Instance->SetVectorParameterValue(TEXT("CabinMax"), FLinearColor(-1.f, -1.f, -1.f, 0.f));
+					}
 					Hurt.Emplace(Instance);
 					Damaged = Instance;
 				}
@@ -526,9 +656,9 @@ void FGlpDamage::Dress()
 			}
 		}
 	}
-	if (Missing > 0)
+	if (!Missing.IsEmpty())
 	{
-		UE_LOG(LogGlpDamage, Warning, TEXT("%d slots of the crash meshes have no namesake on the car"), Missing);
+		UE_LOG(LogGlpDamage, Warning, TEXT("materials of the crash meshes that the car does not wear: %s"), *FString::Join(Missing, TEXT(", ")));
 	}
 }
 
@@ -555,7 +685,7 @@ void FGlpDamage::Swap(bool bCrashMeshes)
 			Shown->SetVisibility(bShow);
 		}
 		// From the seat the shell only casts its shadow, as the level's own does (FGlpCarView::SetInside); the bonnet, once it stands up in folds, is what one sees.
-		const bool bDrawn = !bInsideNow || Piece->bPane || Piece->Name == TEXT("lens") || (bBonnet && Piece->Name == TEXT("front"));
+		const bool bDrawn = !bInsideNow || bCabin || Piece->bPane || (bBonnet && (Piece->bLid || Piece->Name == TEXT("front") || Piece->Name == TEXT("innards")));
 		if (Shown->bRenderInMainPass != bDrawn)
 		{
 			Shown->SetRenderInMainPass(bDrawn);
@@ -583,7 +713,7 @@ void FGlpDamage::Collect(bool bWait)
 	{
 		return;
 	}
-	if (!bWait && !Task.IsCompleted())
+	if (!bWait && (!Task.IsCompleted() || (!bBent && Compiling())))
 	{
 		return;
 	}
@@ -608,6 +738,27 @@ void FGlpDamage::Collect(bool bWait)
 	}
 }
 
+/** The engine leaves out a mesh whose pipelines are still being compiled: the sound body stays on screen for so long, half a second at most. */
+bool FGlpDamage::Compiling()
+{
+	bool bAny = false;
+	for (const TUniquePtr<FPiece>& Piece : Pieces)
+	{
+		if (UStaticMeshComponent* Shown = Piece->Shown.Get(); Shown && Shown->IsPSOPrecaching())
+		{
+			Shown->CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority::Highest);
+			bAny = true;
+		}
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (!bAny || AskedAt == 0.0)
+	{
+		AskedAt = bAny ? Now : 0.0;
+		return bAny;
+	}
+	return Now - AskedAt < 0.5;
+}
+
 void FGlpDamage::Stand(TArray<FGlpBlow> InBlows)
 {
 	Collect(true);
@@ -627,13 +778,11 @@ void FGlpDamage::Stand(TArray<FGlpBlow> InBlows)
 		Growth = 1.f;
 		for (const TUniquePtr<FPiece>& Piece : Pieces)
 		{
-			if (Piece->bUploaded)
-			{
-				Piece->From = Piece->Rest;
-				Piece->To = Piece->Rest;
-				Piece->bChanged = false;
-				Piece->bUploaded = false;
-			}
+			// What the buffers hold is written anew before they are shown again.
+			Piece->From.Empty();
+			Piece->To.Empty();
+			Piece->bChanged = false;
+			Piece->bUploaded = false;
 		}
 		return;
 	}
@@ -641,7 +790,7 @@ void FGlpDamage::Stand(TArray<FGlpBlow> InBlows)
 	TArray<FFrame> Frames;
 	for (const FGlpBlow& Blow : Blows)
 	{
-		Frames.Add(Frame(Blow, Box));
+		Frames.Add(Frame(Blow));
 		Shed(Blow, Frames.Last(), false);
 	}
 	Task = UE::Tasks::Launch(UE_SOURCE_LOCATION, [this, Frames = MoveTemp(Frames)]()
@@ -650,10 +799,9 @@ void FGlpDamage::Stand(TArray<FGlpBlow> InBlows)
 		{
 			Piece->To = Piece->Rest;
 			Piece->bChanged = false;
-			const FVector3f Size = Piece->Box.GetSize();
 			for (const FFrame& B : Frames)
 			{
-				Bend(B, Piece->To, Piece->bPart && Size.GetMax() < 70.f, Piece->Box, Piece->bChanged);
+				Bend(B, Piece->To, *Piece, Piece->bChanged);
 			}
 			Piece->From = Piece->To;
 		}
@@ -690,8 +838,14 @@ void FGlpDamage::Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell)
 			}
 			if (Chance.FRand() < Odds)
 			{
+				// A lamp does not fly off whole: it goes to splinters where it is.
+				const bool bLamp = FMath::Min(Centre.Y - Box.Min.Y, Box.Max.Y - Centre.Y) < 45.f && FMath::Abs(Centre.X) > 30.f && Size.GetMin() > 13.f && Size.GetMax() < 60.f;
 				Piece->bGone = true;
-				if (bTell)
+				if (bTell && bLamp)
+				{
+					Broken.Add({ TEXT("lamp"), Piece->Box });
+				}
+				else if (bTell)
 				{
 					Loosened.Add({ Piece->Shown, Centre, Size });
 				}
@@ -709,6 +863,14 @@ void FGlpDamage::Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell)
 				{
 					Broken.Add({ TEXT("screen"), Piece->Box });
 				}
+			}
+		}
+		else if (Piece->Name.StartsWith(TEXT("lens")))
+		{
+			// The lamps' glass at the struck end; one mesh for both sides, so a knock has to be hard enough for both.
+			if (Blow.bCrash && (Piece->Name == TEXT("lens_front") ? bFront : Blow.Push.Y < -0.6f))
+			{
+				Piece->bGone = true;
 			}
 		}
 		else if (Moves > 2.5f || (Blow.bCrash && Blow.Speed > 24.f && Chance.FRand() < 0.35f))
@@ -735,7 +897,7 @@ void FGlpDamage::Strike(const FGlpBlow& Blow, float Seconds)
 	}
 	Collect(true);
 	Blows.Add(Blow);
-	const FFrame B = Frame(Blow, Box);
+	const FFrame B = Frame(Blow);
 	Shed(Blow, B, true);
 	Work = MakeShared<FWork>();
 	Work->bGrows = Seconds > 0.f;
@@ -744,13 +906,18 @@ void FGlpDamage::Strike(const FGlpBlow& Blow, float Seconds)
 	{
 		for (const TUniquePtr<FPiece>& Piece : Pieces)
 		{
-			if (Piece->bChanged || Piece->From.Num() != Piece->To.Num())
+			if (Piece->To.Num() != Piece->Rest.Num())
+			{
+				// The first blow: until then the car is not worth three copies of its vertices.
+				Piece->To = Piece->Rest;
+				Piece->From = Piece->Rest;
+			}
+			else if (Piece->bChanged)
 			{
 				Piece->From = Piece->To;
 			}
 			Piece->bChanged = false;
-			const FVector3f Size = Piece->Box.GetSize();
-			Bend(B, Piece->To, Piece->bPart && Size.GetMax() < 70.f, Piece->Box, Piece->bChanged);
+			Bend(B, Piece->To, *Piece, Piece->bChanged);
 		}
 	});
 }
@@ -877,16 +1044,61 @@ void FGlpDamage::Char(float Amount, const FVector3f& Seat)
 	SootSeat = Seat;
 }
 
+FVector3f FGlpDamage::Hearth(const FGlpBlow& Blow) const
+{
+	const FFrame B = Frame(Blow);
+	if (Lid.IsValid && B.Push.Z > 0.5f)
+	{
+		FVector3f Best(0.f, -1e3f, 0.f);
+		const float X = Blow.Point.X * 0.005f;
+		for (int32 i = 1; i < 24; i++)
+		{
+			const float T = i / 24.f;
+			const FVector3f P(X, FMath::Lerp(Lid.Max.Z, Lid.Min.Z, T) * 0.01f, FMath::Lerp(B.Hinge, B.Lip, T));
+			FVector3f Move;
+			if (FoldLid(B, P, Move, nullptr, nullptr) && P.Y + Move.Y > Best.Y)
+			{
+				Best = P + Move;
+			}
+		}
+		if (Best.Y * 100.f > Lid.Max.Z + 5.f)
+		{
+			return Out(Best) - FVector3f(0.f, 0.f, 14.f);
+		}
+	}
+	if (FMath::Abs(Blow.Push.X) > 0.6f)
+	{
+		// Doors do not burn: struck in the side it is the engine or the tank, whichever is nearer.
+		const bool bNose = Blow.Point.Y < Box.GetCenter().Y + 30.f;
+		const float Along = !bNose ? Box.Max.Y - 45.f : Lid.IsValid ? Lid.GetCenter().Y : Box.Min.Y + 70.f;
+		return Moved(FVector3f(Blow.Point.X * 0.45f, Along, bNose && Lid.IsValid ? Lid.Max.Z - 8.f : Box.Min.Z + 0.45f * (Box.Max.Z - Box.Min.Z)));
+	}
+	return Moved(FVector3f(Blow.Point.X * 0.5f, Blow.Point.Y + Blow.Push.Y * 45.f, FMath::Max(Blow.Point.Z + 26.f, 14.f)));
+}
+
 FVector3f FGlpDamage::Moved(const FVector3f& Point) const
 {
 	FVector3f P = In(Point);
 	for (const FGlpBlow& Blow : Blows)
 	{
 		FVector3f Move;
-		Give(Frame(Blow, Box), P, Move, nullptr, nullptr);
+		Give(Frame(Blow), P, Move, nullptr, nullptr);
 		P += Move;
 	}
 	return Out(P);
+}
+
+FVector3f FGlpDamage::Shift(const FVector3f& Point) const
+{
+	const FVector3f Start = In(Point);
+	FVector3f P = Start;
+	for (int32 i = 0; bBent && i < Blows.Num(); i++)
+	{
+		FVector3f Move;
+		Give(Frame(Blows[i]), P, Move, nullptr, nullptr);
+		P += Move * (i == Blows.Num() - 1 ? 1.f - FMath::Square(1.f - Growth) : 1.f);
+	}
+	return Out(P - Start);
 }
 
 TArray<FGlpDamage::FLoose> FGlpDamage::TakeLoose()

@@ -52,6 +52,12 @@ namespace GlpLook
 		return Hour == EGlpHour::Sunrise ? TEXT("sunrise") : Hour == EGlpHour::Dusk ? TEXT("dusk") : Hour == EGlpHour::Night ? TEXT("night") : TEXT("day");
 	}
 
+	/** What the clocks in the cars say at an hour's light, hours after midnight: July in the valley, the sun and the moon where they stand (0.92). */
+	inline float ClockAt(EGlpHour Hour)
+	{
+		return Hour == EGlpHour::Sunrise ? 6.6f : Hour == EGlpHour::Dusk ? 20.25f : Hour == EGlpHour::Night ? 22.82f : 11.4f;
+	}
+
 	/** L on the title screen: day, sunrise, dusk, night, random, as the Godot version's CycleLight ([0, 1, 4, 3, 2]). */
 	inline int32 NextChoice(int32 Choice)
 	{
@@ -109,7 +115,7 @@ struct FGlpLook
 	float SunShare = 1.f;
 	/**
 	 * Lux on the ground, perpendicular to the light, when above zero: the outer-space illuminance is then whatever the
-	 * atmosphere's transmittance asks for (USkyAtmosphereComponent::GetAtmosphericLightToMatchIlluminanceOnGround), the
+	 * atmosphere's transmittance asks for, and so is its colour, so that Colour is the one that arrives, the
 	 * moon's way; SunShare is ignored.
 	 */
 	float GroundLux = 0.f;
@@ -207,7 +213,7 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.SunShare = 0.0032f;
 			Look.SkyGain = 0.2f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -4.6f : -3.9f;
+			Look.EvOffset = bRaining ? -4.1f : -3.9f;
 		}
 		else
 		{
@@ -215,6 +221,9 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.Towards = FVector(-0.991, 0.102, 0.087);   // WorldBuilder.SunriseDirection: 5.85 degrees, bearing 85
 			// Measured against the Godot version's sunrise (the plain and the road by the day's offsets): the low sun
 			// through the sky atmosphere gives the land more light than the 2300 lux of the first estimate.
+			// Six degrees up, the engine's sun gives about twice a real one's light: what stood upright had six times the light of the shade, and with the sun
+			// behind the camera a red bumper turned salmon and the number plate burned out, whatever the exposure (0.92). The road, a tenth in its light, stays.
+			Look.SunShare = 0.55f;
 			Look.EvOffset = -1.7f;
 			Look.LeafLight = 0.4f;
 			Look.AirLight = FLinearColor(2700.f, 2150.f, 1650.f);
@@ -237,7 +246,7 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.SunShare = 0.0016f;
 			Look.SkyGain = 0.1f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -4.4f : -3.8f;
+			Look.EvOffset = bRaining ? -3.9f : -3.8f;
 		}
 		else
 		{
@@ -267,17 +276,18 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		if (bOvercast)
 		{
 			// The deck itself is the night's photograph; this is only the little that is left of the moon under it.
-			Look.GroundLux = 0.12f;
+			Look.GroundLux = 0.085f;
 			Look.Colour = FLinearColor(0.60f, 0.71f, 0.95f);
 			Look.bDisc = false;
 		}
 		else
 		{
-			// The moon (WorldBuilder.MoonDirection, bearing 144, as high as in the night's photograph) at 1.9 lux on the ground, some six times a real full
-			// moon (1.2 until 0.91: half of the picture was black): the land can be seen beside the lamps, whose road the exposure is set for. Its colour is the eye's night tint.
+			// The moon (WorldBuilder.MoonDirection, bearing 144, as high as in the night's photograph) at 1.5 lux on the ground, some five times a real full
+			// moon (1.0 until 0.91: half of the picture was black): the land can be seen beside the lamps, whose road the exposure is set for. Its colour is the eye's night tint, as it
+			// arrives on the ground (0.92; until then the air reddened it on its way down, and the night looked like an underexposed evening).
 			Look.bLevelSun = false;
 			Look.Towards = FVector(-0.557, 0.293, -0.777);
-			Look.GroundLux = 1.9f;
+			Look.GroundLux = 1.5f;
 			Look.AirLight = FLinearColor(0.10f, 0.12f, 0.16f);
 			Look.Colour = FLinearColor(0.70f, 0.80f, 1.f);
 			Look.SourceAngle = 0.52f;
@@ -290,8 +300,8 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		// under it.
 		Look.SkyFactor = bOvercast ? 0.6f : 0.12f;   // 0.91: the clear night's air is the fog's
 		Look.Bloom = 0.3f;
-		// A whisper of flare: the lamps' glows, thousands of times the night's white, cast ghosts across the frame at 0.05.
-		Look.Flare = 0.01f;
+		// No flare: the lamps' glows, thousands of times the night's white, cast ghosts across the frame at 0.05, and at 0.01 a pale disc still stood in the sky ahead of the seat.
+		Look.Flare = 0.f;
 		Look.Grain = 0.2f;
 		// The rain's air at night, scattering about evenly. The beams go away from the seat and the chase camera, so only the
 		// light a drop sends back shows them: at 0.7, the mist's forward scattering, the air took it on along the beams and
@@ -306,7 +316,7 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		if (bOvercast)
 		{
 			Look.SunShare = 0.016f;
-			Look.EvOffset = bRaining ? -2.9f : -2.1f;
+			Look.EvOffset = bRaining ? -2.4f : -2.1f;
 			Look.Highlights = 1.25f;
 		}
 		break;
@@ -332,7 +342,7 @@ inline FGlpLook GlpLookWithoutDome(FGlpLook Look, EGlpHour Hour, int32 Weather)
 		Look.AirExtinction = 2.f;
 		Look.SourceAngle = 12.f;
 		Look.SunShare = Hour == EGlpHour::Sunrise ? 0.024f : Hour == EGlpHour::Dusk ? 0.012f : 0.12f;
-		Look.GroundLux = Hour == EGlpHour::Night ? 0.6f : 0.f;
+		Look.GroundLux = Hour == EGlpHour::Night ? 0.45f : 0.f;
 		Look.AirLight = Look.Colour * ((Look.GroundLux > 0.f ? Look.GroundLux : 75000.f * Look.SunShare) / UE_PI);
 	}
 	else if (Hour == EGlpHour::Dusk)
@@ -343,7 +353,7 @@ inline FGlpLook GlpLookWithoutDome(FGlpLook Look, EGlpHour Hour, int32 Weather)
 	}
 	else if (Hour == EGlpHour::Night)
 	{
-		Look.GroundLux = 0.9f;
+		Look.GroundLux = 0.7f;
 	}
 	return Look;
 }

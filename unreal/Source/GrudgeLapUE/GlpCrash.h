@@ -46,7 +46,11 @@ struct FGlpCrashLight
  * From the seat the two seconds are the driver's: the head thrown forward, the bonnet folding up before the glass, the glass a web of cracks, fire behind it.
  *
  * Command line for automated runs: -GlpCrashAt=<seconds of driving> steers the car into the next solid thing at full throttle from that moment, -GlpKnockAt=<seconds> at a speed it survives;
- * -GlpBlow=<kind>:<m/s>[:<bearing>] strikes the car by itself at that moment instead (trunk, wall, car, corner; the bearing in degrees from the nose, clockwise), for pictures of the same blow again and again.
+ * with -GlpCrashInto=car the next car on the road takes the place of the solid thing; -GlpBlow=<kind>:<m/s>[:<bearing>] strikes the car by itself at that moment instead (trunk, wall, car, corner; the bearing in degrees from the nose, clockwise), for pictures of the same blow again and again.
+ * -GlpCrashPlan=<step>+<step>+... does several in one run, a step being <seconds>:<what>[:<m/s>[:<bearing>]][/<view>] with solid and traffic (steered into, a crash), graze (steered into, a knock) or a kind of
+ * -GlpBlow's (a knock out of nowhere), the view chase, film or cockpit.
+ * -GlpDamaged=<0..1> has the car as worn out as that from the start (steam from three fifths on, the gauge).
+ * -GlpCrashShots=<s>+<s>+... takes pictures that long after the first blow, or after every step's (Saved/Screenshots/Glp/crash_[<step>_]<s>.png), and quits half a second after the last.
  */
 class FGlpCrash
 {
@@ -59,11 +63,17 @@ public:
 	/** The session is about to go. */
 	void End();
 
-	/** The test switches' hands on the wheel, before the simulation's step. */
-	void Drive(glp_inputs& Controls, const glp_state& State, float Driven);
+	/** The test switches' hands on the wheel and on the camera's button, before the simulation's step. */
+	void Drive(glp_inputs& Controls, const glp_state& State, float Driven, EGlpView& Seen);
 
 	/** After the simulation's step: records the frame, takes its knocks and its crash. */
 	void Watch(const glp_state& State, float DeltaSeconds);
+
+	/**
+	 * What the simulation's rigid car leaves out of a blow: it stops where it touches, while a real one goes on by as much as its nose folds up; and with its nose held, its tail comes up
+	 * and falls back on its springs. Moves the state so, the wreck's two seconds long.
+	 */
+	void Carry(glp_state& State) const;
 
 	/** The two seconds in which the wreck slides on, seen as the drive was. */
 	bool Wrecked() const { return bWrecked; }
@@ -83,6 +93,8 @@ public:
 
 	/** The head's throw for the rig: true once for a crash (the car's Godot frame: right, up, back). */
 	bool TakeThrow(FVector3f& Push, float& Speed);
+	/** True once when the replay has come to the blow: it is heard again. */
+	bool TakeBang();
 
 	/** 0..1 for the gauge. */
 	float Damage() const { return Gauge; }
@@ -94,6 +106,13 @@ public:
 	float Ev(float Hours) const;
 	/** The lamps of the struck end are gone. */
 	bool LampsBroken() const { return bLamps; }
+	/** This wheel has come off. */
+	bool WheelGone(int32 Index) const { return Roller.Index == Index; }
+
+	/** The game's answer for a drone: the car it is drawn by, and the level's car that is a copy of. Null for a truck or a bus, which have no crash file. */
+	TFunction<FGlpCarView*(int32 Drone, FGlpCarView*& Like)> AskDrone;
+	/** This drone was struck by the crash on screen: its lamps are out. */
+	bool DroneHit(int32 Drone) const { return Hit.bShown && Hit.Drone == Drone; }
 
 	FGlpDamage& Body() { return Metal; }
 
@@ -105,8 +124,11 @@ private:
 		FQuat Turn = FQuat::Identity;               // the simulation's
 		FVector Velocity = FVector::ZeroVector;
 		float Speed = 0.f, Steer = 0.f, Damage = 0.f, Rpm = 0.f;
+		FVector Plain = FVector::ZeroVector;       // position and turn before Thrown laid the blow's own motion over them
+		FQuat PlainTurn = FQuat::Identity;
 		float Spin[4] = {}, Travel[4] = {};
 		int32 Contact[4] = {};
+		int32 Soil = 0;                            // how many of the wheels are on the plain
 		bool bTrain = false;
 		TArray<glp_body> Bodies[3];
 	};
@@ -130,7 +152,9 @@ private:
 		float Pace = 1.f;                          // of the pictures
 		float Start = 0.f;                         // the first picture, s
 		float Size = 1.f, Grow = 0.f;              // of the sheet's own; more a second
+		float Swell = 0.f;                         // s in which it comes up to that size
 		float Opacity = 1.f, Heat = 1.f, In = 0.05f, Away = 0.3f;
+		float Flash = 0.f;                         // so many times hotter in its first moment
 		FLinearColor Tint = FLinearColor::White;
 		bool bFlip = false, bLoops = false;
 		bool bOnCar = false;
@@ -151,6 +175,32 @@ private:
 		float Rough = 0.5f, Bounce = 0.35f, Age = 0.f;
 		bool bRests = false;
 	};
+	/**
+	 * The drone that was struck. The simulation keeps it in its lane and has it drive on after the crash (a drone has no other motion); a car hit at such a speed slides, turns and
+	 * stops, bent where it was hit. So from the blow on it is moved here, and recorded so.
+	 */
+	struct FStruckCar
+	{
+		int32 Drone = INDEX_NONE;
+		FGlpBlow Blow;                             // in its own frame
+		FVector Position, Velocity;                // the simulation's, m
+		FVector Up = FVector::YAxisVector;
+		FVector Into = FVector::ZeroVector;        // the way into the player's car while both noses fold up, m
+		FQuat Turn = FQuat::Identity;
+		double Yaw = 0.0, Spin = 0.0;              // rad, rad/s, about its own up
+		double Height = 0.0, Moved = 0.0;          // over the ground; the clock it was last moved at
+		bool bGround = true;                       // it follows the ground; on a bridge the deck's plane
+		bool bBends = false, bShown = false;
+		FGlpCarView* Car = nullptr;
+	};
+	/** A wheel that the crash tore off: it hops and rolls away by itself, steers the way it leans, and falls over when it has grown slow. */
+	struct FRoller
+	{
+		int32 Index = INDEX_NONE;
+		FVector Hub, Velocity;                     // cm, cm/s
+		double Heading = 0.0, Lean = 0.0, Falls = 0.0;      // rad: the car's yaw it would sit on, over to its right; rad/s
+		double Rolled = 0.0, Spin = 0.0, Radius = 30.0;
+	};
 	struct FPart
 	{
 		TWeakObjectPtr<UStaticMeshComponent> Mesh;
@@ -162,12 +212,39 @@ private:
 		float Still = 0.f;
 	};
 
+	/**
+	 * A plant near the crash. A bush or a tuft that the wreck comes to stand on is pressed down, or it would stand up through the seats and the bonnet; and all of them, trees too, are what the
+	 * camera by the road looks for a gap between.
+	 */
+	struct FPlant
+	{
+		TWeakObjectPtr<UInstancedStaticMeshComponent> Rows;
+		int32 Index = 0;
+		FTransform Rest;                           // its own, in the rows' frame
+		FVector Foot = FVector::ZeroVector;        // world, cm
+		float Tall = 0.f, Wide = 0.f;              // cm; half its width
+		bool bPressed = false;
+	};
+
 	void LoadSheets();
+	void FindRows();
+	void FindPlants(const FVector& From, const FVector& To);
+	void PressPlants();
+	void RaisePlants(bool bForget);
+	double Hidden(const FVector& Eye, const FVector& Seen) const;
+	FVector ChooseStand(double First, double Final, bool bEnd) const;
 	void Record(const glp_state& State, float DeltaSeconds);
+	void GoOn();
 	const FRecord* At(double Time, FRecord& Between) const;
 	double Recorded(float ReplayTime) const;
+	double SurgeShare(double Time) const;
+	double Nodded(double Time) const;
+	void Thrown(double Time, FVector& Position, FQuat& Turn, float Travel[4]) const;
 	FTransform CarNow() const;
-	FGlpBlow FindBlow(const glp_state& State) const;
+	FGlpBlow FindBlow(const glp_state& State, int32& Drone) const;
+	void HitDrone(FGlpBlow& Blow, const glp_state& State, int32 Drone);
+	void MoveStruck(FRecord& Frame);
+	bool StruckPose(FTransform& Pose, FVector& Velocity) const;
 	void Take(const FGlpBlow& Blow, bool bAgain);
 	void Play(const FGlpBlow& Blow);
 	void Clear(bool bAll);
@@ -175,20 +252,30 @@ private:
 	void AddCloud(const FCloud& Cloud) { Clouds.Add(Cloud); }
 	void ThrowSparks(const FVector& From, const FVector& Along, float Speed, int32 Count, float Spread);
 	void ThrowBits(const FVector& From, const FVector3f& Spread, const FVector& Along, float Speed, int32 Count, int32 Kind);
-	void ThrowParts(const FGlpBlow& Blow, const FTransform& Car, const FVector& Velocity);
+	void ThrowParts(FGlpDamage& From, const FTransform& Car, const FVector& Goes, const FVector& Went);
+	void ThrowPanes(FGlpDamage& From, const FTransform& Car, const FVector& Velocity);
+	static void PushWheels(const FGlpDamage& Bent, FGlpCarView* Car, int32 Lost);
+	int32 WheelLost(const FGlpBlow& Blow) const;
+	void LetWheelGo(const FTransform& Car, const FVector& Velocity);
+	void MoveWheel(float DeltaSeconds);
+	void LeaveDrone();
 	void MoveParts(float DeltaSeconds);
 	void MoveBits(float DeltaSeconds);
 	void MoveSparks(float DeltaSeconds, const FGlpShot& Eye, const FGlpCrashLight& Light);
 	void MoveClouds(float DeltaSeconds, const FGlpShot& Eye, bool bInside, const FGlpCrashLight& Light);
 	void Smoulder(float DeltaSeconds, const FGlpCrashLight& Light);
 	void Shine(float DeltaSeconds, const FGlpCrashLight& Light);
+	void Photograph(float DeltaSeconds);
+	void ReadTests();
+	void Tested(const FGlpBlow& Blow);
 
 	TWeakObjectPtr<AActor> Owner;
 	const FGlpLibrary* Library = nullptr;
 	glp_session Session = 0;
 	FGlpCarView* View = nullptr;
 	glp_car_spec Spec{};
-	FGlpDamage Metal;
+	FGlpDamage Metal, Theirs;            // the player's car; the drone it struck
+	FStruckCar Hit;
 
 	// The recording: a ring of the last quarter of a minute.
 	TArray<FRecord> Ring;
@@ -197,9 +284,14 @@ private:
 	double Struck = -1.0;                // the crash, on that clock
 	double Shown = 0.0;                  // where the replay stands
 	float Lead = 8.f;                    // s of the replay before the blow
+	FVector Surge = FVector::ZeroVector; // the way into what was struck while the nose folds up, m, the simulation's
+	float SurgeSeconds = 0.05f;
+	double Nod = 0.0;                    // rad: how far the tail comes up; below 0 the nose, struck from behind
+	int32 Lost = INDEX_NONE;             // the wheel the crash tore off
+	FRoller Roller;
 	TArray<FGlpBlow> Blows;              // the credit's, repaired after a replay
 	int32 Replayed = 0;                  // how many of them the replay has come past
-	bool bWrecked = false, bReplays = false, bWasReplay = false, bBlowKnown = false;
+	bool bWrecked = false, bReplays = false, bWasReplay = false, bWasOver = false;
 	FRecord Now;                         // the replay's frame
 
 	// What flies.
@@ -214,18 +306,22 @@ private:
 	TStrongObjectPtr<UPointLightComponent> FireLight;
 	TStrongObjectPtr<UMaterialParameterCollection> Collection;
 	FRandomStream Chance;
+	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> PlantRows;     // the level's bushes and grass
+	TArray<FPlant> Plants;
+	UE::Tasks::TTask<TArray<FPlant>> PlantTask;
+	bool bRowsKnown = false;
 
 	// The fire on the car.
 	float Fire = 0.f;                    // how much of it burns, 0..1
 	float FireAge = -1.f;                // s since it caught, < 0: none
 	FVector3f FireSeat = FVector3f::ZeroVector;
 	FVector FirePlace = FVector::ZeroVector;
-	float Flicker = 1.f, SmokeDue = 0.f, SteamDue = 0.f, ScrapeDue = 0.f;
+	float Flicker = 1.f, SmokeDue = 0.f, SteamDue = 0.f, ScrapeDue = 0.f, DustDue = 0.f;
 	float FireLit = 0.f;                 // the light it throws, share of its full
 
 	float Gauge = 0.f, KnockFlash = 0.f, Dark = 0.f;
 	float LastDamage = 0.f;
-	bool bLamps = false, bThrow = false;
+	bool bLamps = false, bThrow = false, bBang = false;
 	FVector3f ThrowPush = FVector3f::ZeroVector;
 	float ThrowSpeed = 0.f;
 	FVector CarVelocity = FVector::ZeroVector;   // cm/s, of the car on screen
@@ -236,10 +332,22 @@ private:
 	// The camera by the road.
 	TOptional<FVector> Stand;
 	FVector Watched = FVector::ZeroVector;
-	bool bWatched = false;
+	bool bWatched = false, bSecond = false;
+	bool bSlides = false;                // the wreck comes to rest somewhere else than where it was struck
 
 	// The test switches.
-	float CrashAt = -1.f, KnockAt = -1.f, BlowSpeed = 0.f, BlowBearing = 0.f, Driven = 0.f;
-	EGlpStruck BlowKind = EGlpStruck::Trunk;
-	bool bBlowDone = false, bTestTold = false;
+	struct FTest
+	{
+		float At = 0.f;                          // s of driving
+		bool bCrash = true, bIntoCar = false;    // what the car is steered into
+		float Speed = 0.f, Bearing = 0.f;        // over 0: struck out of nowhere, that fast
+		EGlpStruck Kind = EGlpStruck::Trunk;
+		TOptional<EGlpView> View;
+	};
+	TArray<FTest> Tests;
+	int32 TestNow = 0;
+	float Driven = 0.f, TestDamage = 0.f;
+	bool bTestTold = false;
+	TArray<float> Shots, ShotsDue;
+	float SinceBlow = -1.f;
 };

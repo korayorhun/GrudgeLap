@@ -17,7 +17,7 @@ namespace
 	/** By EGlpHour (day, sunrise, night, dusk): the peak's light on the land in lux, on the deck in times its own light, and the channel's own in cd/m2: some hundred times the
 	 *  hour's white. By day a real stroke hardly lights the land, by night a near one makes it day; these keep the first to be seen and the second to be borne. */
 	struct FHourLight { float Land, Deck, Channel; };
-	constexpr FHourLight HourLights[] = { { 5200.f, 1.1f, 250000.f }, { 1700.f, 2.6f, 77000.f }, { 4.5f, 30.f, 90.f }, { 1200.f, 3.2f, 89000.f } };
+	constexpr FHourLight HourLights[] = { { 5200.f, 1.1f, 250000.f }, { 1700.f, 2.6f, 77000.f }, { 4.5f, 12.f, 90.f }, { 1200.f, 3.2f, 89000.f } };
 
 	constexpr float ReturnFade = 0.026f;                  // s, one return stroke's light
 	constexpr float GlowPower = 0.14f, GlowFade = 0.10f;  // the current that goes on between and after them
@@ -188,7 +188,8 @@ void FGlpStorm::Lay(const FGlpStrike& Stroke, const FVector& Eye)
 		}
 		// The rod is a metre long along its own up axis; a little overlap closes the bends.
 		Placed.Add(FTransform(FRotationMatrix::MakeFromZ(Along).ToQuat(), Eye + Piece.A * 100.0, FVector(Piece.Width, Piece.Width, Length + 0.4 * Piece.Width)));
-		Shares.Add(Piece.Share);
+		// To the third power (0.92): the channel is a hundred times the hour's white, and a branch of a quarter of it, or a top half hidden in the cloud, was still white to its end.
+		Shares.Add(Piece.Share * Piece.Share * Piece.Share);
 	}
 	Rods->AddInstances(Placed, false, true);
 	for (int32 i = 0; i < Shares.Num(); i++)

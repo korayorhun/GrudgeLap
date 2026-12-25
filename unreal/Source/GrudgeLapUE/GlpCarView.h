@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GlpArms.h"
 #include "GlpLamps.h"
 #include "grudgelap_physics.h"
 
@@ -11,6 +12,7 @@ struct FGlpPaint;
 class UMaterialInterface;
 class UPrimitiveComponent;
 class USceneComponent;
+class ULocalLightComponent;
 class USpotLightComponent;
 class UStaticMeshComponent;
 class UWorld;
@@ -82,6 +84,15 @@ public:
 	/** The player's wheels from the simulation: suspension travel, steering, rolling. */
 	void SetWheels(const glp_state& State);
 
+	/** After SetWheels or AdvanceWheels, for a car that was struck: a wheel out of its place with what it hangs on (By in cm, in the root's frame) and turned askew. */
+	void PushWheel(int32 Index, const FVector& By, const FQuat& Turn);
+
+	/** Where a wheel's hub is on the sound car, in the root's frame, cm. */
+	FVector WheelHome(int32 Index) const { return WheelRest.IsValidIndex(Index) ? WheelRest[Index].GetLocation() : FVector::ZeroVector; }
+
+	/** A wheel that has come off: its hub in the world, the way it is turned (as the car would be that it sat on) and how far it has rolled, rad. */
+	void PlaceWheel(int32 Index, const FVector& Hub, const FQuat& Turn, float Rolled);
+
 	/** Wheels of a car the simulation only moves as a whole (traffic, the ghost): they roll by the distance it went. */
 	void AdvanceWheels(float Distance, float SteerAngle, float WheelRadius);
 
@@ -120,6 +131,12 @@ public:
 	 * marks off (MarkGlass).
 	 */
 	void SetInside(bool bInside, UMaterialInterface* InsideGlass = nullptr);
+
+	/**
+	 * Whether the driver sees their own arms on the wheel (0.92, the menu's HANDS): a player with a steering wheel of their own has hands there
+	 * already. From outside the figure keeps its arms either way.
+	 */
+	void SetHands(bool bShow);
 
 	/**
 	 * Tells the glass's picture where this car's glass is, seen from its seat (0.80, M_Windscreen: the rain's drops and
@@ -167,13 +184,19 @@ public:
 	 * The needles of a cabin made again for 0.90 (nodes Needle_<gauge>, tagged GLP.Needle.<gauge>=<value>:<degrees>,...): each turns about its own spindle, clockwise
 	 * for the driver, by the angle its scale has at the gauge's reading.
 	 */
-	void TurnNeedles(TFunctionRef<float(const FString& Gauge)> Reading);
+	void TurnNeedles(TFunctionRef<float(const FString& Gauge)> Reading) const;
+
+	/** Whether the car has a needle for that gauge; the wipers a model brings (0.92) are turned as needles are: wiper_l and wiper_r, 0 at rest to 1. */
+	bool HasNeedle(const TCHAR* Gauge) const;
 
 private:
 	TWeakObjectPtr<AActor> RootActor;
 	TArray<TWeakObjectPtr<USceneComponent>> Wheels;
 	TArray<TWeakObjectPtr<USceneComponent>> Spinners;
 	TWeakObjectPtr<USceneComponent> Steering;
+	FGlpArms Arms;   // the driver's, holding the rim (0.92)
+	bool bHands = true;
+	bool bSeat = false;   // seen from the driver's seat (SetInside)
 	TWeakObjectPtr<USceneComponent> Dials;
 	TArray<FTransform> WheelRest;
 	TArray<FTransform> SpinnerRest;
@@ -235,7 +258,7 @@ private:
 	void ApplyTail();
 	TArray<TWeakObjectPtr<USpotLightComponent>> Beams;      // the player's two, or a drone's one
 	float BeamsAimed = 0.f;                                 // AimBeams' last
-	TArray<TWeakObjectPtr<USpotLightComponent>> TailPools;  // the player's red on the road behind, one light a lamp
+	TArray<TWeakObjectPtr<ULocalLightComponent>> TailPools;  // the player's red on the road behind: one light as wide as the tail
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> HeadGlows;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> TailGlows;
 	FGlpLampState Lamps;
