@@ -14,7 +14,9 @@ instant replay with its own music after every crash, a hidden skid pad and the *
 lap races you on every lap after. The track follows the original's plan: the start at the foot of a bare hill with the
 fork on its crest, a speed route that sweeps round the east side and passes under the open drawbridge, a stunt route
 that jumps the speed route on that drawbridge, runs the loop and the banked 180 and crosses over itself. The scenery
-is the one you remember, under a mountain range: a red barn, cows in the fields, a farmhouse, a gas station, yellow
+is the one you remember, and since 0.90 it stands in the real Jackson Hole: the Teton range at its true distance and
+height, from elevation models and the colours a satellite measured, a photographed sky for every hour and weather, and
+a valley of three quarters of a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
 signs that tip over when you clip them and a level crossing where a train really does come through; by day, at
 sunrise, at dusk or at night, dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials
 through a steering wheel that turns as you steer, with the road behind you in the mirror, and in the rain the drops
@@ -32,7 +34,9 @@ kabiniyle, yayımlanmış ağırlık, vites ve güç değerleriyle, gerçek moto
 station'ı, 2010'ların 2.1 arkadan itişli dizel filo sedanı). Uzun *speed* ve kısa *stunt* rotaları (açık köprü, dikey
 loop, eğimli 180°), çukurlar, iki yönlü trafik, süreye karşı kontrol noktaları, her kazadan sonra kendi müziğiyle
 anlık tekrar, gizli skid pad ve *grudge match*: en iyi turunuzun hayaleti sonraki her turda sizinle yarışır. Manzara
-hatırladığınız gibi: kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar
+hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve uydunun
+ölçtüğü renklerle gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, yaprak yaprak büyütülmüş 780
+bin bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar
 ve hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece; kuru, kapalı, ıslak ya da
 yağmurlu. Arabanın kendi kabininde oturur, çalışan göstergeleri dönen direksiyonun içinden okur, arkanızdaki yolu
 aynada görürsünüz; yağmurda damlalar ön camda birikir, silecekler süpürür; ya da arabayı arkadan, ya da uzaktan uzun
@@ -41,12 +45,14 @@ galeride seçersiniz: araba pistte durur, kamera çevresinde döner; kendi rengi
 kendi karıştırdığınız düz, metalik ya da sedefli renkte. Windows'ta klavye ve oyun koluyla oynanır. Ücretsiz, açık
 kaynak.
 
+![dusk under the Teton range](docs/images/ue-dusk.jpg)
+
 ![from the seat](docs/images/ue-seat.jpg)
 
 | ![the chase view](docs/images/ue-chase.jpg) | ![the film view](docs/images/ue-film.jpg) |
 |---|---|
 | ![rain](docs/images/ue-rain.jpg) | ![night](docs/images/ue-night.jpg) |
-| ![the showroom](docs/images/ue-showroom.jpg) | ![mixing a colour](docs/images/ue-paint.jpg) |
+| ![the showroom](docs/images/ue-showroom.jpg) | ![in a colour of one's own](docs/images/ue-paint.jpg) |
 
 The name, track and sounds are our own. The ideas come from a game we loved; nothing from it is copied. The cars are
 named by description; the models that draw them, the engine and tyre recordings and the scanned scenery are CC0 or
@@ -59,12 +65,14 @@ wipers with 0.80.
 
 ## Install
 
-Download `GrudgeLap-Setup-x.y.z.exe` (per-user install, no admin rights) or the portable
-`GrudgeLap-Portable-x.y.z.zip` (unzip anywhere, run `GrudgeLap.exe`; the `Engine` and `GrudgeLapUE` folders must stay
-next to it) from **[Releases](https://github.com/korayorhun/GrudgeLap/releases/latest)**. The installer is
-1.0 GB, the zip 1.2 GB, and the game takes 1.5 GB on disk. Nothing else has to be installed and Windows has nothing to
-ask: the Visual C++ runtime the engine needs lies beside the game, and the game opens no network port, so the
-firewall stays quiet. The package is not code-signed yet, so SmartScreen may say "unrecognized app": *More info → Run
+Download `GrudgeLap-Setup-x.y.z.exe` from **[Releases](https://github.com/korayorhun/GrudgeLap/releases/latest)** and
+start it (per-user install, no admin rights). The game has grown larger than one file on GitHub may be: the installer
+fetches the rest itself, `GrudgeLap-Data-x.y.z.ucas`, or takes that file from its own folder when you put it there (for
+a computer without a line). The portable game comes in two zips, `GrudgeLap-Portable-x.y.z-part1.zip` and
+`GrudgeLap-Portable-x.y.z-part2.zip`: unzip **both** into the same folder, anywhere, and run `GrudgeLap.exe`; the
+`Engine` and `GrudgeLapUE` folders must stay next to it. Either way it is some 2.5 GB to fetch and as much on disk.
+Nothing else has to be installed and Windows has nothing to ask: the Visual C++ runtime the engine needs lies beside
+the game, and the game opens no network port, so the firewall stays quiet. The package is not code-signed yet, so SmartScreen may say "unrecognized app": *More info → Run
 anyway*. Scoop and winget packages wait for the 1.0 release.
 
 Needs 64-bit Windows 10 or 11 and a DirectX 12 graphics card with Shader Model 6. A card with ray tracing gets
@@ -88,7 +96,7 @@ The installer asks for the room it needs before it touches the version you have,
 update is still being installed closes itself and lets the update finish. Nothing is sent anywhere.
 A copy of 0.77 or older (the Godot game) updates itself to this version the way it always did, by itself, once. An
 installed copy of that old game can stand still for up to a minute just before it closes (an antivirus reads the new
-installer, a gigabyte, before Windows starts it): leave it, the installer follows.
+installer, nearly two gigabytes, before Windows starts it): leave it, the installer follows.
 
 ## Play
 

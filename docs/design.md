@@ -1734,6 +1734,14 @@ the clutch's lock/slip machine, and the low-speed fades of the slip angle (no ji
     the tag github.com's own redirect gave away still names the packages (`GrudgeLap-Setup-<v>.exe`,
     `GrudgeLap-Portable-<v>.zip`, checksums from their `.sha256`). Exact names only: the Unreal preview zip and any
     other asset are never taken. Versions of two to four numbers compare padded (0.77.0 = 0.77.0.0).
+  - A game in two files (0.90: GitHub takes 2 GiB for one): `setup.data` in `update.json` is the installer's second file,
+    `GrudgeLap-Data-<v>.ucas`, downloaded beside it, where the installer looks for it before it fetches it itself;
+    `portableParts` are the zips `GrudgeLap-Portable-<v>-part1.zip`, `-part2.zip` and so on, all of them or none. They share
+    one progress and one check of the free space, and nothing is started before every one is verified; the unpack script
+    unpacks them all into one folder first and only then replaces anything. The updaters up to 0.81 know neither: an
+    installed copy starts the installer, which fetches the rest; a portable copy finds no zip of its own and offers the
+    release's page (hence the names with `-part1` and no `.sha256` beside those zips, by which they would take one part
+    for the whole).
   - Downloading (`UpdateClient`, .NET's HttpClient: SChannel TLS that fetches a missing root as a browser does, the
     system proxy with the user's sign-in, where Godot trusted only the roots in the store and ignored the proxy):
     the bytes go to `<name>.part`; every attempt asks the github.com URL again (redirects followed by hand: the signed
@@ -4232,6 +4240,126 @@ the frame rate when the player asks for it, and the credit's weather when it is 
   in the film view's bar.
 - **Still open in T16:** the damage gauge, which belongs above these lines and comes with the damage (T6).
 
+### The photographed country (0.90.0)
+
+The owner's request of 25 December 2026 (ISTERLER H11): the picture was still far from a photograph; anything may be written anew, any method used,
+splats, DLSS or another engine included. First the question what was missing, then the methods, then the land, the sky and the cars again from the ground up.
+
+**What the old picture lacked, measured.** The game's day pictures were held against photographs of the same valley (public domain and CC0) at the same
+width. Grass and road in the photographs carry six to seven times more fine contrast; the shoulder was orange and the grass yellow against the valley's; a
+fifth of the sky was blue where July has two thirds; the far mountains stood three times too near and veiled. No filter over the finished frame brings
+detail that is not in the scene. So the effort went into the scene.
+
+**The methods looked at (25 December 2026).**
+
+- *Gaussian and triangle splats:* not in the world one drives through. A splat carries the light of the day it was filmed; under the game's own sun, night and
+  rain nothing holds. Unreal 5.8 has no splat renderer; 5.9's is experimental, unlit, casts no shadow, is not in reflections or ray tracing and writes no
+  depth for DLSS. On the development laptop's card two milliseconds buy a quarter of a million splats; one free spruce has three million.
+- *DLSS 5 (neural rendering):* its development kit is open to partner studios only. The library that circulates may not be passed on, and it is not used here. It
+  costs an estimated 9 to 13 ms a frame on this card. The place for it stays open. DLSS 4.5 with Ray Reconstruction stays as it was.
+- *A network of our own over the frame:* the fastest published one takes 27 ms on an RTX 4090 inside Unreal.
+- *Another engine:* none does more for this kind of scene on this card. Unreal 5.8 stays; what it can do with real geometry, true light values and measured
+  colours had not been used.
+
+**The rule of the new content.** Everything is made to the measures of the real thing: true size, a reflectance measured or taken from measurements, light in lux. Plants
+are leaves and blades as triangles, not pictures on cards. What carries a photograph's texture is a scan without light in it. The makers are scripts
+(`unreal/Scripts/world`, their order in its README); a part can be made again without the rest.
+
+**The land** (`plan.py`, `terrain.py`, `ground_maps.py`, `shaders/ground.hlsl`).
+
+- One plan says what grows and lies where: wet and dry, the height of the grass, sagebrush, groves, tilled fields, hay, tracks, yards, the creek, bare ground. The ground's
+  texture, the plants and the props all read it, so a meadow is lush where the ground is dark and wet.
+- The ground is one mesh without a crack, from cells of 1 m by the roads to 16 m in the hills. It follows the simulation's own terrain
+  within the wheel's reach; beyond it hummocks, ditches and the creek's bed are added. The creek is only drawn: the
+  simulation's ground is level there.
+- Five scanned soils, scaled to colours measured in photographs, chosen by the plan, blended by height. Further off the plan's own colours take over, so
+  that nothing repeats.
+
+**The plants** (`cover_*.py`, `woody_*.py`, `conifer_*.py`, `scatter.py`, `shaders/plant.hlsl`).
+
+- Grown, not drawn: grasses tiller by tiller with last year's straw between, four kinds of flowers in drifts, sagebrush and rabbitbrush, willows by the
+  creek, aspens and cottonwoods in groves, lodgepole pines, Engelmann spruces and subalpine firs shaped by their own shade. 784,000 instances.
+- A leaf lets light through: the engine's foliage shading with the leaf's own transmittance. Every plant differs a little in colour, and dry ground turns it pale.
+- Nanite keeps the area of leaves when it thins them. Twigs must not have that setting: their thin tubes were blown up into black slabs that filled the
+  crowns from eighty metres on. It is one setting a mesh, so every tree is two of them, its leaves and its wood (`leaf_wood.py`). The meadow's patches end at 110 m; along the road, where the driver looks at the grass at a flat angle, four-metre
+  patches go on to 460 m (`grass_along_*`), drawn only from 96 m on (`InstanceMinDrawDistance`).
+- Sagebrush goes on past 460 m, where the single bushes end, as patches of 24 and 8 m of plain (`sage_patch.py`); without them the valley floor was a smooth sheet.
+- The woods on the hills are patches of 48 m with some fifty to a hundred trees each, made from the near trees' own boughs, equal to them in brightness within a few per cent.
+  A tree stands upright on a slope: its stem reaches 1.5 m into the ground, so a patch leans only by what is steeper than 3.4 degrees.
+
+**The road** (`road_*.py`). Asphalt of a sun-bleached country road from a scan and drawn wear: patched, sealed cracks, oil in the lane's middle, worn paint; dry, it does not
+shine. The shoulder keeps the arcade's burnt orange as what it is in Wyoming: crushed red cinder, real stones on it, paler where cars run on it.
+
+**Steel, buildings, farm things.** The loop and its open grating, the drawbridge, the overpasses, signs with real lettering, the water tower
+(`steel_*.py`); barns, houses, the filling station and the hut plank by plank with rooms behind the panes (`buildings_*.py`), log cabins, sheds, windmills and
+grain bins further off; fences, poles, hay, tilled fields, the railway and its train (`rural_*.py`); cows from a model in two poses and three coats. One shader for all
+of it: dirt at the foot, dust on what faces up, faded paint.
+
+**The Teton range** (`range_*.py`, `far.py`). The real one, at its true distance and height: 1 m and 10 m elevation models of the Geological Survey, the colours
+from Sentinel-2's surface reflectance with the light taken out, sharpened by the agriculture department's aerial photographs of the same week. Grand Teton stands 13.8 km away and 2,165 m
+over the start. The hills of the circuit's own land join it without a seam.
+
+**Light and camera** (`dress.py`, look). The sun has 128,000 lux above the air and leaves 81,000 on level ground; the exposure is that of a camera set for
+sunlight, checked on photographs of the valley: sunlit grass at 0.24 of white, asphalt at 0.20. White balance 5600 K, a lens without tricks, motion blur of 1/300 s.
+
+**The skies** (`sky_clouds.py`, `sky_photo.py`; `dress.py`, sky). Every hour and weather has a photographed sky of its own on a dome (CC0 panoramas), and the drawn
+clouds, with their grain, are gone. The clear day takes only the clouds of its photograph, as light and transparency over the engine's own blue, so that the sun, the haze and
+the blue stay the engine's. The sunrise, the dusk, the clear night with its moon, the grey day, the rain and the grey night are shown as photographed: the dome turns until the
+photograph's sun or moon stands where the hour's light comes from, and the light takes its height from the picture. Under a closed deck nine tenths of the light come from the
+sky itself; before, the weak sun of a grey day still threw shadows. The sky atmosphere knows only the sun, so under a deck the height fog stands in for the air: a haze as deep
+as the range is high, in the colour the deck has at its horizon. The shadows of a field of fair-weather clouds drift over the land by a clear day (`sky_shadows.py`).
+
+- *A change of the hour.* A day is sixteen thousand times as bright as a night, and Lumen's caches take a change over a few per cent a frame: for fifteen seconds after a dusk
+  the night's trees glowed in the old light. For two and a half seconds after a change every surface and probe is lit anew each frame, and the picture's histories are dropped (`HurryLight`).
+- *Rain.* A streak is the drop's way past the eye while a shutter stands open: short and upright from a standing car, long and coming at the eye from a fast one; before, every
+  streak stood upright, 42 cm long and as wide as a finger. Drops, spray, dust and smoke take the hour's own light (`MPC_Weather`'s
+  `AirLight`): the engine's translucency volume gave white tyre smoke in the sun less light than the road under it. A puff is torn by noise instead of a round disc.
+  The streaks were first taken for unlit when they came out black; the cause was another one: a material without the usage flag for instanced meshes is drawn as the engine's grey
+  default in a `-game` run, with one line in the log. The scripts set the flags themselves now.
+- *Wipers.* Drawn on the glass part by part, each at its own height over it, so that the arm shifts against the blade as the head moves: rubber, holder, claws, arm, with the
+  blur of a 120th of a second. The Testarossa has its single one. Before, they were two flat black strips.
+
+**The dials over the picture** (behind the car, in the replay and in the film view). The black box with the drawn dashboard in it is gone: two glass dials of smoked
+grey and a thin rim lie on the picture itself, the gear between them, the warning lamps only when they burn (`UGlpInstruments::Over`). The countryside shows through.
+
+**The cars.**
+
+- *Paint* (`build_scene.py` clear_coat, `world/paint.py`). Real paints' reflectances in place of the models' pure colours; a base coat of pigment that mirrors nothing
+  of its own under a clear coat with the waves a spray gun leaves (half a degree of slope, measured on car bodies); the road's dust on the lower third. Rubber, trim,
+  rims and discs take a film of dust too.
+- *What the models leave open* (`car_blockers.py`). Most models have no engine and no underside: the sun shone in round the bonnet and out on to the road as
+  bright lines in the car's shadow, and through a grille the eye looked into an empty hull. The preparation measures the openings and closes them with dark sheets: under
+  the bonnet and the boot lid, 20 cm behind the nose, in the floor.
+- *Cabins* (`cabin_lib.py`, `cabin_<car>.py`, `cabin_tiles.py`, `cars_join.py`, `cars.py`). From the seat the models' cabins were the weakest part of the picture: smooth boxes,
+  borrowed dashboards, painted dials. They are modelled anew after photographs of the real cars, in the cars' true measures, by one script a car: the dashboard's skin with its
+  seams and gaps, vents with their slats, the wheel with its stitching, stalks, switches, pedals, seats, door cards, headliner, visors. A surface is a photographed or drawn
+  tile in metres (grained plastic, leather, cloth, suede, carpet, rubber), so the grain has its real size; the vertices carry wear and how deep a place lies. The dials are drawn
+  from the real ones' scales, with needles of their own that the game turns and displays it writes (`GLP.Needle`, `GLP.Live`). The body of the model is not touched: the old
+  cabin is taken out of the file by rules and the new one put in. 0.90 has seven of them: Testarossa, Delta, McLaren 570S, 205 GTI,
+  Clio, Renault 12 and BRZ (which had borrowed another car's cabin); the other cars get theirs one by one in the versions after it.
+- *Daylight in a cabin.* The camera is set for the sunlit road, and Lumen's bounced light hardly finds its way in through the windows: a dashboard in the shade came out
+  black, where an eye or a photograph sees its shapes. The cabins' shader adds what falls in: three tenths of the hour's own light (`AirLight`), mostly from above, less where the
+  vertices say that a place lies deep. At night that light is the night's.
+- *Outer mirrors* (`car_mirrors.py`, `M_MirrorView`). A model's mirror glass is turned as its maker left it; from the seat it showed the car's own flank, or the inside of
+  its housing. The preparation finds the glass (flat, looking back, beside the body) and lays a pane of its own over it; the game shows on it the part of the inner mirror's picture that a
+  convex glass turned to the driver would show, 1 to 21 degrees outward. One camera serves all three mirrors.
+
+**Under the game.**
+
+- The road's and the ground's texture arrays had no mip levels: the engine makes an array without them, whatever its textures say. The far road read the full-size maps
+  (slow, and only the upscaler hid the shimmer), the near asphalt was coarse gravel, and the shader's blurred reads returned the sharp map. `ue.texture_array` sets them now.
+  With them came the opposite fault: under DLSS a frame is drawn small, and the engine asks for sharper levels in its own texture reads only. A shader that hands over its own
+  derivatives multiplies them by `View.MaterialTextureDerivativeMultiply` itself. The maps under the wheels stay whole in memory; streamed in, the road was a blur for the first moments.
+- The package came out at 3.5 GB first and is 2.1 GB now: textures encoded with the engine's rate-distortion optimisation, the stronger of its two
+  compressors, no neural denoiser models, no shaders for DirectX 11, bump and roughness maps of 2048 instead of 4096, and in the meshes nothing finer than
+  the eye finds from the road (`ue.py` TRIM). GitHub takes 2 GiB for one file, so the game's data comes in two files (`MaxIoStorePartitionSizeMB`): the
+  installer carries the first and fetches the second, the portable package is two zips.
+
+- A car that waits for its key stands on its springs: the wheels' compression is reported from the moment the car is set down (`VehicleSim.Standing`). Before, the
+  wheels were drawn at full droop until the first step, sunk into the road or hanging.
+- The start is faster: the project names its thirty plugins instead of loading every one the engine switches on by itself.
+- The meters behind the picture: `-GlpStills=<list>` photographs a list of views in one hidden start (eye, target, field of view, hour, weather, car, orbit).
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and
@@ -4285,7 +4413,8 @@ Settings and the best lap lived under the Godot version's `user://` (`%APPDATA%\
 
 `tools/release.ps1 -Version x.y.z` stamps the version into the Unreal project's settings (`ProjectVersion`) and the
 Inno script, packages the game (`tools/package.ps1`: the tests, the native libraries, the engine's build, cook and
-stage, one hidden start of what ships), builds the installer and the portable zip with their SHA-256 files, commits,
+stage, one hidden start of what ships), builds the installer and the portable zip with their SHA-256 files (a game over
+2 GiB: the installer with a data file beside it and two zips, see the Updater notes), commits,
 tags, pushes, creates the GitHub release, updates the Scoop bucket and submits the winget manifest. Until 0.77 it
 stamped `project.godot` and the csproj and exported the Godot game (`tools/build.ps1`). Since 0.6.0 every
 version goes out as a GitHub release again (`-NoStores`), because the game updates itself from there at

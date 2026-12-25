@@ -216,6 +216,23 @@ def ready(car, copies):
     return moved
 
 
+def settle_spares(package, master):
+    """The cabin's surfaces are on the car's components; its meshes still name the file's own materials for the same slots, on the engine's glTF parents, which lack the
+    flag for Nanite: the packaged game reports each of them as drawn with the engine's default material, among which a real one would go unseen. They go under the
+    cabin's master, which has the flag; nothing wears them, so that costs no shader. To be called after ready(), which moves what is worn."""
+    spares = 0
+    for path in eal.list_assets(f"{ue.GAME}/{package}", recursive=True):
+        if "/Materials/" not in path:
+            continue
+        spare = eal.load_asset(path)
+        if isinstance(spare, unreal.MaterialInstanceConstant) and not spare.get_base_material().get_path_name().startswith("/Game/"):
+            mel.set_material_instance_parent(spare, master)
+            mel.update_material_instance(spare)
+            eal.save_loaded_asset(spare)
+            spares += 1
+    return spares
+
+
 def cars():
     folder = os.path.join(SOURCES, "Cars")
     files = {key: os.path.join(folder, f"car_{key}.glb") for key in KEYS}
@@ -268,4 +285,5 @@ def cars():
         record[f"Cars/{key}"] = {"source": path, "stamp": stale.stamp(path), "recipe": "car"}
         stale.save(record)
         ready(car, copies)
+        settle_spares(package, master)
         log(f"cars: {key} as {label} ({tag}), {parts} cabin part(s), {dressed} surface(s) of {len(looks)}, dials: {', '.join(dials) or 'none'}")

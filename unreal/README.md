@@ -44,12 +44,12 @@ Run these from the repository root.
    ```
 
    The other cars the same way, `--car=<name>` to `track_<name>.glb`, with the names `build.cmd` loops over:
-   hothatch, five, turbohatch, saloon, estate, fleet, 458, bravohgt, bravo16, leoncupra, brz.
+   hothatch, five, turbohatch, saloon, estate, fleet, 458, bravohgt, bravo16, leoncupra, brz, clio.
 
 3. Fetch the Poly Haven scans (models, ground textures, leaf and grass cut-outs):
 
    ```
-   python unreal/Scripts/fetch_polyhaven.py unreal/Import/PolyHaven 2k
+   python unreal/Scripts/fetch_polyhaven.py unreal/Import/PolyHaven
    ```
 
 4. Add NVIDIA's DLSS plugin (optional). Download the plugin for Unreal Engine 5.8 from
@@ -80,6 +80,14 @@ Run these from the repository root.
    (`prepare_scatter.py`), and prepares the foliage (`prepare_foliage.py`) before `build_scene.py` assembles
    the level and places the game in it. The first run of freshly built engine binaries can take half
    an hour while antivirus software scans every new DLL.
+
+   Then it lays the photographed country over it (0.90): ground, plants, road, steel, buildings, the Teton range, the
+   skies, the cars' cabins and paints. Their files come from the scripts in `Scripts/world`, in the order its
+   [README](Scripts/world/README.md) gives; without them (`Import/World` empty) the plain level stays as it is.
+
+   The engine draws its own grey material in place of one that lacks a usage flag for what it is put on (Nanite,
+   instanced meshes), and says so only in the log of a `-game` run: `missing usage flag … Default Material will be used`.
+   A script that makes a material sets its flags (`set_material_usage`).
 
 ## Running it
 
@@ -156,33 +164,27 @@ hour's numbers are one table, `GlpLookFor` in `Source/GrudgeLapUE/GlpLook.h`, ap
 `AGlpGame::ApplyWeather`:
 
 - **Sun and moon:** the level's one directional light, the sky atmosphere's sun, turned to the Godot version's
-  `SunriseDirection` (5.85° up), `DuskDirection` (behind the Tetons, the circuit in their shadow) or `MoonDirection` (17°
-  up). The sun keeps its 75 000 lux at every hour: the atmosphere reddens and dims a low sun by itself, which the Godot
-  version's hand-picked sunrise and dusk colours stood in for. The moon gives 0.9 lux on the ground (the light's own
-  value is what the atmosphere needs for that: `GetAtmosphericLightToMatchIlluminanceOnGround`) in Godot's bluish
-  `MoonLight`; the sky draws its disc. The night's sky and aerial perspective are at 0.6, so the far mountains are not
-  veiled in pale blue. Under cloud the light comes from the day's direction without a disc (Godot's rule), at 1800 lux
-  at sunrise, 900 at dusk and 0.6 on the ground at night.
-- **Exposure** (fixed, EV100): day 14, sunrise 12, dusk 10.6, night 1; grey 11.6, 9.9, 10.2 and 1, rain 11.2, 9.6, 10.0
-  and 1, so the grey sunrise's picture is 0.9 stops under the grey day's and the grey dusk's 3.1, as Godot's are (worked
-  out from Godot's light and exposure numbers, 0.4 and 1.4, they came out a stop too bright). Bloom and grain step down
-  at dusk and at night, the lens flare at sunrise and dusk too (0.04 against the day's 0.12: the low sun dead ahead threw
-  a green ghost and a blue disc across the road and the windscreen). Measured on the start-line view against the Godot
-  version (`-GlpCamera=-10,1.6,0,200,8,0,50`, both versions), in stops over Godot's for the sky, the mountains and the
-  plain: the day (as in 0.76) +0.4, +0.8, +0.1; sunrise +0.2, +0.3, +0.8; dusk +0.3, +0.2, −0.2; night +0.1, +0.7,
-  +1.0; under grey and rain every hour keeps the grey or the rainy day's own differences (−0.9, −0.4, −0.3 and +0.5,
-  +0.9, +0.2) to within 0.4. The first estimates, EV 10.5 and 9.5 and a 1 lux moon at EV 0, came out two to three stops
-  too bright.
+  `SunriseDirection` (5.85° up), `DuskDirection` (a finger's breadth over the Tetons) or `MoonDirection` (17°
+  up; under a photographed sky the height is the photograph's). The sun keeps its strength at every hour (since 0.90
+  128 000 lux above the air, `SUN_LUX` in `Scripts/world/dress.py`): the atmosphere reddens and dims a low sun by itself,
+  which the Godot version's hand-picked sunrise and dusk colours stood in for. The moon is given in lux on the ground (the
+  light's own value is what the atmosphere needs for that: `GetAtmosphericLightToMatchIlluminanceOnGround`) in Godot's
+  bluish `MoonLight`. Under cloud nine tenths of the light come from the photographed sky (`GLP.Sky.<name>`, 0.90) and
+  the rest from the day's direction without a disc.
+- **Exposure** (fixed, EV100): the level's 14 and `EXPOSURE` of compensation for the clear day, the other hours by
+  `EvOffset` in `GlpLook.h`, whose comments give the reasons. The numbers stand there and in `dress.py` only. Bloom and
+  grain step down at dusk and at night, the lens flare at sunrise and dusk too: the low sun dead ahead threw a green
+  ghost and a blue disc across the road and the windscreen.
 - **Clouds:** the template's `Cloud_GlobalCoverage` is an offset on its noise (the level's −0.2, the overcast's 0.95),
   so a clear sunrise, dusk and night take the Godot version's steps from its day: −0.19, −0.09, −0.11. The game keeps
   one dynamic instance of the cloud material for every other sky and puts the level's cloud layer back for a clear
   credit (until 0.77 a clear credit after a grey one kept the overcast's lower, thicker layer).
-- **Stars** (`M_NightStars`, `STARS_HLSL`): on a clear night a post-process material adds about 9 200 procedural stars to
+- **Stars** (`M_NightStars`, `STARS_HLSL`; only on the plain level: the photographed night sky of 0.90 has its own): on a clear night a post-process material adds about 9 200 procedural stars to
   the sky's pixels after the upscaler (the Yale catalogue's count to magnitude 6.5, each a gaussian a pixel and a half
   wide holding all of its light, dimmed by the air mass, none on the land, fading where the sky is brighter than a clear
   night's: the clouds, the moon's glow), at ten times the catalogue's brightness, as the night's exposure is set for the
-  lamps. A sky dome did not work in this engine: an Is Sky mesh never showed over the sky (the atmosphere drew its own
-  sky over it), and a plain dome was not drawn past 15 to 30 km.
+  lamps. (Since 0.90 the night has a photographed sky, on a dome whose material is marked Is Sky, and the drawn stars stand in
+  where a level has none.)
 - **Lamps**, dusk to dawn (the cars' glows and tail lamps also in the rain, as Godot's `CarLampsLit`):
   - the low beam is an IES light profile (`IES_LowBeam`, written by `write_low_beam_ies` from `LOW_BEAM`): a flat
     cut-off 0.57° down on the oncoming side stepping up 15° over the verge, 20 000 cd at the hot spot, the foreground
@@ -198,7 +200,7 @@ hour's numbers are one table, `GlpLookFor` in `Source/GrudgeLapUE/GlpLook.h`, ap
   - the player's car: two beams 8 cm ahead of the body, their shadows from the virtual shadow maps (traced against the
     ray-tracing scene's coarser stand-in of the car's own nose, every shadow ray was blocked and the road went dark 7 m
     out), and the tail lamps' red on the road behind (3 cd, 12 braking); each drone one beam between its lamps, without
-    shadows, as in Godot; the train's lamp and its coaches' lit windows (`M_TrainWindow`); the seven farms' sodium yard
+    shadows, as in Godot; the train's lamp (the plain level's coaches have lit windows too, `M_TrainWindow`); the seven farms' sodium yard
     lamps on the export's poles (`GLP.YardLamp`, 750 cd straight down);
   - every lit lamp shows its glow (`M_LampGlow`, the Godot version's `lamp_glow.gdshader` in real units): a card turned to
     the camera carrying the lamp's luminance, never under a pixel and a half wide, seen from each side as its pattern
@@ -213,7 +215,7 @@ hour's numbers are one table, `GlpLookFor` in `Source/GrudgeLapUE/GlpLook.h`, ap
     streak from the player's two beams itself (`RAIN_BEAMS_HLSL` on `MPC_Night`, as the retroreflectors: the beam's
     pattern over the distance squared, a drop sending a share of it back towards the lamps and more on along the beam,
     `RainGain` 0.05 for the part of its streak a real drop fills). The height fog's volumetric fog carries the beams' glow
-    in the air: twice the rain's density, scattering about evenly (anisotropy 0.2, the Godot version's; at 0.7 the light
+    in the air: three times the rain's haze, scattering about evenly (anisotropy 0.2, the Godot version's; at 0.7 the light
     went on along the beams and almost none came back to the seat), from 2.5 m out and in over 1.5 m (nearer, its cells
     lit the cabin through the car). Its cost is in the frame times below.
 - **MegaLights** is on in the post-process volume while the lamps are lit and hardware ray tracing is available: about
@@ -225,7 +227,7 @@ hour's numbers are one table, `GlpLookFor` in `Source/GrudgeLapUE/GlpLook.h`, ap
   `r.Shadow.Virtual.Cache 0`). `r.Nanite.VSMInvalidateOnLODDelta=1` (`Config/DefaultEngine.ini`) has the clusters that
   stream in invalidate the pages they were drawn into; it costs nothing measurable on `perf.cmd`'s lap.
 
-Frame times (`perf.cmd` with `PERF_ARGS`: the hot hatch's attract lap in the cockpit, 1920×1080, DLSS Quality, hardware
+Frame times of the 0.77 level (the photographed country of 0.90 is heavier; `perf.cmd` with `PERF_ARGS`: the hot hatch's attract lap in the cockpit, 1920×1080, DLSS Quality, hardware
 ray tracing, RTX 5060 Laptop; milliseconds, median and 95th percentile; the frame is held by the render thread):
 
 | Cell | Frame | Render thread | GPU |
@@ -249,9 +251,7 @@ beams and the yards' lamps (through the translucency volume) but not the oncomin
 volume as the player's do.
 The dusk's afterglow stands over the sun, right of the start straight (bearing 285, Godot's `DuskDirection`), where
 Godot's sky photo glows left of it; looking into it, the meadow's rocks shine white (their 0.76 material's specular, kept
-as the day has it). The train's lamp is where Godot's is, at the locomotive's cowcatcher, but in both versions the
-locomotive runs cab first and the lamp faces back over the first coach (the model's turn in the export and TrainView, a
-Godot-side change). The lightning's hour values wait for a storm of their own (the windscreen's came with 0.80, below),
+as the day has it). The lightning's hour values wait for a storm of their own (the windscreen's came with 0.80, below),
 and the night's sounds for an ambience in `GlpAudio`.
 
 
@@ -339,7 +339,7 @@ the measurements are in `docs/design.md` under 0.80.0.
   (green), 2 with the side windows (blue), 3 a grid of 10 cm on the panes with the blades' pivots and reach (red),
   4 the mask alone, white on black, for measuring how still the glass's edge stands.
 - **Not here yet.** The wipers' and the rain's sounds on the glass (ISTERLER T9). The pivots and the blades'
-  lengths are one pair for every car.
+  lengths are one pair for every car but the Testarossa, which has its single blade (0.90).
 
 ## One copy, the player's data, the updater (0.78)
 
@@ -353,13 +353,13 @@ the measurements are in `docs/design.md` under 0.80.0.
   editor's build. `GlpInstance::Tidy` clears the Godot game's files (`GrudgeLap.pck`, `GrudgeLap.console.exe`,
   `data_GrudgeLap_windows_x86_64`) out of the game's own folder, where a portable copy that updated itself from 0.77
   still has them (`-GlpTidy=<folder>` for a check).
-- **The updater** (ISTERLER R5; `update.native`, `GlpUpdate`). The Godot version's updater (`game/src/UpdateClient.cs`,
-  `UpdateFeed.cs`, `UpdateLog.cs`, `UpdateApply.cs`, compiled by link) behind a C interface
+- **The updater** (ISTERLER R5; `update.native`, `GlpUpdate`). The Godot version's updater (`UpdateClient.cs`,
+  `UpdateFeed.cs`, `UpdateApply.cs`; since 0.90 copies of its own, `UpdateLog.cs` still by link from `game/src`) behind a C interface
   (`update.native/include/grudgelap_update.h`, ABI 1) as a NativeAOT library, `GrudgeLap.Update.Native.dll`, with the
   owner's rule that nothing is fetched unless the player asks: no check at start, no download by itself. The menu's
   line (or F10) checks; a newer release turns the line into DOWNLOAD AND INSTALL with its size; one press downloads the
-  package for this copy (the installer for an installed copy, the zip for a portable one; resumed where it stopped),
-  checks its size and SHA-256, starts the installer (`/SILENT /UPDATE=1`) or the unpack script and, once that has
+  package for this copy (the installer with its data file for an installed copy, the zips for a portable one; resumed where it stopped),
+  checks every file's size and SHA-256, starts the installer (`/SILENT /UPDATE=1`) or the unpack script and, once that has
   shown that it runs (its log is there), has the game quit so that it can be replaced and started again. The start
   runs off the game's thread: Windows hands a new executable to the antivirus first, which for the 1.1 GB installer
   takes half a minute and more, and the menu says so meanwhile. The next start says how it ended
@@ -397,7 +397,8 @@ windscreen's picture). It then starts the packaged game once, hidden and silent,
 for the simulation core, the updater and a session on the road (and for a material drawn as the default one), and
 lists what its process listens on. With an engine
 built from source, the first packaging compiles the whole engine for the game target (about 35 minutes on the development
-laptop), and so does a change of the target's definitions; later runs take two to three minutes. The configuration is
+laptop), and so does a change of the target's definitions. Compressing the content (Leviathan at its best level) takes half an hour for all of it; what has not
+changed since the last finished package is taken from there as it is. The configuration is
 Development for that reason: a Shipping build would compile the engine once more. Its console key is taken out
 (`Config/DefaultInput.ini`) and its on-screen warnings are off (`GAreScreenMessagesEnabled`).
 
@@ -425,8 +426,14 @@ refuses a folder that holds another Unreal game's `Engine`, removes the Godot ga
 version's `Engine`, `Binaries`, `Content` and `Plugins`, and waits for a game that started it to exit) and the
 portable zip (`tools\portable_zip.py`), writes their SHA-256 files and `update.json`, commits its own stamps (the
 version in two files, the winget manifests; a commit that fails stops the release), tags, pushes and creates the
-GitHub release. The installer is 1.0 GB and the zip 1.2 GB (GitHub takes 2 GiB a file; the script
-stops above that).
+GitHub release. GitHub takes 2 GiB a file and the game is larger, so the engine writes the content in two files
+(`Config/DefaultGame.ini`, `MaxIoStorePartitionSizeMB`): the second, `GrudgeLapUE-Windows_s1.ucas`, is a file of the
+release by itself (`GrudgeLap-Data-<version>.ucas`), which the installer carries by name, size and SHA-256 and fetches
+before it changes anything (or takes from its own folder), and the portable game is two zips. `update.json` names the
+data file under `setup.data` and the zips (`-part1`, `-part2`) under `portableParts`; `portable` and the name without a
+part are there only for a package in one zip, because the updaters up to 0.81 would unpack the first of two alone. With `-NoPush` the script builds and stops; after
+a look at the packaged game `-Built` publishes the same files. `-Packaged` makes the installer and the zips again from
+the game in `build\unreal`.
 
 A test build of the installer installs beside the player's copy without touching it
 (`ISCC /DTestBuild /DMyAppName="GrudgeLap Test" /DMyAppId="{{<another GUID>}" /DGameMutex=… /F<name> /O<folder>`),
@@ -491,7 +498,7 @@ unpacked.
     drawn for every credit; `-GlpWeather=0..3` fixes it: dry, overcast, wet, rain), and under any weather but a
     clear day drops the sun to a wide soft source, closes the clouds over (the template cloud material's coverage
     parameter), thickens the fog and opens the exposure (`AGlpGame::ApplyWeather`). Rain (0.76) is the Godot version's
-    3600 thin lit streaks (`M_Rain`) falling through a box 10 m over the eye and 5 m ahead, led by where the camera will be
+    3600 (4800 since 0.90) thin lit streaks (`M_Rain`) falling through a box 10 m over the eye and 5 m ahead, led by where the camera will be
     when they reach it, gone within 1.2 m of the eye (`AGlpGame::FallRain`); until 0.76 a panning sheet on a cylinder.
   - **The roadside (0.76):** the export carries the fences, the power poles and the marker posts as placements of one
     template mesh each (`instanced` in track.json, `Instanced-<n>` in the file; `WorldExport`), which `place_instanced`
