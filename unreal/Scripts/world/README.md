@@ -21,14 +21,14 @@ Python 3 with numpy, scipy, numba, pillow, pyproj and tifffile (with imagecodecs
 | Grass, flowers, litter | `cover_fetch.py`, `cover_make.py` |
 | Sagebrush, willows, aspens, cottonwoods; the sagebrush far off, in patches | `woody_fetch.py`, `woody_make.py textures all`, `sage_patch.py` |
 | Pines, spruces, firs, the woods on the hills | `conifer_fetch.py`, `conifer_make.py textures all`, then `leaf_wood.py` (every tree as two meshes, leaves and wood; again whenever a tree has changed) |
-| Fences, hay, fields, poles, railway, train, stones, small things | `rural_scans.py`, `rural_textures.py`, `rural_fences.py`, `rural_hay.py`, `rural_fields.py`, `rural_poles.py`, `rural_railway.py`, `rural_small.py`, `rural_train.py`; the herd: `blender … rural_cow.py -- <model.glb> W/Rural` |
+| Fences, hay, fields, poles, railway, train, stones, small things | `rural_scans.py`, `rural_textures.py`, `rural_fences.py`, `rural_hay.py`, `rural_fields.py`, `rural_poles.py`, `rural_railway.py`, `rural_small.py`, `rural_train.py`; the herd: `blender … rural_cow.py -- <model.glb> W/Rural` (its coats: `rural_coats.py`) |
 | The loop, the bridges, the signs, the tower | `steel_fetch.py`, `steel_textures.py`, `steel_faces.py`, `steel_loop.py`, `steel_bridge.py`, `steel_overpass.py`, `steel_signs.py`, `steel_tower.py`; the loop and the bridges stand on the drawn ground, so again after `terrain.py` |
 | The road and its shoulders | `road_fetch.py`, `road_gravel.py`, `road_maps.py`, `road_detail.py`, `road_stones.py`, `road_edge.py ../../Import/track.glb W/Terrain/heights.npz W/Road/shoulders.glb`, `road_asphalt.py ../../Import/track.glb W/Terrain/heights.npz W/Road/asphalt.glb` |
 | Barns, houses, the station, the yards | `buildings_fetch.py`, `buildings_textures.py`, `blender … buildings_make.py` |
 | The Teton range and the valley | `range_fetch.py lidar cliffs far sentinel naip` (1.9 GB of open data, kept in W/Range/_src or under `GLP_RANGE_WORK`), `range_land.py`, `range_view.py`, `range_prep.py`, `range_colour.py base near far horizon`, `range_mesh.py canopy mesh`, `range_check.py` |
 | The clear day's clouds and their shadows | `sky_clouds.py <kloofendal_48d_partly_cloudy_puresky .hdr> W/Sky`, `sky_shadows.py W/Sky` |
 | The lightning's channel, a rod of light drawn many times over (GlpStorm lays it) | `sky_bolt.py` |
-| The other hours' and weathers' skies (8K .hdr of Poly Haven's pure skies) | `sky_photo.py <.hdr> <name> W/Sky`: rocky_ridge sky_sunrise, kloppenheim_06 sky_dusk, qwantani_moonrise sky_night, overcast_soil sky_grey (contrast 1.4), mud_road sky_rain (1.5), kloppenheim_07 sky_grey_night; then `sky_photo.py range <name> W/Sky <degrees>`: sky_night 141, sky_sunrise 200, sky_dusk 0, sky_grey 126, sky_grey_night 126 |
+| The other hours' and weathers' skies (8K .hdr of Poly Haven's pure skies) | `sky_photo.py <.hdr> <name> W/Sky`: rocky_ridge sky_sunrise, kloppenheim_06 sky_dusk, qwantani_moonrise sky_night, overcast_soil sky_grey (contrast 1.4), mud_road sky_rain (1.5), kloppenheim_07 sky_grey_night; then `sky_photo.py range <name> W/Sky <degrees>`: sky_night 141, sky_sunrise 200, sky_dusk 45, sky_grey 126, sky_grey_night 126, sky_rain 126 |
 | The cars: cabins, small maps | `cabin_fetch.py`, `cabin_tiles.py`, `blender … cabin_<car>.py`, `car_outside.py` (next row), `cars_join.py`, `cars_prepare.py` (with `../prepare_model_car.py`, `../car_blockers.py`, which closes the openings a model lets the light through, `../car_panes.py`, which makes the windows' normals smooth, and `../car_mirrors.py`), `car_maps.py W/Cars`, `car_mirror_own.py` (what each mirror sees of its own car) |
 | The cars' outside: plates, exhausts, tyres, brake discs, tail lamps and headlamps, the 205's rims and trim, the Testarossa's name | `car_outside.py [car …]`, half a minute to two a car; it starts `car_plates.py`, `car_lamps.py`, `car_headlamps.py`, `car_rims.py`, `car_trim.py` itself and writes Import/Cars/outside, which `cars_join.py` hangs on the car |
 | Where everything stands | `scatter.py W/Data W/Plan W/Terrain W/Scatter`, `place.py ../../Import`, `road_place.py`, `buildings_places.py`, then `scatter.py` once more (it clears the buildings' floors) |
@@ -37,8 +37,8 @@ The crash (0.93), after the cars; `K` is a folder for the simulations (1.5 GB, n
 
 | What | Steps |
 |---|---|
-| Fire, smoke, dust, steam as sheets of pictures | `crash_fluid.py <burst\|engine\|puff\|dirt\|steam> K` (on the graphics card, one to three minutes each), then `crash_sheets.py K` (also the paint's scratches, the windscreen's cracks, the splinters) |
-| Each car's body cut finer, its bonnet, what lies under it, what may come off | `crash_prepare.py` (with `crash_innards.py`) |
+| Fire, smoke, dust, steam as sheets of pictures | `crash_fluid.py <burst\|engine\|puff\|dirt\|steam> K` (on the graphics card, one to three minutes each), then `crash_sheets.py K` (also the noise of the finer flames, the paint's scratches, the windscreen's cracks, the splinters) |
+| Each car's body cut finer, its bonnet, what lies under it, what may come off; the truck's and the bus's bodies | `crash_prepare.py [name …]` (with `crash_innards.py`), half a minute a car; without names those that are older than their models or than the script; after a car, the truck or the bus was made anew |
 | In the level | the step `crash` (below) |
 
 The traffic's tipper truck and school bus (0.92), after `driver.py fetch` (their drivers' bodies) and the road signs (the typeface):

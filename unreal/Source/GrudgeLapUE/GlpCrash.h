@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GlpCamera.h"
+#include "GlpCrashSound.h"
 #include "GlpDamage.h"
 #include "Math/RandomStream.h"
 #include "UObject/StrongObjectPtr.h"
@@ -97,6 +98,8 @@ public:
 	bool TakeThrow(FVector3f& Push, float& Speed);
 	/** True once when the replay has come to the blow: it is heard again. */
 	bool TakeBang();
+	/** What is heard of the frame that Tick has just moved. What sounds once is told once. */
+	void TakeSound(FGlpCrashHeard& Out);
 
 	/** 0..1 for the gauge. */
 	float Damage() const { return Gauge; }
@@ -106,6 +109,10 @@ public:
 	float Black() const { return Dark; }
 	/** The exposure the fire asks for, EV100: a camera stops down before a fire at night, and more so from the seat, a metre and a half before it. The hour's own when nothing burns. */
 	float Ev(float Hours) const;
+	/** The exposure at which this fire's own light looks as it does on a photograph taken by it, EV100. */
+	float FullEv() const { return bSeat ? 9.3f : 7.8f; }
+	/** The share of its light a fire throws on what stands round it at the exposure the camera has: what the camera does not stop down the fire gives up. */
+	float Dimmed(float Ev) const { return FMath::Min(1.f, FMath::Pow(2.f, Ev - FullEv())); }
 	/** The lamps of the struck end are gone. */
 	bool LampsBroken() const { return bLamps; }
 	/** This wheel has come off. */
@@ -113,8 +120,10 @@ public:
 
 	/** The game's answer for a drone: the car it is drawn by, and the level's car that is a copy of. Null for a truck or a bus, which have no crash file. */
 	TFunction<FGlpCarView*(int32 Drone, FGlpCarView*& Like)> AskDrone;
-	/** This drone was struck by the crash on screen: its lamps are out. */
-	bool DroneHit(int32 Drone) const { return Hit.bShown && Hit.Drone == Drone; }
+	/** The same for a truck or a bus, of which AskDrone knows nothing. */
+	TFunction<FGlpCarView*(int32 Drone, FGlpCarView*& Like)> AskHeavy;
+	/** This drone was struck by the crash on screen: its lamps are out (a truck's or a bus's only when it was struck on its front). */
+	bool DroneHit(int32 Drone) const { return (Hit.bShown || Hit.bDark) && Hit.Drone == Drone; }
 
 	FGlpDamage& Body() { return Metal; }
 
@@ -141,6 +150,7 @@ private:
 		int32 Pictures = 0;
 		float Rate = 30.f, Wide = 1.f, Tall = 1.f;
 		float Glow = 60000.f;                      // cd/m2 of its brightest flame at a heat of 1
+		bool bFine = false;                        // its material draws flames finer than the pictures' cells (crash.py, Fine)
 	};
 	enum ESheet : int32 { Burst, Engine, Puff, Dirt, Steam, Sheets };
 	struct FCloud
@@ -177,6 +187,7 @@ private:
 		FLinearColor Colour;
 		float Rough = 0.5f, Bounce = 0.35f, Age = 0.f;
 		bool bRests = false;
+		bool bGlass = false;                       // heard when it lands
 	};
 	/**
 	 * The drone that was struck. The simulation keeps it in its lane and has it drive on after the crash (a drone has no other motion); a car hit at such a speed slides, turns and
@@ -196,7 +207,7 @@ private:
 		bool bBends = false, bShown = false;
 		FGlpCarView* Car = nullptr;
 		// A truck or a bus. It hardly feels a car and keeps its lane, its driver on the brakes; what ran into it is held off by its face, or pushed along by it.
-		bool bHeavy = false;
+		bool bHeavy = false, bDark = false;        // dark: its front lamps are broken
 		FVector Half = FVector::ZeroVector;        // half its width, its height, half its length, m
 		int32 Face = 2;                            // which of its axes the struck face looks along: 0 a flank, 2 its front or its back
 		double Pace = 0.0, Gone = 0.0;             // m/s; m along the lane since the blow
@@ -238,6 +249,7 @@ private:
 		FVector Middle;                            // the mesh's own frame: its middle and half its size
 		FVector Half;
 		float Still = 0.f;
+		float Rang = 1.f;                          // s since a landing of it was heard
 	};
 
 	/**
@@ -308,6 +320,7 @@ private:
 	void MoveClouds(float DeltaSeconds, const FGlpShot& Eye, bool bInside, const FGlpCrashLight& Light);
 	void Smoulder(float DeltaSeconds, const FGlpCrashLight& Light);
 	void Shine(float DeltaSeconds, const FGlpCrashLight& Light);
+	void Listen(float Passes, float Pace);
 	void Photograph(float DeltaSeconds);
 	void ReadTests();
 	void Tested(const FGlpBlow& Blow);
@@ -347,6 +360,9 @@ private:
 	TArray<FCloud> Clouds;
 	TArray<TStrongObjectPtr<UStaticMeshComponent>> Cards;
 	TArray<FSpark> Sparks;
+	/** Where the eye was when the sparks were last drawn: their streaks are their way past it. */
+	FVector SparkEye = FVector::ZeroVector;
+	FQuat SparkEyeTurn = FQuat::Identity;
 	TArray<FBit> Bits;
 	TArray<FPart> Parts;
 	TStrongObjectPtr<UInstancedStaticMeshComponent> SparkMesh, ShardMesh, CrumbMesh;
@@ -376,6 +392,12 @@ private:
 	double DeckHeight = -1e9;
 	FVector Site = FVector::ZeroVector;          // where the car was struck, cm
 	bool bShardsShown = false, bSparksShown = false;
+
+	// What the ear is told.
+	FGlpCrashHeard Sound;
+	float SoilHeard = 0.f;                       // 0 a road, 1 the plain: under the wheels when they last stood on it
+	double Clears = 1e3;                         // cm: how far a car that lies or rolls is off the ground
+	float SinceSlam = 1.f;                       // s
 
 	// The camera by the road.
 	TOptional<FVector> Stand;

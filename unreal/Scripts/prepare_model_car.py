@@ -125,11 +125,14 @@ class Builder:
         self.doc.setdefault("accessors", []).append(accessor)
         return len(self.doc["accessors"]) - 1
 
-    def material(self, name, colour, metallic=0.0, roughness=0.5):
+    def material(self, name, colour, metallic=0.0, roughness=0.5, specular=None):
         self.doc.setdefault("materials", []).append({
             "name": name,
             "pbrMetallicRoughness": {"baseColorFactor": [*colour, 1.0], "metallicFactor": metallic, "roughnessFactor": roughness},
         })
+        if specular is not None:
+            mirrors(self.doc["materials"][-1], specular)
+            self.doc["extensionsUsed"] = sorted({*self.doc.get("extensionsUsed", []), "KHR_materials_specular"})
         return len(self.doc["materials"]) - 1
 
     def mesh(self, name, positions, normals, uvs, indices, material):
@@ -228,6 +231,16 @@ def spec_gloss_to_metal_rough(material):
         pbr["baseColorTexture"] = sg["diffuseTexture"]
 
 
+# How strongly black rubber mirrors, as the engine's Specular (0.5: plastic). With the sun low ahead of the car the flank is seen against the light, and a rough surface that mirrors like plastic then sends
+# back ten times what its own black does: the tyres stood on the road as white walls (0.94).
+RUBBER = 0.08
+
+
+def mirrors(material, specular):
+    """Sets a glTF material's Specular (the importer takes the factor as the engine's own value)."""
+    material.setdefault("extensions", {})["KHR_materials_specular"] = {"specularFactor": specular}
+
+
 def correct_material(material):
     """CarView.CorrectModelMaterial (the Godot game) on a model's own material, so the Unreal level draws the cabins as the
     game does (0.74). glTF reads a missing metallic or roughness as 1: Unreal keeps that, and an untextured plastic, leather
@@ -264,6 +277,8 @@ def correct_material(material):
         pbr["metallicFactor"] = 0.0
         if not driven:
             pbr["roughnessFactor"] = max(roughness, 0.86)
+        if textured:                                                   # one without a picture gets the level's trim (world/paint.py), which knows rubber itself
+            mirrors(material, RUBBER)
     elif says("mirror") and default and not textured and 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2] > 0.6:
         pbr["roughnessFactor"] = 0.03
         pbr["baseColorFactor"] = linear([0.86, 0.87, 0.88]) + alpha
@@ -559,9 +574,11 @@ class Merger:
         return dropped
 
     def smooth_panes(self):
-        """The windows' normals from one smooth surface a pane (car_panes.py). A corner that the pane shares with its rounded rim is copied, so that the rim keeps its bend and the pane loses it."""
+        """The windows' normals from one smooth surface a pane (car_panes.py). A corner that the pane shares with its rounded rim is copied, so that the rim keeps its bend and the pane loses it.
+        GLP_GlassRear (world/car_window.py) comes with the normals of its own bend."""
         glass = [m for m, bucket in self.buckets.items()
-                 if m >= 0 and bucket["indices"] and bucket["normals"] and (self.model["materials"][m].get("name") or "").startswith("GLP_Glass")]
+                 if m >= 0 and bucket["indices"] and bucket["normals"] and (self.model["materials"][m].get("name") or "").startswith("GLP_Glass")
+                 and not (self.model["materials"][m].get("name") or "").startswith("GLP_GlassRear")]
         self.panes = []
         if not glass:
             return []
@@ -671,6 +688,11 @@ MEASURED_LAMPS = {
     "saloon": {"LampHeadL": (-0.613, 0.031, -1.632), "LampHeadR": (0.598, 0.030, -1.632)},
     # The 458's projectors, on the cover before them (0.93): the cover sweeps far up the wing, and the glow at its middle hung beside the lamp.
     "458": {"LampHeadL": (-0.680, -0.046, -2.093), "LampHeadR": (0.687, -0.046, -2.093)},
+    # The McLaren's projectors themselves (0.94), six centimetres behind the cover, at whose middle the glow hung in the empty lamp. The game puts the glow 3 cm ahead of the place given here: ahead of
+    # the cover it stood beside the ring from everywhere but straight ahead, and at the far lamp outside the car. The beams start ahead of the bumper whatever the depth is.
+    "v8": {"LampHeadL": (-0.766, -0.050, -1.828), "LampHeadR": (0.766, -0.050, -1.828)},
+    # The Testarossa's upper bumper lamps, on the glass before their bulbs (world/car_headlamps.py prints the place): the two storeys together have their middle on the bar between them.
+    "flat12": {"LampHeadL": (-0.500, -0.168, -2.285), "LampHeadR": (0.500, -0.168, -2.285)},
 }
 
 # A dipped beam stands at least half a metre up (ECE R48); a cluster lower in front is a fog lamp and gives way to one
@@ -1099,6 +1121,8 @@ def main():
         if material.get("name") in MISSED_PAINT.get(key, ()):
             print(f"{car}: {material['name']} is the model's paint (MISSED_PAINT)")
             material["name"] = "GLP_Paint"
+    if any("KHR_materials_specular" in material.get("extensions", {}) for material in model.get("materials", [])):
+        model["extensionsUsed"] = sorted({*model.get("extensionsUsed", []), "KHR_materials_specular"})
     special = {"Wheel0", "Wheel1", "Wheel2", "Wheel3", "Steering", "Eye", "Dials", "Mirror", "MirrorHung"}
     # The gauges' needles, the live pictures and the wipers of a cabin made again (0.90): nodes of their own, which the game turns and draws.
     gauges = {name: c for name, c in top.items() if name.startswith(("Needle_", "Live_", "Wiper_"))}
@@ -1158,7 +1182,7 @@ def main():
             # The black edge that the models' windows lack (0.93), in the glass's own mesh.
             bands, told = car_bands.rings(key, glass.panes, np.concatenate(solid_body))
             for look, (position, normal, triangles) in bands.items():
-                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1]) - offsets["materials"], position, normal, triangles)
+                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1], 2 * RUBBER if look == "rubber" else None) - offsets["materials"], position, normal, triangles)
             for line in told:
                 print(f"{car}: {line}")
         nodes = []
@@ -1187,7 +1211,7 @@ def main():
     closed = car_blockers.mesh(sheets)
     if closed is not None:
         position, normal, triangles = closed
-        body.append(b.node("Mdl_Blockers", None, b.mesh("Mdl_Blockers", position, normal, position[:, [0, 2]], triangles.reshape(-1, 1).astype(np.uint32), b.material("GLP_Dark", (0.012, 0.012, 0.012), 0.0, 0.95))))
+        body.append(b.node("Mdl_Blockers", None, b.mesh("Mdl_Blockers", position, normal, position[:, [0, 2]], triangles.reshape(-1, 1).astype(np.uint32), b.material("GLP_Dark", (0.012, 0.012, 0.012), 0.0, 0.95, RUBBER))))
     print(f"{car}: open {100 * share['floor']:.1f} % of the floor, {100 * share['radiator']:.1f} % of the bay behind the nose; {', '.join(f'{len(q)} {name}' for name, q in sheets.items())} strips close it")
     shell = b.node("ModelBody", None, None, body)
     children.append(shell)
@@ -1211,7 +1235,7 @@ def main():
             print(f"{car}: outer mirror {name[-1]}, {1000 * np.ptp(uv[:, 0]):.0f} x {1000 * np.ptp(uv[:, 1]):.0f} mm")
             rubber = car_mirrors.edge(position, normal, index, key)
             if rubber is not None:
-                black = b.material("GLP_WingRubber", (0.030, 0.030, 0.031), 0.0, 0.80) if black is None else black
+                black = b.material("GLP_WingRubber", (0.030, 0.030, 0.031), 0.0, 0.80, RUBBER) if black is None else black
                 rim, slope, corners = rubber
                 doc["nodes"][shell].setdefault("children", []).append(b.node(f"Mdl_WingRubber{name[-1]}", None, b.mesh(f"Mdl_WingRubber{name[-1]}", rim, slope, rim[:, :2], corners.reshape(-1, 1), black)))
 

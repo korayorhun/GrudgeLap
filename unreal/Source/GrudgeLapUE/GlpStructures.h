@@ -30,6 +30,12 @@ public:
 
 	void Find(const glp_state& State, const glp_car_spec& Spec, FFound& Out);
 
+	/** How much of the sun comes past the decks to a point: none under a bridge, a quarter through the loop's steel grating, all of it in the open. Sun: the way towards it. Hills, trees and houses are left out. */
+	static float SunAt(const FVector3f& Point, const FVector3f& Sun);
+
+	/** Checks for -GlpSelfTest: adds what failed to Failures and returns how many checks ran. */
+	static int32 SelfTest(TArray<FString>& Failures);
+
 private:
 	/** Something the noise comes back from: a round body of a radius, and how much of the noise a body of its size returns. */
 	struct FReflector

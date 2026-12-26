@@ -26,6 +26,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from prepare_car_model import load, world_matrices  # noqa: E402
 from prepare_model_car import read_accessor  # noqa: E402
+sys.path.insert(0, HERE)
+from cars_join import lie_in  # noqa: E402
 
 IMPORT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import")
 CABIN = os.path.join(IMPORT, "Cabin")
@@ -38,6 +40,9 @@ SPAN = 0.250, 0.180          # metres of outer glass a picture covers, more than
 FINE = 3                     # each pixel's samples each way
 CABIN_LIGHT = 0.3 * 1.5      # what M_MirrorView gives these pictures of the day outside: CabinFill (GlpGame.h) and half as much again
 OUTDOORS = 0.65 / CABIN_LIGHT                                 # what stands outside is lit by the whole day
+# Left out of the inner mirror: pieces of these materials that lie altogether in a box. The Delta's rear wiper, seen edge on, was a pile of slabs with daylight between them; the window's heating wires stay.
+LEFT_OUT = {"five": (("detail_1", "Chrome_Detail"), (-0.50, 0.30, 1.88), (0.25, 0.43, 2.08))}
+EVEN = ("v8",)                                                # cars whose old roof hangs in coarse pieces under the new header: its edge is drawn as one curve (even_top)
 
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 linear = lambda a: np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
@@ -48,6 +53,7 @@ class Car:
     """A level file's triangles in the car's own frame (x right, y up, z back) with their surfaces."""
 
     def __init__(self, path):
+        self.key = os.path.splitext(os.path.basename(path))[0].removeprefix("car_")
         doc, blob = load(path)
         worlds, parents = world_matrices(doc)
         home = np.linalg.inv(next(worlds[i] for i, n in enumerate(doc["nodes"]) if n.get("name") == "PlayerCar" and i in worlds))
@@ -192,6 +198,23 @@ def slits(cover):
     return (cover < 0.999) & ~spread(np.asarray(sheet) == 128, 2)       # the window's own soft edge stays as it is
 
 
+def even_top(row):
+    """The header's lower edge as one easy curve that runs along the lowest of what hangs there; above it all is shut, in the header's own tone."""
+    open_ = row[..., 3] < 0.5
+    clear = np.lib.stride_tricks.sliding_window_view(open_, 16, axis=0).all(-1)            # sixteen open pixels one under the other: the window, not a chink
+    edge, found = clear.argmax(0).astype(float), clear.any(0)
+    x = np.linspace(-1, 1, WIDE)
+    curve = np.polyval(np.polyfit(x[found], edge[found], 6), x)
+    for _ in range(12):                                                                     # up against the lowest steps, without a jump at any of them
+        curve = np.polyval(np.polyfit(x[found], np.maximum(edge, curve)[found], 6), x)
+    curve += max(0.0, float((edge - curve)[found].max()))
+    shut = np.clip(curve[None] - np.arange(TALL)[:, None], 0, 1)
+    band = ~open_ & (np.arange(TALL)[:, None] < curve[None])
+    tone = np.median(row[band][:, :3], axis=0) if band.any() else np.zeros(3)
+    more = np.clip(shut - row[..., 3], 0, 1)[..., None]
+    return np.concatenate([row[..., :3] + tone * more, row[..., 3:] + more], -1)
+
+
 def inner(car):
     """The inner mirror's row (TALL, WIDE, 4), what of it is paint (TALL, WIDE, 2) and a line that says how it was aimed."""
     eye = car.at["Eye"][:3, 3]
@@ -209,6 +232,10 @@ def inner(car):
     behind = eye - 2 * ((eye - middle) @ normal) * normal              # his eye's image, from where the glass is a window into the car
     drawn = ~glass & ~car.part("Cabin_Mirror") & ~car.part("/Steering") & ~car.part("/Wheel") & ~car.part("Needle_") & ~car.part("Live_") & ~car.among("clear")
     drawn &= ((car.P[car.T] - middle) @ normal > 0.02).all(1)
+    if car.key in LEFT_OUT:
+        names, low, high = LEFT_OUT[car.key]
+        worn = np.flatnonzero(np.isin([m["name"] for m in car.materials], names)[car.M])
+        drawn[worn[lie_in(car.P[car.T[worn]], low, high)]] = False
     T, pick = car.T[drawn], np.flatnonzero(drawn)
     # Straight back along the car, as the game's camera looks: what lies across the car lies level on the glass, along with the land. Metres on a plane as far off as the glass, right and down.
     rays, far = car.P - behind, np.linalg.norm(middle - behind)
@@ -260,6 +287,7 @@ def inner(car):
     worn[seen, 0], worn[seen, 1] = np.where(paint, light * (1 - coat), 0), np.where(paint, coat, 0)
     row = shrunk(out, WIDE, TALL)
     row[slits(row[..., 3]), 3] = 1.0                                    # its colour, so far times its coverage, stays: a dark joint
+    row = even_top(row) if car.key in EVEN else row
     return row, shrunk(worn, WIDE, TALL), f"{wide:.2f} times the glass's own angle, aimed {1000 * at[0]:+.0f} mm across and {1000 * at[1]:+.0f} mm down it, {100 * (1 - row[..., 3].mean()):.0f} % road"
 
 

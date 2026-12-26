@@ -131,10 +131,10 @@ namespace GlpSound
 	/** The mix's layers, for the automated checks that hear one at a time. */
 	enum ELayer : uint32
 	{
-		Engine = 1, Tyres = 2, Noise = 4, Beds = 8, Traffic = 16, Train = 32, Cows = 64, Storm = 128, Echo = 256, Rest = 512
+		Engine = 1, Tyres = 2, Noise = 4, Beds = 8, Traffic = 16, Train = 32, Cows = 64, Storm = 128, Echo = 256, Rest = 512, Wreck = 1024
 	};
 
-	/** Whether a layer is wanted: all are, unless -GlpAudioOnly=engine,tyres,noise,beds,traffic,train,cows,storm,echo,rest names some. */
+	/** Whether a layer is wanted: all are, unless -GlpAudioOnly=engine,tyres,noise,beds,traffic,train,cows,storm,echo,rest,wreck names some. */
 	bool Wanted(ELayer Layer);
 
 	/** The folder of a car's engine recordings, by its body style (glp_car_spec.style). */

@@ -227,13 +227,16 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			// through the sky atmosphere gives the land more light than the 2300 lux of the first estimate.
 			// Six degrees up, the engine's sun gives about twice a real one's light: what stood upright had six times the light of the shade, and with the sun
 			// behind the camera a red bumper turned salmon and the number plate burned out, whatever the exposure (0.92). The road, a tenth in its light, stays.
-			Look.SunShare = 0.55f;
-			Look.EvOffset = -1.7f;
+			// Nor did the road and the shade with it, which the sky lights and not the sun: they lay two thirds of a stop too dark. More of the sky's light and less of the sun's gives them that back and
+			// leaves the paint and the plate where they were (0.94).
+			Look.SunShare = 0.38f;
+			Look.EvOffset = -2.2f;
 			Look.LeafLight = 0.4f;
 			Look.AirLight = FLinearColor(2700.f, 2150.f, 1650.f);
 			// The air before the range has the photographed sky's light, not the engine's sky's (the dusk's note).
 			Look.SkyFactor = 0.1f;
-			Look.Haze = 2.4e-5f;
+			// The fog keeps 2^-(density x distance) of what is behind it: at 2.4e-5 a fifth of the range was air, and the forest at its foot stood olive-brown (0.94).
+			Look.Haze = 6.0e-5f;
 			Look.CloudOffset = -0.19f;   // Godot's coverage 0.22 against the day's 0.41
 		}
 		// The dusk's flare (0.77): the low sun dead ahead on the run east threw the day's 0.12 across the road and the
@@ -269,7 +272,9 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			// Most of what one sees of a range 14 km off is the air before it, and that has the colour of the sky over the ridge. The engine's own air, worked out for its
 			// own sky, laid brown before a photographed one: it is left out but for a trace, and the fog gives back the light at the photograph's horizon, as under a deck.
 			Look.SkyFactor = 0.06f;
-			Look.Haze = 2.8e-5f;
+			Look.Haze = 5.0e-5f;
+			// Behind a cloud's edge it is no longer half a degree wide, and its shadows have soft edges (0.94).
+			Look.SourceAngle = 3.f;
 			Look.CloudOffset = -0.09f;   // Godot's 0.32
 		}
 		Look.Bloom = 0.4f;

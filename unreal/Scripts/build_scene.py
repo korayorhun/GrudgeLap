@@ -1062,6 +1062,7 @@ if (cover < 0.004) return Scene.rgb;
 float3 seen[4];
 float pane = 0.0;
 float room = 0.0;
+float open_ = 0.0;
 // The scene's own depth belongs to the upscaler's input: what lies at a place of the finished picture was drawn this
 // frame's jitter further on.
 float2 jitter = ResolvedView.TemporalAAParams.zw * ResolvedView.BufferSizeAndInvSize.zw;
@@ -1076,12 +1077,15 @@ for (int e = 0; e < 4; e++)
     // its foot), and a dial stands right behind its lens. With the car's own body within a few centimetres behind it a
     // pane holds no drops: the driver does not see that glass as glass. This is the scene's own depth, which moves with
     // the jitter and stands half a pixel off at an edge; it only decides whether a drop shows at such a margin.
-    room += hit[e] * smoothstep(4.0, 12.0, SceneTextureLookup(at + jitter, PPI_SceneDepth, false).r - glass);
+    float gap = SceneTextureLookup(at + jitter, PPI_SceneDepth, false).r - glass;
+    room += hit[e] * smoothstep(4.0, 12.0, gap);
+    open_ += hit[e] * smoothstep(9.0, 15.0, gap);     // a wiper's arm stands 3 cm over the glass, which is up to 8 along a look this flat
     float2 place = (t + 0.5) / size;
     seen[e] = float3((place.x * 2.0 - 1.0) * TanHalf.x, (1.0 - place.y * 2.0) * TanHalf.y, 1.0) * glass;
 }
 pane /= cover;
 room /= cover;
+open_ /= cover;
 // The point of the glass in the camera's frame (x right, y up, z ahead, cm) and in the car's, from the windscreen's
 // lower edge on the car's middle line (metres: to the right, to the back, up).
 float3 spot = float3((UV.x * 2.0 - 1.0) * TanHalf.x, (1.0 - UV.y * 2.0) * TanHalf.y, 1.0) * pane;
@@ -1125,20 +1129,35 @@ if (water > 0.0)
         float2 d = g - G.Pivot(length(g - G.Pivot(0)) < G.Reach(0) || G.Reach(1) <= 0.0 ? 0 : 1);
         film += rain * 0.35 * exp(-since / 0.13) * smoothstep(0.35, 0.8, G.Noise(float2(length(d) * 420.0, atan2(d.y, d.x) * 5.0)));
     }
+    film *= open_;     // what lies on the glass, a wiper, is not seen through its water
     if (film > 0.0)
     {
+        // Nor does it bleed into the view beside it: a read that falls on a wiper does not count. Their depth is asked for only round where the two stand now, a hand's width to either side.
+        bool beside = false;
+        for (int k = 0; k < 2; k++)
+        {
+            float2 d = g - G.Pivot(k);
+            d.x = G.Blade[k].z < 0.0 ? -d.x : d.x;
+            float2 along = float2(cos(G.BladeAngle(k)), sin(G.BladeAngle(k)));
+            float run = dot(d, along);
+            beside = beside || (!side && G.Reach(k) > 0.1 && run > -0.08 && run < G.Reach(k) + 0.08 && abs(d.y * along.x - d.x * along.y) < 0.13);
+        }
         // The view six pixels soft at 1080 lines: its own pixel and 24 more, evenly over a disc round it. A lamp is a thousand times the picture's white: of nine points on two rings
         // each still burnt white, and a lamp was a snowflake of nine dots (0.93); so none counts for more than eight times white.
         float2 reach = float2(0.0056 * TanHalf.y / TanHalf.x, 0.0056);
         float most = 8.0 / max(Exposure, 1.0e-8);
         float3 soft = Scene.rgb * min(1.0, most / max(max(Scene.r, max(Scene.g, Scene.b)), 1.0e-8));
+        float count = 1.0;
         for (int m = 0; m < 24; m++)
         {
             float turn = 2.39996323 * m;
-            float3 tap = G.Behind(UV + float2(cos(turn), sin(turn)) * reach * sqrt((m + 0.5) / 24.0));
+            float2 there = UV + float2(cos(turn), sin(turn)) * reach * sqrt((m + 0.5) / 24.0);
+            if (beside && SceneTextureLookup((clamp(there, 0.001, 0.999) * size + ResolvedView.ViewRectMin.xy) * ResolvedView.BufferSizeAndInvSize.zw + jitter, PPI_SceneDepth, false).r - pane < 12.0) continue;
+            float3 tap = G.Behind(there);
             soft += tap * min(1.0, most / max(max(tap.r, max(tap.g, tap.b)), 1.0e-8));
+            count += 1.0;
         }
-        colour = soft / 25.0 * film;
+        colour = soft / count * film;
         alpha = film;
     }
     // Two sizes of drops, 7 to 17 mm and 4 to 9 mm across; the rate is drops a cell a second. The time since the
@@ -1215,7 +1234,8 @@ if (Light.x > 0.0)
         // Out to nothing at the 50 degrees: cut there as it stood it left a step of a hundredth of the screen's white
         // along a circle round the sun.
         float halo = (pow(facing, 24.0) * 0.5 + pow(facing, 5.0) * 0.12) * smoothstep(0.64, 0.70, facing);
-        float dust = 0.55 + 0.45 * G.Noise(g * 27.0) * G.Noise(g * 72.0 + 4.0);
+        // A veil, a little denser here and there: with more of the noise in it clouds hung on the glass (until 0.93).
+        float dust = 0.62 + 0.16 * G.Noise(g * 27.0) * G.Noise(g * 72.0 + 4.0);
         float arcs = 0.0;
         // The scratches the blades leave: one every 9 mm of the blade, each of its own depth (most faint, a few deep), a
         // pixel or two wide in the finished picture whatever its size and the upscaler's mode (127 over the picture's
@@ -2743,8 +2763,8 @@ def rain_on_glass(material):
     mel.connect_material_property(made, "Rough", mp.MP_ROUGHNESS)
 
 
-def glass_material():
-    """M_Glass: a car's windows seen from the road."""
+def glass_material(name="M_Glass", through=(0.78, 0.83, 0.84), further=None):
+    """M_Glass: a car's windows seen from the road. through: the share of the light that a pane lets through; further: what a glass of its own changes (rear_glass_material)."""
     mp = unreal.MaterialProperty
 
     # Thin translucent glass: light passes through tinted (a windscreen lets about 80 % through) and the surface
@@ -2756,12 +2776,50 @@ def glass_material():
         material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
         material.set_editor_property("two_sided", True)
         transmittance = mel.create_material_expression(material, unreal.MaterialExpressionConstant3Vector, -500, 600)
-        transmittance.set_editor_property("constant", unreal.LinearColor(0.78, 0.83, 0.84, 1.0))
+        transmittance.set_editor_property("constant", unreal.LinearColor(*through, 1.0))
         output = mel.create_material_expression(material, unreal.MaterialExpressionThinTranslucentMaterialOutput, -200, 600)
         mel.connect_material_expressions(transmittance, "", output, "")
         rain_on_glass(material)
+        if further is not None:
+            further(material, transmittance, output)
 
-    return constant_material("M_Glass", {mp.MP_SPECULAR: 0.5, mp.MP_METALLIC: 0.0}, glassy)
+    return constant_material(name, {mp.MP_METALLIC: 0.0} if further is not None else {mp.MP_SPECULAR: 0.5, mp.MP_METALLIC: 0.0}, glassy)
+
+
+def rear_glass_material():
+    """M_GlassRear2 (0.94): the upright pane behind the seats of a mid-engined car (GLP_GlassRear, world/car_window.py). From behind one looks through it at the headrests, on which the sun falls through
+    the windscreen: as clear as the others it was not there at all, so it is tinted, mirrors with both its faces and carries a film of dust. Seen flatter than 25 degrees it mirrors less and less, at
+    10 nothing: through a side window it is the second pane behind the first, for which the engine has only the open sky to mirror and no roof before it, and it stood in the cabin as a light sheet.
+    What it swallows is that of real glass, in which a ray never runs flatter than 48 degrees: the engine sends it straight on, a way without end at a flat look, and the pane was a black board there.
+    One for the whole game, outside the folder a car is imported into. The number in its name goes up with every change made here: one that is there stays, and taking it away would leave the cars that
+    wear it without a pane."""
+    mp = unreal.MaterialProperty
+    path = "/Game/GrudgeLap/Materials/M_GlassRear2"
+    if eal.does_asset_exist(path):
+        return eal.load_asset(path)
+
+    def further(material, tint, output):
+        one = unreal.CustomMaterialOutputType.CMOT_FLOAT1
+        eye, facing = node(material, unreal.MaterialExpressionCameraVectorWS, -800, 800), node(material, unreal.MaterialExpressionVertexNormalWS, -800, 900)
+        # The engine raises this colour to 1 / c.
+        way = custom_node(material, "float c = max(abs(dot(normalize(Facing), normalize(Eye))), 0.02); return pow(Through, c / sqrt(1.0 - (1.0 - c * c) / 2.25));", [("Through", tint), ("Facing", facing), ("Eye", eye)],
+                          -350, 600, description="GrudgeLap way through the pane")
+        mel.connect_material_expressions(way, "", output, "")
+        mel.connect_material_property(custom_node(material, "return smoothstep(0.17, 0.42, abs(dot(normalize(Facing), normalize(Eye))));", [("Facing", facing), ("Eye", eye)], -500, 800, output_type=one,
+                                                  description="GrudgeLap rear pane"), "", mp.MP_SPECULAR)
+        cover = mel.get_material_property_input_node(material, mp.MP_OPACITY)
+        dusty = custom_node(material, "return Rain + 0.03;", [("Rain", cover)], -250, 150, output_type=one, description="GrudgeLap dust on the pane")
+        mel.connect_material_property(dusty, "", mp.MP_OPACITY)
+        colour = custom_node(material, "return max(Rain, 0.12);", [("Rain", mel.get_material_property_input_node(material, mp.MP_BASE_COLOR))], -250, 0, output_type=one, description="GrudgeLap dust's colour")
+        mel.connect_material_property(colour, "", mp.MP_BASE_COLOR)
+    global GAME
+    home, GAME = GAME, "/Game/GrudgeLap"
+    try:
+        material = glass_material("M_GlassRear2", (0.27, 0.295, 0.295), further)
+        eal.save_loaded_asset(material, False)
+    finally:
+        GAME = home
+    return material
 
 
 def car_materials():
@@ -2773,28 +2831,23 @@ def car_materials():
 
 
 def inside_glass_material():
-    """M_GlassInside (0.78): the glass the player's windows wear from the driver's seat (AGlpGame::InsideGlassMaterial,
-    FGlpCarView::SetInside). M_Glass is a car's glass seen from the road: tinted, with a pane's full reflection. Thin
-    translucency takes the tint along the slanted path through the pane and the reflection off twice, so a windscreen
-    raked 60 degrees let through about half of the road's light, and under an exposure held for the open road the seat
-    saw a dim road with the dashboard's reflection laid over it (the owner's report of 14 November 2026). An eye behind
-    a windscreen is adapted to the road and focused on it, and hardly sees the pane: this glass lets 96 % through
-    along its normal and reflects a sixth as much (Specular 0.08: F0 0.0064, where glass has 0.04). Its values are
-    parameters, so the game can try others (-GlpGlass)."""
+    """M_GlassInside (0.78): what the player's windows wear from the driver's seat (AGlpGame::InsideGlassMaterial,
+    FGlpCarView::SetInside). M_Glass is a car's glass seen from the road: tinted, with a pane's full reflection. A
+    windscreen raked 60 degrees let through about half of the road's light, and under an exposure held for the open road
+    the seat saw a dim road with the dashboard's reflection laid over it (the owner's report of 14 November 2026). An eye
+    behind a windscreen is adapted to the road and focused on it, and hardly sees the pane. Until 0.93 this was a glass
+    that let 96 % through and mirrored a sixth as much as glass does: two screens full of lit, traced glass for nothing
+    one sees, 6 ms of 30. Now it is nothing: unlit, of no colour and no opacity. Translucent it stays: Lumen's rays pass a
+    translucent triangle and stop at a masked one, whatever its mask says (LumenMinimalRayAnyHitShader), and panes that
+    were all hole took a quarter to a half of the cabin's light. The panes share their meshes with the lamps' glass and
+    the black band round the windscreen, so it is the material that leaves them out; the drops on the glass (M_Pane),
+    its cracks and the mirror have materials and meshes of their own."""
     mp = unreal.MaterialProperty
     material = asset_tools.create_asset("M_GlassInside", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
     material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT)
-    material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
-    material.set_editor_property("two_sided", True)
-    mel.connect_material_property(constant3(material, (0.0, 0.0, 0.0), -500, 0), "", mp.MP_BASE_COLOR)
-    for y, (name, value, prop) in enumerate((("Opacity", 0.01, mp.MP_OPACITY), ("Specular", 0.08, mp.MP_SPECULAR))):
-        mel.connect_material_property(node(material, unreal.MaterialExpressionScalarParameter, -500, 150 + 150 * y,
-                                           parameter_name=name, default_value=value), "", prop)
-    mel.connect_material_property(node(material, unreal.MaterialExpressionConstant, -500, 450, r=0.03), "", mp.MP_ROUGHNESS)
-    transmittance = node(material, unreal.MaterialExpressionVectorParameter, -500, 600, parameter_name="Transmittance",
-                         default_value=unreal.LinearColor(0.96, 0.96, 0.96, 1.0))
-    link(transmittance, node(material, unreal.MaterialExpressionThinTranslucentMaterialOutput, -200, 600))
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    material.set_editor_property("two_sided", False)
+    mel.connect_material_property(node(material, unreal.MaterialExpressionConstant, -300, 0, r=0.0), "", mp.MP_OPACITY)
     mel.recompile_material(material)
     eal.save_loaded_asset(material)
     return material
@@ -2923,7 +2976,10 @@ def dress_prepared_model(car, parts, materials):
         for slot in range(component.get_num_materials()):
             material = component.get_material(slot)
             name = material.get_name() if material else ""
-            if name.startswith(("GLP_Glass", "GLP_Lens", "MI_GLP_Glass", "MI_GLP_Lens")):
+            if name.startswith(("GLP_GlassRear", "MI_GLP_GlassRear")):
+                component.set_material(slot, rear_glass_material())
+                glazed += 1
+            elif name.startswith(("GLP_Glass", "GLP_Lens", "MI_GLP_Glass", "MI_GLP_Lens")):
                 component.set_material(slot, materials["glass"])
                 glazed += 1
             elif name.startswith(("GLP_Brake", "MI_GLP_Brake")) and isinstance(material, unreal.MaterialInstance):
@@ -3253,6 +3309,7 @@ def shoulder_material():
     return m
 
 
+# The loop's floor, a galvanised bar grating computed per pixel. Two materials draw it (grating_material, grating_veil), which differ in what they make of its share of a pixel (COVERAGE).
 GRATING_HLSL = '''struct FGlpBars
 {
     float Integral(float x, float p, float w)
@@ -3260,10 +3317,15 @@ GRATING_HLSL = '''struct FGlpBars
         float k = floor(x / p + 0.5);
         return k * w + clamp(x - k * p + 0.5 * w, 0.0, w);
     }
+    float Box(float x, float p, float w, float fw)
+    {
+        return (Integral(x + 0.5 * fw, p, w) - Integral(x - 0.5 * fw, p, w)) / fw;
+    }
+    // Four boxes, each a quarter of its width beside the last: one alone leaves slow waves over the deck where the bars' pitch comes near a pixel.
     float Cover(float x, float p, float w, float fw)
     {
         fw = max(fw, 1e-5);
-        return (Integral(x + 0.5 * fw, p, w) - Integral(x - 0.5 * fw, p, w)) / fw;
+        return 0.25 * (Box(x - 0.375 * fw, p, w, fw) + Box(x - 0.125 * fw, p, w, fw) + Box(x + 0.125 * fw, p, w, fw) + Box(x + 0.375 * fw, p, w, fw));
     }
 };
 FGlpBars B;
@@ -3277,7 +3339,25 @@ float3 ray = -normalize(ToEye);
 float rn = dot(ray, up);
 float inv = 1.0 / max(abs(rn), 1e-3);
 float2 halfWalk = float2(dot(ray, across), dot(ray, along)) * inv * depth * (rn < 0.0 ? 0.5 : -0.5);
-float2 fw = fwidth(UV);
+// The picture, as against the shadow maps and the traced rays: those see the whole deck in the masked material alone.
+bool picture = !GetShadowReplaceState() && !GetRayTracingQualitySwitch();
+// A pixel's footprint on the deck, metres. In the picture it is worked out from the view: the engine draws a small Nanite triangle in a compute shader, where fwidth is nothing.
+float2 fw = 0.0;
+if (picture)
+{
+    float ahead = max(dot(Away, ResolvedView.ViewForward), 1.0);
+    float3 d = Away / ahead;
+    float over = dot(d, up);
+    over = over < 0.0 ? min(over, -1e-3) : max(over, 1e-3);
+    float3 rightward = ResolvedView.ViewRight - d * (dot(ResolvedView.ViewRight, up) / over);
+    float3 upward = ResolvedView.ViewUp - d * (dot(ResolvedView.ViewUp, up) / over);
+    fw = 1.4 * 0.02 * ahead / (ResolvedView.ViewToClip[1][1] * ResolvedView.ViewSizeAndInvSize.y)
+        * float2(length(float2(dot(rightward, across), dot(upward, across))), length(float2(dot(rightward, along), dot(upward, along))));
+}
+else
+{
+    fw = fwidth(UV);
+}
 float2 top = float2(B.Cover(UV.x, pitch.x, bar.x, fw.x), B.Cover(UV.y, pitch.y, bar.y, fw.y));
 float2 band = min(pitch, bar + 2.0 * abs(halfWalk));
 float2 blocked = float2(B.Cover(UV.x + halfWalk.x, pitch.x, band.x, fw.x), B.Cover(UV.y + halfWalk.y, pitch.y, band.y, fw.y));
@@ -3290,72 +3370,96 @@ float3 wallN = normalize(-sign(dot(ray, across) + 1e-6) * across * max(blocked.x
 Normal = normalize(lerp(face, wallN, wall * 0.7));
 float far = smoothstep(0.3, 1.0, max(fw.x / pitch.x, fw.y / pitch.y));
 Roughness = max(lerp(0.45, 0.22, Wet), lerp(0.0, 0.6, far));
-// The coverage dithered in time: a per-pixel, per-frame threshold the temporal upscaler (DLSS or TSR) averages back to
-// the deck's opacity; the mask keeps the pixel where the coverage passes it (clip value 0.5).
-float dither = InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8);
 // From afar some sky comes through where one looks at the deck squarely: the bars' sides are bright zinc, not a wall. Seen flat, as
 // the driver sees the foot of the loop, the bars close it and it is a floor (0.92; until then it dissolved right where the road runs into it). The grating begins where the deck
 // already leans sixteen degrees: from the road its foot is seen at a third of the square look and more, so the bars close from there on (0.93).
-Coverage = lerp(min(solid, lerp(1.0, 0.86, far)), 1.0, smoothstep(0.75, 0.45, abs(rn))) + 0.5 - dither;
+float share = lerp(min(solid, lerp(1.0, 0.86, far)), 1.0, smoothstep(0.75, 0.45, abs(rn)));
+float steel = smoothstep(0.965, 0.998, share);     // what is certainly steel; the rest a pixel sees through
+float open = smoothstep(0.35, 0.45, abs(rn));      // 0 on the floor the bars have closed to, some way inside its edge
+Coverage = COVERAGE;
+// The light from all round comes to the veil out of the engine's coarse volume, which knows nothing of the shade the deck and its beams give their own undersides, and to the masked steel by traced rays, which do.
+// Measured against each other by the way a face looks (up 1, down -1), this shade brings the two to one tone; without it a line ran over the deck where the bars close.
+Shade = lerp(0.36, 0.95, rn < 0.0 ? smoothstep(-1.0, 0.6, face.z) : smoothstep(0.0, 0.8, face.z));
 // It is laid in panels of two metres, each a little lighter or darker than the next, with a dark joint between them: closed at the foot it was one blank plate (0.93).
 float panel = lerp(0.86, 1.06, frac(sin(floor(UV.y / 2.0) * 12.99) * 43758.5)) * (1.0 - 0.55 * B.Cover(UV.y, 2.0, 0.045, fw.y));
 // The Godot shader's steel is sRGB (0.62, 0.63, 0.64): linear here.
 return float3(0.342, 0.354, 0.367) * panel * lerp(1.0, 0.6, wall) * lerp(1.0, 0.72, Wet);'''
 
 
+def grating_surface(name, coverage, **props):
+    """GRATING_HLSL on a material, its Coverage by the expression given; returns the material and the node. One that is there already is emptied and filled again (dress.py's step steel makes both on every run)."""
+    path = f"{GAME}/Materials/{name}"
+    if eal.does_asset_exist(path):
+        m = eal.load_asset(path)
+        for _ in range(12):              # one call leaves some of the nodes behind
+            mel.delete_all_material_expressions(m)
+            if mel.get_num_material_expressions(m) == 0:
+                break
+        else:
+            raise RuntimeError(f"the material {path} could not be emptied")
+    else:
+        m = asset_tools.create_asset(name, f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    for key, value in {"two_sided": True, "tangent_space_normal": False, **props}.items():
+        m.set_editor_property(key, value)
+    wet = node(m, unreal.MaterialExpressionCollectionParameter, -900, 100, collection=WEATHER["collection"] or eal.load_asset(f"{GAME}/Materials/MPC_Weather"), parameter_name="Wetness")
+    custom = custom_node(m, GRATING_HLSL.replace("COVERAGE", coverage), [
+        ("UV", node(m, unreal.MaterialExpressionTextureCoordinate, -900, -300)), ("Up", node(m, unreal.MaterialExpressionVertexNormalWS, -900, -200)),
+        ("Across", node(m, unreal.MaterialExpressionVertexTangentWS, -900, -100)), ("ToEye", node(m, unreal.MaterialExpressionCameraVectorWS, -900, 0)), ("Wet", wet),
+        ("Away", node(m, unreal.MaterialExpressionWorldPosition, -900, 200, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS))],
+        -400, 0, description="GrudgeLap grating")
+    extra = []
+    for output, kind in (("Normal", unreal.CustomMaterialOutputType.CMOT_FLOAT3), ("Roughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1), ("Coverage", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+                         ("Shade", unreal.CustomMaterialOutputType.CMOT_FLOAT1)):
+        entry = unreal.CustomOutput()
+        entry.set_editor_property("output_name", output)
+        entry.set_editor_property("output_type", kind)
+        extra.append(entry)
+    custom.set_editor_property("additional_outputs", extra)
+    mel.connect_material_property(custom, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(custom, "Normal", unreal.MaterialProperty.MP_NORMAL)
+    mel.connect_material_property(custom, "Roughness", unreal.MaterialProperty.MP_ROUGHNESS)
+    # Old zinc is a dull oxide (0.91): as bare metal the deck mirrored its own dark inside and stood black in the land.
+    mel.connect_material_property(node(m, unreal.MaterialExpressionConstant, -150, 350, r=0.25), "", unreal.MaterialProperty.MP_METALLIC)
+    return m, custom
+
+
 def grating_material():
     """The loop's running surface (0.74), as the Godot game draws it (loop_grating.gdshader, 0.72; ISTERLER P16, the
     owner: a perforated steel deck to see through, as in the original): a galvanised bar grating computed per pixel,
     bearing bars 10 mm thick every 60 mm across, cross bars 6 mm every 102 mm along, the bars' depth closing the deck up
-    at a grazing angle; the export carries the deck as plain white (its material is Godot's shader). Masked here: the
-    coverage, box-filtered over the pixel's footprint, is dithered in time and resolved by DLSS or TSR into a veil of
-    the deck's opacity, so the deck still writes depth and casts its ladder of shadows in the ray tracing. UV.x is
-    metres across the deck, UV.y metres along it (WorldBuilder.BuildLoopDeck)."""
-    m = asset_tools.create_asset("M_LoopGrating", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
-    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
-    m.set_editor_property("two_sided", True)
-    m.set_editor_property("tangent_space_normal", False)
-    custom = mel.create_material_expression(m, unreal.MaterialExpressionCustom, -400, 0)
-    custom.set_editor_property("code", GRATING_HLSL)
-    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    custom.set_editor_property("description", "GrudgeLap grating")
-
-    def custom_input(name):
-        entry = unreal.CustomInput()
-        entry.set_editor_property("input_name", name)
-        return entry
-
-    def custom_output(name, kind):
-        entry = unreal.CustomOutput()
-        entry.set_editor_property("output_name", name)
-        entry.set_editor_property("output_type", kind)
-        return entry
-
-    names = ["UV", "Up", "Across", "ToEye", "Wet"]
-    custom.set_editor_property("inputs", [custom_input(n) for n in names])
-    custom.set_editor_property("additional_outputs", [custom_output("Normal", unreal.CustomMaterialOutputType.CMOT_FLOAT3),
-                                                      custom_output("Roughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
-                                                      custom_output("Coverage", unreal.CustomMaterialOutputType.CMOT_FLOAT1)])
-    uv = mel.create_material_expression(m, unreal.MaterialExpressionTextureCoordinate, -900, -300)
-    up = mel.create_material_expression(m, unreal.MaterialExpressionVertexNormalWS, -900, -200)
-    across = mel.create_material_expression(m, unreal.MaterialExpressionVertexTangentWS, -900, -100)
-    eye = mel.create_material_expression(m, unreal.MaterialExpressionCameraVectorWS, -900, 0)
-    if WEATHER["collection"] is not None:
-        wet = mel.create_material_expression(m, unreal.MaterialExpressionCollectionParameter, -900, 100)
-        wet.set_editor_property("collection", WEATHER["collection"])
-        wet.set_editor_property("parameter_name", "Wetness")
-    else:
-        wet = mel.create_material_expression(m, unreal.MaterialExpressionConstant, -900, 100)
-    for node, pin in ((uv, "UV"), (up, "Up"), (across, "Across"), (eye, "ToEye"), (wet, "Wet")):
-        mel.connect_material_expressions(node, "", custom, pin)
-    m.set_editor_property("opacity_mask_clip_value", 0.5)
-    mel.connect_material_property(custom, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    mel.connect_material_property(custom, "Normal", unreal.MaterialProperty.MP_NORMAL)
-    mel.connect_material_property(custom, "Roughness", unreal.MaterialProperty.MP_ROUGHNESS)
+    at a grazing angle; the export carries the deck as plain white (its material is Godot's shader). UV.x is metres
+    across the deck, UV.y metres along it (WorldBuilder.BuildLoopDeck).
+    This is the masked half: the deck whole for its shadows and for the traced rays, and in the picture what is certainly
+    steel, a near bar's face and the floor the bars close to at a flat look, with its depth and its motion (the veil lies
+    over all but that floor). Holes dithered in time instead, for the upscaler to average, stayed a coarse noise:
+    neighbouring pixels differed by a third."""
+    m, custom = grating_surface("M_LoopGrating",
+                                "picture ? (steel > 0.0 ? steel + 0.5 - frac(InterleavedGradientNoise(Parameters.SvPosition.xy, 0) + 0.618034 * (View.StateFrameIndex % 64)) : 0.0)"
+                                " : share + 0.5 - InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8)",
+                                blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=0.5)
     mel.connect_material_property(custom, "Coverage", unreal.MaterialProperty.MP_OPACITY_MASK)
-    metallic = mel.create_material_expression(m, unreal.MaterialExpressionConstant, -150, 350)
-    metallic.set_editor_property("r", 0.25)   # old zinc is a dull oxide (0.91; as bare metal the deck mirrored its own dark inside and stood black in the land)
-    mel.connect_material_property(metallic, "", unreal.MaterialProperty.MP_METALLIC)
+    mel.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_NANITE)
+    mel.recompile_material(m)
+    eal.save_loaded_asset(m)
+    return m
+
+
+def grating_veil():
+    """The translucent half of the loop's running surface, on a second, plain mesh in the same place (built.py, grating): the steel's exact share of every pixel. No dither, so nothing to
+    average: an even gauze from afar, bars with soft edges near by. On the closed floor it gives way to the masked half by a plain blend, for the two are not lit quite alike. Its vertices
+    lie a two-thousandth of their distance nearer the eye, on the same lines of sight: it stands in the picture where the masked half stands, and before it. Where the floor is closed for
+    good they lie as much farther off: there the floor hides it and nothing is shaded in vain.
+    It stays out of the front layer of the translucent things: that one gets reflections of its own by traced rays, four milliseconds of them inside the loop, which this dull steel does not
+    show. The sun's shadow on it is the traced one: read once from the map, the light that falls through the far side of the loop lay on the near one in streaks."""
+    m, custom = grating_surface("M_LoopVeil", "share * open", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT,
+                                translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING, translucent_directional_light_shadow_quality=1.0,
+                                allow_front_layer_translucency=False)
+    mel.connect_material_property(custom, "Coverage", unreal.MaterialProperty.MP_OPACITY)
+    mel.connect_material_property(custom, "Shade", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+    nearer = custom_node(m, "return Away * 0.0005 * lerp(1.0, -1.0, smoothstep(0.22, 0.32, abs(dot(normalize(Away), normalize(Up)))));", [
+        ("Away", node(m, unreal.MaterialExpressionWorldPosition, -900, 500, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS)),
+        ("Up", node(m, unreal.MaterialExpressionVertexNormalWS, -900, 600))], -400, 500, description="GrudgeLap veil")
+    mel.connect_material_property(nearer, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
     return m

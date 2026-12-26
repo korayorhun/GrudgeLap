@@ -130,6 +130,23 @@ FGlpWorldSound::FBankPtr FGlpWorldSound::LoadBank(const FString& Directory)
 		Take(FString::Printf(TEXT("traffic/idle%d.wav"), Cars + i), Set->Idles[i]);
 		Take(FString::Printf(TEXT("traffic/air%d.wav"), Cars + i), Set->Airs[i]);
 	}
+	Take(TEXT("crash/fire-roar.wav"), Set->Roar);
+	Take(TEXT("crash/fire-crackle.wav"), Set->Crackle);
+	Take(TEXT("crash/scrape-road.wav"), Set->Steel);
+	Take(TEXT("crash/scrape-earth.wav"), Set->Earth);
+	Take(TEXT("crash/steam.wav"), Set->Hiss);
+	Take(TEXT("crash/glass-screen.wav"), Set->Screen);
+	auto Several = [&Take](const TCHAR* Name, TArrayView<FTake> Into)
+	{
+		for (int32 i = 0; i < Into.Num(); i++)
+		{
+			Take(FString::Printf(TEXT("crash/%s%d.wav"), Name, i + 1), Into[i]);
+		}
+	};
+	Several(TEXT("blaze"), Set->Blazes);
+	Several(TEXT("glass-pane"), Set->Panes);
+	Several(TEXT("glass-bit"), Set->Crumbs);
+	Several(TEXT("part"), Set->Parts);
 	UE_LOG(LogGlpWorldSound, Log, TEXT("the world's recordings read in %.0f ms"), (FPlatformTime::Seconds() - From) * 1000.0);
 	return Set;
 }

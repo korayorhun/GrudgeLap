@@ -5,8 +5,9 @@ Usage: blender --background --factory-startup --python rural_cow.py -- <model.gl
 
 The model has 4 900 triangles: its surface is subdivided twice, so that back, legs and muzzle are round against the sky. A mesh carries two poses:
 its points are the grazing cow's, the neck bent down from the withers until the muzzle is in the grass; TEXCOORD_1..3 hold the way to the cow with her head up
-(dx, dy), (dz, nx), (ny, nz), metres and that pose's normal, which built.py's cow material blends by the game's word. Coats: red and white as painted, a dark
-one, a light fawn one, the last two mirrored. Metres, y up, z south, the nose along +x."""
+(dx, dy), (dz, nx), (ny, nz), metres and that pose's normal, which built.py's cow material blends by the game's word. Three meshes, each with its own bend of
+the neck and size, are named after three coats: red and white as painted, a dark one, a light fawn one, the last two mirrored. The herd wears more than these:
+rural_coats.py paints them. Metres, y up, z south, the nose along +x."""
 import math
 import os
 import sys
@@ -16,6 +17,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glb
+import rural_coats
 
 LENGTH = 2.75     # muzzle to tail, metres
 
@@ -182,6 +184,8 @@ def main():
         writer.save(os.path.join(folder, f"cow_{coat.lower()}.glb"))
         head = low[:, 0] > np.percentile(low[:, 0], 85)
         print(f"[cow] {coat}: {len(own)} points, {len(order)} triangles, muzzle {low[head, 1].min():.3f} m up grazing, {high[high[:, 0] > 1.1 * scale, 1].min():.2f} m head up")
+    for name, coat in rural_coats.paint(base, *rural_coats.finished(out)).items():
+        save(os.path.join(textures, f"cow_{name}_BC.jpg"), coat)
 
 
 main()

@@ -9,6 +9,7 @@ import os
 import unreal
 
 import cars
+import heavy
 import stale
 import ue
 from ue import SAMPLER, SOURCES, eal, log, mel, scene
@@ -31,7 +32,29 @@ float2 at0 = float2(fmod(first, 8.0), floor(first * cell)) * cell, at1 = float2(
 // How the gas moved across the picture, metres a second, as a share of the picture between two of them: each picture is carried towards the moment and the two are mixed.
 float4 c0 = Texture2DSampleGrad(Turn, TurnSampler, at0 + clamp(v0, 0.006, 0.994) * cell, dx, dy), c1 = Texture2DSampleGrad(Turn, TurnSampler, at1 + clamp(v1, 0.006, 0.994) * cell, dx, dy);
 float2 way0 = (c0.xy * 2.0 - 1.004) * Motion / float2(Wide, -Tall) / Rate / r0, way1 = (c1.xy * 2.0 - 1.004) * Motion / float2(Wide, -Tall) / Rate / r1;
-float2 u0 = clamp(v0 - way0 * f, 0.004, 0.996), u1 = clamp(v1 + way1 * (1.0 - f), 0.004, 0.996);
+// A flame has tongues finer than the simulation's cells; without them the ball before the driver's eyes was wax. A square of noise (crash_sheets.py, flames) goes along with the gas, two copies
+// of it in turn, each for a fifth of a second: in the long run the flow would pull it to threads. Fine: the card's width and height in metres, and how much of the noise shows.
+// Frame.y: by its sign whether the picture is mirrored, by its size how much of the cloud has come, or is left.
+float tongues = 1.0, torn = 0.5, uneven = 0.5, thick = min(abs(Frame.y), 1.0);
+float2 bend = 0.0;
+if (Fine.z > 0.0)
+{
+	float lives = max(round(n / Rate * 5.0), 1.0), life = Frame.x / n * lives;
+	float2 age = float2(frac(life), frac(life + 0.5)) - 0.5, which = fmod(floor(float2(life, life + 0.5)), lives);
+	float other = abs(age.x) * 2.0;
+	const float2 grain = float2(0.988, -0.618);      // once in 1.28 m, drawn out upwards
+	float2 metres = from_foot * Fine.xy, flow = (c0.xy * 2.0 - 1.004) * Motion * Fine.y / Tall * n / Rate / lives;
+	float2 px = ddx(metres) * grain, py = ddy(metres) * grain, start = Begins * float2(3.71, 5.23);
+	float3 w0 = Texture2DSampleGrad(Flames, FlamesSampler, (metres - flow * age.x) * grain + start + which.x * float2(0.39, 0.61), px, py).rgb;
+	float3 w1 = Texture2DSampleGrad(Flames, FlamesSampler, (metres - flow * age.y) * grain + start + which.y * float2(0.39, 0.61) + 0.37, px, py).rgb;
+	float3 wisp = lerp(w0, w1, other);
+	float bright = saturate(0.5 + (wisp.b - 0.5) / length(float2(other, 1.0 - other)));      // two noises mixed are greyer than one
+	torn = bright;
+	uneven = saturate(0.5 + 1.5 * (wisp.r - 0.5) + 0.15 * (wisp.b - 0.5));
+	tongues = pow(0.08 + 2.6 * pow(bright, 1.7), Fine.z);
+	bend = (wisp.rg - 0.5) * float2(0.096, -0.096) / Fine.xy;
+}
+float2 u0 = clamp(v0 + bend / r0 - way0 * f, 0.004, 0.996), u1 = clamp(v1 + bend / r1 + way1 * (1.0 - f), 0.004, 0.996);
 float4 a0 = Texture2DSampleGrad(Seen, SeenSampler, at0 + u0 * cell, dx, dy), a1 = Texture2DSampleGrad(Seen, SeenSampler, at1 + u1 * cell, dx, dy);
 float4 b = lerp(Texture2DSampleGrad(Lit, LitSampler, at0 + u0 * cell, dx, dy), Texture2DSampleGrad(Lit, LitSampler, at1 + u1 * cell, dx, dy), f);
 float2 c = lerp(Texture2DSampleGrad(Turn, TurnSampler, at0 + u0 * cell, dx, dy).zw, Texture2DSampleGrad(Turn, TurnSampler, at1 + u1 * cell, dx, dy).zw, f);
@@ -43,7 +66,7 @@ float2 red = float2(a0.g, a1.g);
 red *= red;
 red *= red * Glow;
 float2 ratio = float2(a0.b, a1.b) * 0.5;
-float3 glow = lerp(red.x * float3(1.0, ratio.x, saturate(ratio.x - 0.16) * 0.42), red.y * float3(1.0, ratio.y, saturate(ratio.y - 0.16) * 0.42), f) * Heat;
+float3 glow = lerp(red.x * float3(1.0, ratio.x, saturate(ratio.x - 0.16) * 0.42), red.y * float3(1.0, ratio.y, saturate(ratio.y - 0.16) * 0.42), f) * Heat * tongues * thick;
 // The sun's share by the side it comes from, the sky's and the land's from all of them. b: from the right, left, above, below; c: from behind, from the eye's side.
 float3 s = Towards * Towards;
 float sun = (Towards.x > 0.0 ? b.x : b.y) * s.x + (Towards.y > 0.0 ? b.z : b.w) * s.y + (Towards.z > 0.0 ? c.y : c.x) * s.z;
@@ -51,15 +74,31 @@ float around = (b.x + b.y + c.x + c.y) * 0.5;
 float3 light = Sun.rgb * 0.53 * sun + (Sky.rgb * (b.z + around) + Ground.rgb * (b.w + around)) * 0.177;
 light += Fire.rgb * Flame * (b.w * 0.55 + around * 0.22);
 light *= Light * Tint;
+// A fire that comes or goes grows thicker or thinner: a whole shape dimmed evenly was a pane of blue glass. It goes unevenly, by the noise's broad part (its fine one left black lace in the air),
+// and its soot has ragged rims. Where that is thin it is grey-brown before the sky, which without light of its own it only made a darker blue. Dust, steam and the many thin puffs of smoke dim
+// evenly: thinned like this a puff of dust stood solid to its last moment.
+float left = cover * thick;
+if (Fine.z > 0.0)
+{
+	left = 1.0 - pow(1.0 - 0.985 * cover, thick * pow(2.0 * uneven + 0.04, 0.8 * (1.0 - thick)));
+	left *= saturate((left - (0.05 + 0.22 * (1.0 - torn)) * thick) / 0.30);
+	light += (Sky.rgb * 0.5 + Sun.rgb * 0.15) * float3(1.0, 0.9, 0.76) * cover * (1.0 - left);
+}
+light *= left / max(cover, 0.02);
 // Soft where it meets the ground or the car, and gone before it touches the eye.
-float whole = Alpha * saturate((Behind - Depth) / Soft) * saturate((Depth - 45.0) / 90.0);
-Cover = saturate(cover * whole);
+float whole = Alpha * saturate((Behind - Depth) / Soft) * saturate((Depth - 45.0) / (90.0 - 45.0 * Fine.z));
+// The flames' foot runs out raggedly: the picture's lower border was a ruler laid on the bonnet.
+whole *= Fine.z > 0.0 ? smoothstep(0.0, 0.08, from_foot.y - 0.07 * (1.0 - torn)) : 1.0;
+Cover = saturate(left * whole);
 // Film before a flame: it gives way first (by night the light is a thousand times too strong), then its layers fill up one after the other, the red one first: that is why a flame's middle is
 // yellow on a photograph and its edges red, where the engine's own curve would bleach both to peach. Each layer sees a little of its neighbour's light. Sun.a: the picture's white.
 // A flame thinner than the daylight behind it is not seen at all: without that step every rim laid a violet veil over the blue sky and a pink one over the clouds.
 float3 seen = glow / Sun.a;
 float most = max(seen.r, max(seen.g, seen.b)), faint = most * most;
 seen *= faint / (faint + 0.05);
+most = max(seen.r, max(seen.g, seen.b));
+// Where the finer flames are drawn the film is harder: dark between the tongues, bright in them.
+seen *= pow(max(most, 1e-4), 0.3 * Fine.z);
 most = max(seen.r, max(seen.g, seen.b));
 seen *= most > 1e-3 ? log(1.0 + most) / most : 1.0;
 seen = float3(seen.r, seen.g + 0.02 * seen.r, seen.b + 0.05 * seen.g);
@@ -120,7 +159,7 @@ float4 t = Texture2DSampleGrad(Web, WebSampler, at, dx, dy);
 float crushed = t.b;
 // Red falls to nothing 2.5 mm beside a crack: near by a line of a millimetre is drawn from it, over the pixel's own width; where a pixel is wider than that, what the picture has on the average.
 float pixel = max(850.0 * (length(dx) + length(dy)), 0.05), off_mm = (1.0 - t.r) * 2.5;
-float crack = lerp(min(saturate((0.50 + 0.5 * pixel - off_mm) / pixel), 1.0 / pixel), t.r * 0.40, smoothstep(1.0, 2.2, pixel));
+float crack = lerp(min(saturate((0.15 + 0.5 * pixel - off_mm) / pixel), 1.0 / pixel), t.r * 0.40, smoothstep(2.5, 5.0, pixel));
 // The way it runs, from twice its angle in the pane, whose upper edge lies back; and how much light this stretch throws.
 float2 twice = t.ga * 2.0 - 1.004;
 crack *= saturate(length(twice) * 1.6);
@@ -128,12 +167,19 @@ float level = saturate(0.5 + 0.5 * twice.x / max(length(twice), 1e-3));
 float3 along = float3(sqrt(level), (twice.y < 0.0 ? 1.0 : -1.0) * sqrt(1.0 - level) * float2(0.86, 0.51));
 float across = dot(along, normalize(normalize(Eye) + normalize(Towards)));
 float glint = pow(saturate(1.0 - across * across), 5.0);
+crack *= lerp(0.35, 1.0, saturate(0.6 * level * level + glint));      // cords of one width and one white: most of a crack is a faint line
+// Not on the pane's rim, which stands across it: there every ray ended in a white tooth on the dashboard.
+float3 face = cross(ddx(Local), ddy(Local));
+float flat_on = smoothstep(0.35, 0.60, abs(dot(face, float3(0.0, -0.51, 0.86))) / max(length(face), 1e-9));
+crack *= flat_on;
+crushed *= flat_on;
 float3 light = Sky.rgb * (0.42 + 0.28 * level) + Sun.rgb * (0.20 + 0.24 * glint) + Fire.rgb * (0.02 + 0.06 * level);
 light = lerp(light, Sky.rgb * 0.75 + Sun.rgb * 0.26, saturate(crushed * 1.3));
 Cover = saturate(crack * 0.90 + crushed * 0.80);
 return light;"""
 
-SPARK_HLSL = """// A spark's streak: bright along its middle, thinning out towards its tail.
+SPARK_HLSL = """// A spark's streak: bright along its middle, thinning out towards its tail. Drawn after the picture's blur, where nothing is hidden by itself: it looks whether something stands before it.
+if (Far > Behind + 3.0) return 0;
 float across = saturate(1.0 - abs(UV.x * 2.0 - 1.0));
 float along = smoothstep(0.0, 0.15, UV.y) * smoothstep(0.0, 0.5, 1.0 - UV.y);
 float3 made = Colour * across * along * 1.6;
@@ -193,9 +239,10 @@ def sheets(mpc):
         return
     m = ue.new_material("Crash", "M_CrashSheet", blend_mode=unreal.BlendMode.BLEND_ALPHA_COMPOSITE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
     first = next(iter(found.values()))[1]
-    frame, tint, sun = carried(m, "Frame", 0, -1200, 0), carried(m, "Tint", 4, -1200, 200), carried(m, "Towards", 8, -1200, 400)
-    inputs = {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, -300), "Frame": frame, "Alpha": (frame, "B"), "Heat": (frame, "A"), "Tint": tint, "Soft": (tint, "A"), "Towards": sun, "Flame": (sun, "A"),
+    frame, tint, sun, fine = carried(m, "Frame", 0, -1200, 0), carried(m, "Tint", 4, -1200, 200), carried(m, "Towards", 8, -1200, 400), carried(m, "Fine", 12, -1200, 600)
+    inputs = {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, -300), "Frame": frame, "Alpha": (frame, "B"), "Heat": (frame, "A"), "Tint": tint, "Soft": (tint, "A"), "Towards": sun, "Flame": (sun, "A"), "Fine": fine, "Begins": (fine, "A"),
               "Seen": picture(m, "Seen", first[0], -900, 600), "Lit": picture(m, "Lit", first[1], -900, 800), "Turn": picture(m, "Turn", first[2], -900, 1000),
+              "Flames": picture(m, "Flames", number_texture("flames", os.path.join(FOLDER, "flames.png")), -900, 1100),
               "Behind": scene.node(m, unreal.MaterialExpressionSceneDepth, -900, -200), "Depth": scene.node(m, unreal.MaterialExpressionPixelDepth, -900, -100)}
     for i, (name, value) in enumerate((("Pictures", 64.0), ("Rate", 30.0), ("Wide", 3.0), ("Tall", 3.0), ("Light", 1.0), ("Glow", 60000.0), ("Motion", 12.0), ("Narrow", 1.0))):
         inputs[name] = ue.scalar(m, name, value, -900, 1200 + 80 * i)
@@ -249,9 +296,11 @@ def small_things(mpc):
     made = ue.custom(m, CRACK_HLSL, {"Local": scene.node(m, unreal.MaterialExpressionLocalPosition, -900, 0), "Hit": ue.vector(m, "Hit", (0.0, -90.0, 40.0, 0.0), -900, 150), "Web": ue.texture_object(m, web, "linear", -900, 300),
                                      "Sun": sun, "Sky": sky, "Fire": fire, "Towards": towards, "Eye": eye}, {"Cover": 1}, description="GrudgeLap cracks")
     ue.finish(m, usages=(), emissive=made, opacity=(made, "Cover"))
-    m = ue.new_material("Crash", "M_CrashSpark", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
+    m = ue.new_material("Crash", "M_CrashSpark", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True,
+                        translucency_pass=unreal.MaterialTranslucencyPass.MTP_AFTER_MOTION_BLUR)
     made = ue.custom(m, SPARK_HLSL, {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, 0), "Colour": scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -900, 150, data_index=0),
-                                     "Sun": told(m, mpc, "Sun", -900, 300)}, {}, description="GrudgeLap spark")
+                                     "Sun": told(m, mpc, "Sun", -900, 300), "Behind": scene.node(m, unreal.MaterialExpressionSceneDepth, -900, 450),
+                                     "Far": scene.node(m, unreal.MaterialExpressionPixelDepth, -900, 550)}, {}, description="GrudgeLap spark")
     ue.finish(m, usages=("instances",), emissive=made)
     m = ue.new_material("Crash", "M_CrashBit", two_sided=True)
     ue.finish(m, usages=("instances",), base=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -500, 0, data_index=0), roughness=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData, -500, 200, data_index=3))
@@ -294,15 +343,16 @@ def file(path, innards):
 
 
 def bodies():
-    """The tags by which the game finds a car's crash file and the actors it stands in for."""
+    """The tags by which the game finds a car's crash file (a truck's, a bus's) and the actors it stands in for."""
     placed = [a for a in ue.actor_sub.get_all_level_actors() if a is not None]
     innards = innards_paint()
-    for index, key in enumerate(cars.KEYS):
+    wanted = [(key, "GLP.Car" + (str(index) if index else ""), os.path.join(SOURCES, "Cars", f"car_{key}.glb")) for index, key in enumerate(cars.KEYS)]
+    wanted += [(key, tag, os.path.join(SOURCES, "Heavy", f"{key}.glb")) for key, tag in heavy.TAGS.items()]
+    for key, tag, model in wanted:
         path = os.path.join(FOLDER, f"crash_{key}.glb")
-        car = next((a for a in placed if a.actor_has_tag("GLP.Car" + (str(index) if index else ""))), None)
+        car = next((a for a in placed if a.actor_has_tag(tag)), None)
         if car is None or not os.path.exists(path) or key not in os.environ.get("GLP_CRASH_CARS", key).split(","):      # GLP_CRASH_CARS=hothatch,v8: only these, while one works on them
             continue
-        model = os.path.join(SOURCES, "Cars", f"car_{key}.glb")
         if os.path.exists(model) and os.path.getmtime(model) > os.path.getmtime(path):
             unreal.log_warning(f"crash: {key}: the car was made anew after its crash file; run crash_prepare.py {key}, or it changes its looks with the first dent")
         made = file(path, innards)

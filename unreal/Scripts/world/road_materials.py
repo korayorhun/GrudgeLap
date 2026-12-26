@@ -166,7 +166,7 @@ STONE_HLSL = """// A loose stone: the mesh's own colour on the skin's grain, eac
 float3 c = Skin * Vertex * (1.25 + 0.55 * Chance);
 float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
 c = lerp(c, grey * float3(1.14, 0.98, 0.84), 0.15);
-c = lerp(c, float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * saturate(Up.z)) * float3(0.89, 0.70, 0.39) * Tint;
+c = lerp(c, float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * saturate(Up.z)) * float3(0.89, 0.70, 0.39) * (1.0 + 0.9 * Chance) * Tint;
 Roughness = lerp(0.95, 0.45, Wetness);
 return c * lerp(1.0, 0.55, Wetness);"""
 

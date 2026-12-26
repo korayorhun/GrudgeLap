@@ -224,8 +224,9 @@ def staple(m, rng, x, y, r):
     tube(m, "W_Rural_Rust", curve(p, count=9), 0.0019, 5, (0.45, 0.36, 0.33), caps=False, tag="staple")
 
 
-def wood_post(m, rng, height=1.42, r=(0.072, 0.058), tone=SILVER, lean=0.0, crook=0.04, bark=0.0, checks=4, flat=None, top="saw", x=0.0, staples=True, sides=22, lumps=0.08):
-    """A wooden post whose face towards -z touches the wires' plane: the wires are stapled to it."""
+def wood_post(m, rng, height=1.42, r=(0.072, 0.058), tone=SILVER, lean=0.0, crook=0.01, bark=0.0, checks=4, flat=None, top="saw", x=0.0, staples=True, sides=22, lumps=0.08):
+    """A wooden post whose face towards -z touches the wires' plane: the wires are stapled to it. An old post leans, along the fence or it
+    would leave its wires, but it does not bend: over a post's length a crook of two centimetres already reads as a curved pole."""
     hs = np.array([-0.18, 0.1, 0.4, 0.75, 1.1, height])
     wob = crook * np.array([0, rng.normal(0, 0.3), rng.normal(0, 0.7), rng.normal(0, 1), rng.normal(0, 0.8), rng.normal(0, 0.6)])
     f = (hs + 0.18) / (height + 0.18)
@@ -346,7 +347,7 @@ def wire_panel(name, seed, build):
 
 
 def wire_1(m, rng):
-    wood_post(m, rng, 1.46, (0.078, 0.060), SILVER, lean=2.5, crook=0.05, checks=4)
+    wood_post(m, rng, 1.46, (0.078, 0.060), SILVER, lean=2.5, checks=4)
     wires(m, rng, (0.02, 0.05, 0.03, 0.02)); foot_grass(m, rng, 0, 0.08, 90)
 
 
@@ -357,7 +358,7 @@ def wire_2(m, rng):
 
 
 def wire_3(m, rng):
-    wood_post(m, rng, 1.36, (0.085, 0.066), BROWN, lean=-4, crook=0.09, bark=0.35, checks=3, lumps=0.14, top="chop")
+    wood_post(m, rng, 1.36, (0.085, 0.066), BROWN, lean=-9, bark=0.35, checks=3, lumps=0.14, top="chop")
     wires(m, rng, (0.06, 0.03, 0.02, 0.05)); caught_grass(m, rng, STRANDS[0], 0.3, 2.6, 60, 0.06); foot_grass(m, rng, -0.02, 0.09, 80)
 
 
@@ -369,18 +370,18 @@ def wire_4(m, rng):
 
 def wire_5(m, rng):
     # Split cedar: a wedge of a post.
-    wood_post(m, rng, 1.50, (0.088, 0.070), PALE, lean=1.0, crook=0.03, checks=5, flat=(2.2, 0.25), lumps=0.10)
+    wood_post(m, rng, 1.50, (0.088, 0.070), PALE, lean=1.0, checks=5, flat=(2.2, 0.25), lumps=0.10)
     s = (0.02, 0.03, 0.02, 0.04)
     wires(m, rng, s); dropper(m, rng, 1.05, s); dropper(m, rng, 2.1, s); foot_grass(m, rng, 0, 0.08, 110, 0.16, 0.36)
 
 
 def wire_6(m, rng):
-    wood_post(m, rng, 1.40, (0.060, 0.045), TAN, lean=5, crook=0.07, bark=0.15, checks=3, sides=18)
+    wood_post(m, rng, 1.40, (0.060, 0.045), TAN, lean=6, bark=0.15, checks=3, sides=18)
     wires(m, rng, (0.04, 0.12, 0.05, 0.03)); caught_grass(m, rng, STRANDS[0], 0.2, 2.8, 40, 0.04); foot_grass(m, rng, 0, 0.06, 70)
 
 
 def wire_broken(m, rng):
-    wood_post(m, rng, 1.34, (0.074, 0.058), DARK, lean=17, crook=0.06, checks=5, top="broken", staples=False)
+    wood_post(m, rng, 1.34, (0.074, 0.058), DARK, lean=17, checks=5, top="broken", staples=False)
     # The lowest two still hang from slot to slot; the third droops nearly to the ground; the top one has parted and curled back.
     wires(m, rng, (0.06, 0.22, 0.62, 0), skip=(3,))
     a = np.linspace(0, 1, 60)
@@ -396,8 +397,8 @@ def wire_broken(m, rng):
 
 def wire_end(m, rng):
     # The corner: a stout post, a second one 2.1 m on, a rail between them and the wire that braces them.
-    wood_post(m, rng, 1.62, (0.105, 0.092), BROWN, lean=-1.0, crook=0.02, checks=6, staples=False, sides=28)
-    wood_post(m, rng, 1.50, (0.090, 0.078), SILVER, lean=2.0, crook=0.02, checks=5, staples=False, sides=26, x=2.1)
+    wood_post(m, rng, 1.62, (0.105, 0.092), BROWN, lean=-1.0, checks=6, staples=False, sides=28)
+    wood_post(m, rng, 1.50, (0.090, 0.078), SILVER, lean=2.0, checks=5, staples=False, sides=26, x=2.1)
     log(m, [(0.06, 1.20, 0.10), (1.05, 1.185, 0.095), (2.06, 1.21, 0.095)], 0.052, 0.045, rng, sides=20, checks=2, tone=SILVER)
     for k in (0, np.pi):
         s = np.linspace(0, 1, 170)

@@ -90,9 +90,17 @@ def main():
     put([f"rock_{k}" for k in (1, 2, 4, 5)], where, 0.105 / np.array((0.12, 0.20, 0.16, 0.24)).mean() * rng.uniform(0.55, 1.05, len(where[0])), on_strip=False)
     where = spots(0.05, lambda n: rng.uniform(8.3, 15.0, n))
     put([f"rock_{k}" for k in range(1, 7)], where, rng.uniform(0.7, 1.25, len(where[0])), on_strip=False, clear=8.0)
-    # over the line where the strip dips into the soil, which showed the terrain's one-metre triangles; last, so that all the random numbers before it stay
+    # over the line where the strip dips into the soil, which showed the terrain's one-metre triangles
     where = spots(0.60, lambda n: rng.uniform(2.0, 3.0, n))
     put(patches, where, rng.uniform(0.6, 1.1, len(where[0])), rng.uniform(0.004, 0.012, len(where[0])), on_strip=False)
+    # Pebbles of one to four centimetres along the asphalt's broken edge, thickest right beside it and none on the lanes, and grit between them. road_materials.py lays every patch 14 mm
+    # deeper than it was made; here most of that is taken back, or only their few biggest stones would show. What is added comes after all that is there: the random numbers before it stay.
+    where = spots(4.0, lambda n: np.minimum(rng.exponential(0.24, n) - 0.03, 0.8))
+    put([f"stone_{a}_m" for a in "abcdef"], where, rng.uniform(0.45, 1.35, len(where[0])), 0.001)
+    where = spots(1.0, lambda n: np.minimum(rng.exponential(0.30, n), 0.8))
+    put([f"stone_{a}_l" for a in "abcdef"], where, rng.uniform(0.55, 0.95, len(where[0])), 0.002)
+    where = spots(0.8, lambda n: rng.uniform(0.30, 0.80, n))
+    put(patches, where, rng.uniform(0.75, 1.15, len(where[0])), rng.uniform(-0.012, -0.009, len(where[0])))
 
     how = {"gravel": (70, True), "stone_s": (22, False), "stone_m": (40, True), "stone_l": (60, True), "rock": (220, True)}
     entries, triangles = {}, 0

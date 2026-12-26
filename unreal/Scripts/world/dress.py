@@ -108,7 +108,9 @@ def ground():
 
 # What a scatter class (scatter.py) is drawn with: package, mesh files (the variant number picks one), metres drawn, metres the wind moves it, how it keeps its shape afar,
 # its sun shadow ("map" the shadow maps, "contact" only the short screen-space ones), stiffness, and how far the country's dryness turns its colour (plant.hlsl).
-# broad: four models of cottonwoods serve every place; each tree is wider than its height asks for by up to this share, by its own number, so that no two crowns are one shape.
+# broad: six models of cottonwoods serve every place; each tree is wider than its height asks for by up to this share, by its own number, so that no two crowns are one shape.
+# sheer: sagebrush scatters the light through its many small hairy leaves (plant.hlsl); against the sun it shines silver only with a multiple of what one leaf lets through. brightness takes back
+# what that adds to the bushes with the sun behind the eye.
 # split: the leaves and the wood are two meshes (leaf_wood.py); only the leaves keep their area afar, for the twigs would swell into black slabs.
 PLANTS = {
     "grass_tall": dict(package="Cover", files="meadow_tall_*", wide=True, cull=110, wind=28, preserve="area", shadow="map", stiffness=1.0, dryness=0.55),
@@ -129,18 +131,19 @@ PLANTS = {
     "flower_paintbrush_buckwheat": dict(package="Cover", files="flower_paintbrush_*,flower_buckwheat_*", cull=120, wind=20, preserve="area", shadow="map", stiffness=1.4, dryness=0.0),
     "thatch": dict(package="Cover", files="litter_01_grass", cull=45, preserve="area", shadow="contact", dryness=0.0),
     "litter": dict(package="Cover", files="litter_*", cull=60, preserve="area", shadow="contact", dryness=0.0),
-    "sage": dict(package="Woody", files="woody_sagebrush_*", cull=460, wind=25, preserve="area", shadow="map", stiffness=4.0, dryness=0.15, brightness=0.90, sheer=1.3, afar=0.15),
+    "sage": dict(package="Woody", files="woody_sagebrush_*", cull=460, wind=25, preserve="area", shadow="map", stiffness=4.0, dryness=0.15, brightness=0.76, sheer=4.5, afar=0.15),
     # The sagebrush beyond: patches of 24 and 8 m (sage_patch.py).
-    "sage_afar_dense": dict(package="Woody", files="far_sage_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
-    "sage_afar_open": dict(package="Woody", files="far_sage_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
-    "sage_afar_small_dense": dict(package="Woody", files="far_sage_small_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
-    "sage_afar_small_open": dict(package="Woody", files="far_sage_small_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.90, sheer=1.3, afar=0.55),
-    "rabbitbrush": dict(package="Woody", files="woody_rabbitbrush_*", cull=300, wind=25, preserve="area", shadow="map", stiffness=3.0, dryness=0.15, sheer=1.6, afar=0.25),
+    "sage_afar_dense": dict(package="Woody", files="far_sage_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
+    "sage_afar_open": dict(package="Woody", files="far_sage_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
+    "sage_afar_small_dense": dict(package="Woody", files="far_sage_small_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
+    "sage_afar_small_open": dict(package="Woody", files="far_sage_small_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
+    "rabbitbrush": dict(package="Woody", files="woody_rabbitbrush_*", cull=300, wind=25, preserve="area", shadow="map", stiffness=3.0, dryness=0.15, brightness=0.86, sheer=3.0, afar=0.25),
     "willow": dict(package="Woody", files="woody_willow_*", cull=900, wind=60, preserve="area", shadow="map", stiffness=3.0, dryness=0.0, afar=0.30, ray_traced=True, split=True),
-    # Four of them, as many as scatter.py deals out (COTTONWOODS). The first four, a to d, ended in spires (0.93).
-    "tree_cottonwood": dict(package="Woody", files="woody_cottonwood_[efgh]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, afar=0.30, ray_traced=True, split=True, broad=0.25),
+    # Six of them, as many as scatter.py deals out (COTTONWOODS). Files a to d, which may still lie in the folder, are older crowns that ended in spires.
+    # brightness: in photographs with the sun behind the eye a cottonwood has 0.2 to 0.45 of the light of the sunlit grass beside it; at 1.0 these open crowns come to 0.6.
+    "tree_cottonwood": dict(package="Woody", files="woody_cottonwood_[efghij]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, brightness=0.85, afar=0.10, ray_traced=True, split=True, broad=0.10),
     "tree_aspen": dict(package="Woody", files="woody_aspen_[a-z]", small=("woody_aspen_sapling_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=7.0, dryness=0.0, afar=0.30, ray_traced=True, split=True),
-    "tree_solid": dict(package="Woody", files="woody_cottonwood_[efgh]", instead="woody_aspen_[a-z]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, afar=0.30, ray_traced=True, split=True, broad=0.25),
+    "tree_solid": dict(package="Woody", files="woody_cottonwood_[efghij]", instead="woody_aspen_[a-z]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, brightness=0.85, afar=0.10, ray_traced=True, split=True, broad=0.10),
     # Of the five lodgepole pines only the two full ones: the tall thin three (54 to 99 square metres of needles, a spruce has 280 to 470) stood in the middle distance
     # as poles with separate tufts.
     "tree_conifer": dict(package="Conifer", files="conifer_lodgepole_[de],conifer_spruce_*,conifer_fir_*", small=("conifer_young_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=10.0, dryness=0.0, ray_traced=True, split=True),
@@ -220,7 +223,9 @@ def plant_material(package, name, palette, wind):
         "LeafLight": ue.weather(m, "LeafLight", -900, 640),
     }
     leaf = ue.custom(m, ue.shader("plant.hlsl"), inputs, {"Through": 3, "Roughness": 1, "Occlusion": 1}, description="Plant")
-    outputs = dict(base=(leaf, "return"), subsurface=(leaf, "Through"), roughness=(leaf, "Roughness"), occlusion=(leaf, "Occlusion"), specular=0.25)
+    # A twig of a conifer is a brush of needles turned every way, which spreads the sun's highlight out. The mesh's level sprays would mirror it whole: with the sun ahead they
+    # stand in the crowns as white flecks and the trees look frosted.
+    outputs = dict(base=(leaf, "return"), subsurface=(leaf, "Through"), roughness=(leaf, "Roughness"), occlusion=(leaf, "Occlusion"), specular=0.08 if package == "Conifer" else 0.25)
     if wind:
         outputs["offset"] = sway(m, rgba)
     return ue.finish(m, usages=("nanite", "instances"), **outputs)
@@ -327,8 +332,9 @@ def look():
             settle(light, contact_shadow_length_in_ws=True, contact_shadow_length=14.0, contact_shadow_casting_intensity=0.75)
         elif isinstance(actor, unreal.SkyAtmosphere):
             sky = actor.get_component_by_class(unreal.SkyAtmosphereComponent)
-            # The range stands at its true distance (Grand Teton 13.8 km): the valley's clean air at its true density.
-            settle(sky, ground_albedo=unreal.Color(108, 108, 108, 255), aerial_pespective_view_distance_scale=1.0)
+            # The range stands at its true distance (Grand Teton 13.8 km), the valley 2000 m above the sea, where the air has 0.8 of the density the sky's model gives its ground (0.94): with the
+            # sea's air before them no woods could be as dark, and no rock as grey, as in photographs from the valley.
+            settle(sky, ground_albedo=unreal.Color(108, 108, 108, 255), aerial_pespective_view_distance_scale=0.8)
         elif isinstance(actor, unreal.ExponentialHeightFog):
             settle(actor.get_component_by_class(unreal.ExponentialHeightFogComponent), fog_density=0.0004)
         elif isinstance(actor, unreal.VolumetricCloud):

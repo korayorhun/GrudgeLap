@@ -13,6 +13,9 @@ LEAST = 0.05                       # square metres: anything smaller is a lamp's
 NEAR = 0.012                       # metres from the smooth surface: a pane is no exact polynomial, and a patch left with its old normals would show more than the difference does
 BEND = math.cos(math.radians(25))  # a face more inclined than this towards the surface belongs to the rim
 TERMS = [(i, j) for i in range(5) for j in range(5 - i)]
+SIDEWAYS = 0.6                     # a pane that looks out to the side by more than this is bent one way only, as rolled glass is: a surface of the fourth degree changed the direction of its bend
+                                   # inside the Testarossa's door window, and the straight tubes of a gantry ran through it as snakes
+WHOLE = 0.97                       # unless so much of it does not lie on such a surface: the McLaren's door glass runs on round the corner behind it
 
 
 def pieces(positions, triangles):
@@ -29,15 +32,16 @@ def pieces(positions, triangles):
         label = low
 
 
-def surface(points, weights, way):
-    """The smooth surface through a sheet that looks along way: a function of points that gives how far each lies from it and its normal there. Fourth degree, second for few corners."""
+def surface(points, weights, way, degree=4):
+    """The smooth surface through a sheet that looks along way: a function of points that gives how far each lies from it and its normal there. degree: the highest power; second for
+    few corners."""
     middle = np.average(points, axis=0, weights=weights)
     a = np.cross(way, (0.0, 1.0, 0.0) if abs(way[1]) < 0.9 else (1.0, 0.0, 0.0))
     a /= np.linalg.norm(a)
     b = np.cross(way, a)
     x, y = (points - middle) @ a, (points - middle) @ b
     sx, sy = max(np.abs(x).max(), 1e-3), max(np.abs(y).max(), 1e-3)
-    terms = [q for q in TERMS if len(points) >= 40 or sum(q) < 3]
+    terms = [q for q in TERMS if sum(q) <= degree and (len(points) >= 40 or sum(q) < 3)]
     rows = np.stack([(x / sx) ** i * (y / sy) ** j for i, j in terms], 1) * np.sqrt(weights)[:, None]
     # A little pull towards nothing, more for the higher powers: a narrow or half empty pane would otherwise curl up between its corners.
     pull = np.diag([1e-3 * math.sqrt(weights.sum()) * (i + j) for i, j in terms])
@@ -79,20 +83,23 @@ def smooth(positions, normals, triangles, panes=None):
             left = np.setdiff1d(left, sheet)
             if size[sheet].sum() < LEAST:
                 continue
-            good = sheet
-            for _ in range(5):
-                used, back = np.unique(t[good], return_inverse=True)
-                weight = np.bincount(back.ravel(), np.repeat(size[good], 3), len(used)) + 1e-9
-                # Between the corners too: a pane with three rows of them left a surface of the fourth degree room to wriggle (the McLaren's rear window, 17 degrees off).
-                q = corner[good]
-                between = np.vstack([q.mean(1), (q[:, 0] + q[:, 1]) / 2, (q[:, 1] + q[:, 2]) / 2, (q[:, 2] + q[:, 0]) / 2])
-                at = surface(np.vstack([p[used], between]), np.r_[weight, np.tile(size[good], 4)], way)
-                off, there = at(corner[sheet])
-                flat = np.einsum("ij,ij->i", at(corner[sheet].mean(1))[1], face[sheet])
-                good = sheet[(np.abs(off) < NEAR).all(1) & (flat > BEND)]
-                if size[good].sum() < 0.5 * size[sheet].sum():
+            for degree in (2, 4) if abs(way[0]) > SIDEWAYS else (4,):
+                good = sheet
+                for _ in range(5):
+                    used, back = np.unique(t[good], return_inverse=True)
+                    weight = np.bincount(back.ravel(), np.repeat(size[good], 3), len(used)) + 1e-9
+                    # Between the corners too: a pane with three rows of them left a surface of the fourth degree room to wriggle (the McLaren's rear window, 17 degrees off).
+                    q = corner[good]
+                    between = np.vstack([q.mean(1), (q[:, 0] + q[:, 1]) / 2, (q[:, 1] + q[:, 2]) / 2, (q[:, 2] + q[:, 0]) / 2])
+                    at = surface(np.vstack([p[used], between]), np.r_[weight, np.tile(size[good], 4)], way, degree)
+                    off, there = at(corner[sheet])
+                    flat = np.einsum("ij,ij->i", at(corner[sheet].mean(1))[1], face[sheet])
+                    good = sheet[(np.abs(off) < NEAR).all(1) & (flat > BEND)]
+                    if size[good].sum() < 0.5 * size[sheet].sum():
+                        break
+                share = size[good].sum() / size[sheet].sum()
+                if share > WHOLE:
                     break
-            share = size[good].sum() / size[sheet].sum()
             if share < 0.5:
                 said.append(f"{size[sheet].sum():.2f} m2 left as it is, only {100 * share:.0f} % of it on one surface")
                 continue

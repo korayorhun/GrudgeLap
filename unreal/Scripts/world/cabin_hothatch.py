@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_hatch import *  # noqa: E402,F403
+from cabin_old import Old, pick, smooth_box  # noqa: E402
 from cabin_tuck import tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
@@ -22,7 +23,7 @@ car.material("C_Hard", "plastic_fine", (0.040, 0.041, 0.043), rough=1.08, bump=0
 car.material("C_Small", "plastic_fine", 0.033, rough=0.95, bump=0.35)
 car.material("C_Tunnel", "plastic_fine", 0.032, rough=1.2, bump=0.5)
 car.material("C_Wheel", "leather_wheel", (0.040, 0.041, 0.043), rough=0.98)
-car.material("C_Dimple", "lining_vinyl", (0.040, 0.041, 0.043), rough=1.08, bump=-1.0, specular=0.30, lean=0.40)      # as dull as the leather beside it on the rim
+car.material("C_Dimple", "lining_vinyl", (0.040, 0.041, 0.043), rough=0.66, bump=-1.0, specular=0.50, lean=0.55, sheen=1.30)      # as the leather beside it on the rim (cabin_lib.py, DULL)
 car.material("C_Pad", "leather_fine", (0.042, 0.043, 0.045), rough=1.05)
 car.material("C_Leather", "leather_seat", 0.033)
 car.material("C_ClothDark", "cloth_a", (0.050, 0.051, 0.058))
@@ -454,6 +455,50 @@ def roof():
         car.add("Cabin_Roof", facing(b.sheet(0.02, "C_Pillar"), (-s_, 0, 0)))
 
 
+OUTER = ((-1, (-0.930, 0.110, 0.200), (-0.7601, 0.270, 0.340), 0.0, 0.0), (1, (0.7601, 0.110, 0.200), (0.930, 0.275, 0.340), 0.0045, 0.0045))      # side, the old housing's box, how far the right one stands ahead and up
+
+
+def outer_mirrors():
+    """The GTI's black housings, each on a ribbed rubber gaiter nearly as tall as itself. In the old model both wore the body's paint, and the gaiter was three fat rings."""
+    from car_mirrors import AREA, FLAT, patches
+    was, made = Old(car, low=(-1.0, 0.05, 0.15), high=(1.0, 0.36, 0.40)), []
+    for s_, low, high, ahead, up in OUTER:
+        g = was.part(*was.find(low=np.array(low) - 0.006, high=np.array(high) + 0.006), mat="C_Shell")
+        P = to_gltf(g.P[g.T])
+        n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        area = np.linalg.norm(n, axis=1) / 2
+        n = n / np.maximum(2 * area, 1e-12)[:, None]
+        n = n * np.where(n[:, 2] < 0, -1.0, 1.0)[:, None]
+        # The glass, by car_mirrors.find's own rule, keeps a name it knows: the pane of the road behind is laid over it.
+        at = np.flatnonzero((n[:, 2] > 0.7) & (area > 0))
+        label = patches(P[at])
+        piece = max((at[label == k] for k in np.unique(label)), key=lambda q: area[q].sum())
+        whole = unit((n[piece] * area[piece, None]).sum(0))
+        piece = piece[n[piece] @ whole > FLAT]
+        log(f"outer mirror {'LR'[s_ > 0]}: {len(g.T)} triangles, its glass {area[piece].sum() * 1e4:.0f} cm2 (car_mirrors.py wants {AREA[0] * 1e4:.0f} to {AREA[1] * 1e4:.0f})")
+        glass = np.isin(np.arange(len(g.T)), piece)
+        made += [smooth_box(pick(g, ~glass)), pick(g, glass).of("GLP_WingGlass").aged(0, 0)]
+        # The gaiter: rings from inside the housing's flank to a little behind the black triangle on the door, whose slope the last ones take.
+        a, b = np.array([-0.7760, 0.2100 + ahead, 0.2650 + up]), np.array([-0.6660, 0.2560 + ahead, 0.2655 + up])
+        w = np.linspace(0, 2 * math.pi, 72, endpoint=False)
+        t = np.unique(np.r_[np.linspace(0, 0.13, 5), np.linspace(0.13, 0.80, 109), np.linspace(0.80, 1.0, 9)])
+        fold = np.where((t > 0.13) & (t < 0.80), 0.5 - 0.5 * np.cos((t - 0.13) / 0.67 * 9 * 2 * math.pi), 0.0) ** 1.5
+        rows = []
+        for q, f in zip(t, fold):
+            wide, tall = 0.0400 + 0.0040 * q + 0.0030 * f, 0.0435 + 0.0015 * q + 0.0030 * f
+            c, e = np.cos(w), np.sin(w)
+            y, z = wide * np.sign(c) * np.abs(c) ** 0.80, tall * np.sign(e) * np.abs(e) ** 0.80
+            lean = 0.51 * float(smooth((q - 0.35) / 0.65))
+            rows.append((a + (b - a) * q) + np.stack([lean * z, y, z], 1))
+        tube_ = strip(np.array(rows), closed=True, mat="C_Gaiter")
+        out = tube_.P[tube_.T].mean(1)
+        out = out - (a + (b - a) * np.clip((out[:, :1] - a[0]) / (b[0] - a[0]), 0, 1))
+        N = np.cross(tube_.P[tube_.T[:, 1]] - tube_.P[tube_.T[:, 0]], tube_.P[tube_.T[:, 2]] - tube_.P[tube_.T[:, 0]])
+        tube_ = tube_ if (N * out).sum() > 0 else tube_.flip()
+        made.append(tube_ if s_ < 0 else tube_.mirror(0).shift_uv(0.071, 0.053))
+    car.add("Body_Mirror", Geo.join(made), 0.02)
+
+
 def rear_mirror():
     at = np.array([0.020, 0.100, 0.5540])
     M = frame(at, unit(car.eye - at) * 0.90 + unit((0, -1, 0.02)))
@@ -500,6 +545,13 @@ def rear():
 
 
 car.material("C_Blue", "plain", (0.05, 0.22, 0.55), rough=0.6)
+car.material("C_Shell", "plastic_fine", 0.032, rough=1.12, bump=0.7)
+car.material("C_Gaiter", "rubber", 0.028, rough=1.15, specular=0.20)
+car.looks["GLP_WingGlass"] = {"albedo": np.array([0.80, 0.81, 0.82]), "rough": 0.03, "metal": 1.0, "extras": {"surface": "plain"}}      # car_mirrors.py finds the outer mirrors' glass by this name
+for s_, low_, high_, ahead_, up_ in OUTER:
+    car.drop(material="^GLP_(Paint|Lining)$", low=low_, high=high_)
+    car.drop(material="^GLP_Paint$", low=(min(s_ * 0.780, s_ * 0.660), 0.160, 0.210), high=(max(s_ * 0.780, s_ * 0.660), 0.300, 0.320))
+    car.rules[-1]["triangles"] = 9600                                      # the old gaiter alone, not the door under it
 dash()
 hood_, deep_ = hood(opening(), L, shifted(F, z=0.004), lip=(0.0135, 0.0150, 0.0120), mid=((0.0125, 0.110, -0.004), (0.021, 0.050, 0.0), (0.0140, 0.012, 0.0)), far=((0.004, 0.200, -0.088), (0.022, 0.125, -0.010), (0.0100, 0.030, -0.010)),
                     radii=(0, 0.0035, 0.0100, 0.030, 0), shrink=(0.985, 0.94), outer="C_Module", seed=3)
@@ -511,6 +563,7 @@ car.steering(W, wheel())
 post_ = post()
 car.add("Cabin_Roof", post_ + post_.mirror(0), 0.015)
 rear_mirror()
+outer_mirrors()
 if "stage1" not in sys.argv:
     stack()
     left = door()

@@ -131,7 +131,7 @@ again.
 | F10 | check for updates |
 | F11 | full screen |
 | F12 | screenshot |
-| M (title screen) | open the replay music folder |
+| M (title screen) | open the replay music folder (or drop a song onto the window) |
 
 A gamepad works too: the left stick steers, the right trigger is the throttle and the left the brake, RB / LB
 shift (on the title screen they step through the gearboxes), X is the clutch, A starts, B skips, Y switches
@@ -151,10 +151,12 @@ lap with you; beat it and the new lap becomes the ghost.
 at the end of the credit, as the cabinet did (up and down turn the letter, Enter takes it). The table
 ships with ten names to beat.
 
-**Your own replay music.** Put a file named `replay.ogg` or `replay.wav` into `%LOCALAPPDATA%\GrudgeLap\music\`
-(**M** on the title screen opens the folder) and the instant replay plays it instead of the built-in tune. The game
-itself ships only its own music, so whatever you put there stays on your machine. A tune the Godot version was given
-is still found where that version kept it.
+**Your own replay music.** Drop a song (MP3, M4A, WMA, WAV, FLAC or OGG) onto the title screen and the instant replay
+plays it instead of the built-in tune: the silence before the first note is cut, two minutes are kept, and it is made
+as loud as the game's own. The tune it replaces stays beside it as `replay-before.wav`. **M** on the title screen opens
+the folder (`%LOCALAPPDATA%\GrudgeLap\music\`); a file you put there yourself as `replay.ogg` or `replay.wav` works as
+well. The game itself ships only its own music, so whatever you put there stays on your machine. A tune the Godot
+version was given is still found where that version kept it.
 
 **Weather and light.** Clear daylight by default. Clear, overcast, a wet road, rain or random (a draw for every
 credit); day, sunrise, dusk, night or random. A wet road is dark and mirror-like and takes about a third of the grip:

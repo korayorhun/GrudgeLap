@@ -539,7 +539,7 @@ public sealed class VehicleSim
             // Standing water (0.56): the puddle under the patch, as deep as the weather leaves it; at speed the tyre rides up
             // on it and its grip goes (TireModel.Aquaplaning), and it pushes the water aside (the drag below).
             w.WaterDepth = Puddles is { } puddles && hit.Surface == SurfaceType.Road
-                ? WeatherModel.WaterDepth(Weather, puddles.At(hit.Lateral, hit.Frame.HalfWidth, hit.Frame.Distance))
+                ? WeatherModel.WaterDepth(Weather, puddles.At(hit.Lateral, hit.Frame.HalfWidth, hit.Frame.Distance, hit.SurfaceNormal))
                 : 0f;
             w.Aquaplaning = TireModel.Aquaplaning(vLong, w.WaterDepth);
             w.Friction *= 1f - 0.85f * w.Aquaplaning;

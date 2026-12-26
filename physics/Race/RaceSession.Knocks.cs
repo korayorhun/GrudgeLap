@@ -69,13 +69,22 @@ public sealed partial class RaceSession
             && bodyHit.Height is > -0.5f and < 1.5f && MathF.Abs(bodyHit.Lateral) < bodyHit.Frame.HalfWidth + 1.5f)
         {
             const float kerb = 0.2f;   // the kerb's face stands this far outside the road's edge (WorldBuilder.DeckBox)
-            var over = MathF.Abs(bodyHit.Lateral) + spec.BodyHalfWidth - (bodyHit.Frame.HalfWidth + kerb);
+            var side = MathF.Sign(bodyHit.Lateral);
+            var lateral = Vector2.Normalize(new Vector2(bodyHit.Frame.Lateral.X, bodyHit.Frame.Lateral.Z)) * side;
+            var ahead = Vector2.Normalize(new Vector2(car.Forward.X, car.Forward.Z));
+            // The corner that leads reaches furthest; its share grows with the angle, so that a flank along the rail touches with its middle.
+            var turned = Vector2.Dot(ahead, lateral);
+            var end = turned > 0f ? spec.BodyFront : -spec.BodyRear;
+            var toRail = bodyHit.Frame.HalfWidth + kerb - MathF.Abs(bodyHit.Lateral);
+            var over = spec.BodyHalfWidth * MathF.Sqrt(MathF.Max(0f, 1f - turned * turned)) + end * turned - toRail;
             if (over > 0f)
             {
-                var side = MathF.Sign(bodyHit.Lateral);
-                var lateral = Vector2.Normalize(new Vector2(bodyHit.Frame.Lateral.X, bodyHit.Frame.Lateral.Z)) * side;
-                var at = new Vector2(car.Position.X, car.Position.Z) + lateral * (bodyHit.Frame.HalfWidth + kerb);
-                if (Knock(lateral, over, at, Vector3.Zero, 0f, 1f, Options.ImpactCrashSpeed, KnockKind.Rail, -1, out _, out _))
+                var along = ahead - lateral * turned;
+                var at = new Vector2(car.Position.X, car.Position.Z) + lateral * toRail + along * (end * MathUtil.Clamp01(8f * MathF.Abs(turned)));
+                // The rail begins with the deck, and a car that comes on to it at an angle may already reach far over it: it is moved back over some looks,
+                // not thrown sideways in one. Half a metre in each: with a quarter it hung in the rail until its other corner struck as well, and was wrecked
+                // far more often.
+                if (Knock(lateral, MathF.Min(over, 0.5f), at, Vector3.Zero, 0f, 1f, Options.ImpactCrashSpeed, KnockKind.Rail, -1, out _, out _))
                 {
                     return CrashReason.HitBuilding;
                 }
@@ -166,8 +175,8 @@ public sealed partial class RaceSession
     /// into it, <paramref name="at"/> is where they touch; the other moves at <paramref name="otherVelocity"/> with
     /// <paramref name="otherInverseMass"/> (0 when it does not give), and the car takes <paramref name="carShare"/> of the
     /// overlap. Returns true when the knock wrecks the car: closing faster than <paramref name="crashSpeed"/>, or the
-    /// damage it adds a write-off; the car is then left as it was for the crash and its replay. Otherwise the car is
-    /// pushed out and bounced off, and <paramref name="onOther"/> is the impulse the other takes back (N s).
+    /// damage it adds a write-off. Either way the car is pushed out and bounced off, a wreck too, which meets more in the
+    /// two seconds it is watched for; <paramref name="onOther"/> is the impulse the other takes back (N s).
     /// </summary>
     private bool Knock(Vector2 normal, float depth, Vector2 at, Vector3 otherVelocity, float otherInverseMass, float carShare,
         float crashSpeed, KnockKind kind, int index, out Vector3 onOther, out float closing)
@@ -188,7 +197,10 @@ public sealed partial class RaceSession
             car.Displace(-n * (depth * carShare + 0.002f));
             // The blow's push acts through the car's centre (the crush zone spreads a head-on's load across the front: a
             // tree a hand's breadth off the centre line does not spin the car), its friction at the touch.
-            var crush = 1.1f * closing / (1f / car.Spec.MassKg + otherInverseMass);
+            // Only the centre's own way in is stopped there: the spin's share of the closing speed would come back as new speed each time a corner of the
+            // turning wreck comes round to a wall (0.94: from rail to rail, and off the bridge).
+            var into = MathF.Max(0f, Vector3.Dot(car.VelocityAt(car.CentreOfMass) - otherVelocity, n));
+            var crush = 1.1f * into / (1f / car.Spec.MassKg + otherInverseMass);
             var blow = -n * crush;
             car.ApplyImpulse(car.CentreOfMass, blow);
             var skid = relative - n * closing;
@@ -206,7 +218,8 @@ public sealed partial class RaceSession
         }
         var ratio = closing / crashSpeed;
         var harm = closing > ScrapeSpeed ? DamageAtCrashSpeed * ratio * ratio : 0f;
-        if (Damage + harm >= 1f) return true;
+        // A wreck's damage is full: it is not wrecked again, and until 0.93 that let it through everything it met at less than the crash speed, rails, trees and trucks.
+        var wrecks = Damage < 1f && Damage + harm >= 1f;
 
         car.Displace(-n * (depth * carShare + 0.002f));
         if (closing <= 0f) return false;
@@ -225,8 +238,8 @@ public sealed partial class RaceSession
         }
         car.ApplyImpulse(point, impulse);
         onOther = -impulse;
-        if (harm > 0f) Take(harm, closing, point, n, kind, index);
-        return false;
+        if (harm > 0f && Damage + harm < 1f) Take(harm, closing, point, n, kind, index);
+        return wrecks;
     }
 
     /// <summary>

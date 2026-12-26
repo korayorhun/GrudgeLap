@@ -1,6 +1,7 @@
 """The far land in the level (dress.py's step range): the Teton range and the valley beyond the circuit's own ground, from range_mesh.py's tiles."""
 import json
 import os
+import re
 
 import unreal
 
@@ -8,28 +9,54 @@ import ue
 from ue import SOURCES, log, mel, scene
 
 RANGE_HLSL = """// The land from three to sixty kilometres off: its colours as range_colour.py freed them from the light of the day they were photographed in.
-// Vertex: R how much of the sky the place sees, G how much of it is wood, B snow.
-float wood = Vertex.g;
+// Vertex: R how much of the sky the place sees (an open slope arrives as about 0.5, for the importer hands the colours over decoded and linear_vertex_colour decodes them again), G how much
+// of it is wood, B snow. Near and Wide are the same picture some levels of detail up: its means over about five and thirty of the screen's pixels, whatever the distance and the lens.
 float snow = Vertex.b;
 float wet = Wetness * (1.0 - snow);
+// The satellite looks down on lit crowns and into sunlit brush. From the valley the slopes' plants stand one behind the other, hide the pale ground between them and show their shade: in
+// photographs the flanks under the rock are one dark mass. So a slope is wood where its surroundings are green, not texel by texel, which left pale blotches in it.
+float2 green = float2(Near.g, Wide.g) - 0.5 * float2(Near.r + Near.b, Wide.r + Wide.b);
+float2 plants = saturate(GREEN * green / max(float2(Near.g, Wide.g), 0.001));
+float wood = max(Vertex.g, max(plants.x, plants.y));
+// The air before the range and the film's shoulder take more than half of the rock's contrast: at its true albedo it stood there as pale marble. A camera shows grey granite split by nearly
+// black cracks. The picture's own detail is therefore raised, what is darker than its surroundings more than what is lighter; its broad patches are raised less in the rock and evened out in the woods.
+const float3 LIGHT = float3(0.2126, 0.7152, 0.0722);
+float3 grey = max(float3(dot(Colour, LIGHT), dot(Near, LIGHT), dot(Wide, LIGHT)), 0.001);
+float fine = log2(grey.x / grey.y);
+float broad = log2(grey.y / grey.z);
+float crack = fine > 0.0 ? FINE_LIGHT * fine : fine;
+float detail = lerp(FINE_ROCK * crack + BROAD_ROCK * (broad > 0.0 ? FINE_LIGHT * broad : broad), FINE_WOOD * crack - BROAD_WOOD * broad, wood);
+// A cleft lies in its own shade at noon, and that shade is finer than the mesh: what sees little of the sky is darker.
+float cleft = pow(min(Vertex.r / 0.5, 1.3), lerp(CLEFT_ROCK, CLEFT_WOOD, wood));
+// Nothing of this for the snow and for the flats below, which keep their colour.
+float slope = smoothstep(30.0, 140.0, Position.z * 0.01) * (1.0 - snow);
+float seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(ROCK, WOOD, wood);
 Occlusion = Vertex.r;
 Roughness = lerp(lerp(0.92, 0.62, snow), 0.55, wet * 0.6);
 // A wood keeps light between its trees; its crowns have no sheen.
-Specular = lerp(0.30, 0.12, wood);
-// The satellite looks down on lit crowns and into sunlit brush. From the valley the slopes' plants stand one behind the other and show their shade: in photographs the
-// flanks under the rock are dark (0.20 of white with the air before them, the rock 0.47), here they came out at 0.30 to 0.42. The flats below keep their colour.
-float plants = saturate((Colour.g - 0.5 * (Colour.r + Colour.b)) / max(Colour.g, 0.001) * 4.0);
-float shade = max(plants, wood) * smoothstep(30.0, 140.0, Position.z * 0.01) * (1.0 - snow);
-return Colour * lerp(1.0, 0.50, shade) * lerp(1.0, 0.66, wet);"""
+Specular = lerp(0.30, 0.12, max(Vertex.g, wood * slope));
+return Colour * lerp(1.0, seen, slope) * lerp(1.0, 0.66, wet);"""
+# How strongly, worked out on the processor against photographs from the valley (Grand Teton at the same size in both): the rock's contrast over one, two, four and eight pixels, its darkest
+# fiftieth, the woods' colour.
+RANGE_DETAIL = {"GREEN": 5.0, "FINE_ROCK": 1.9, "BROAD_ROCK": 1.0, "FINE_WOOD": 2.2, "BROAD_WOOD": 0.3, "FINE_LIGHT": 0.7, "CLEFT_ROCK": 1.2, "CLEFT_WOOD": 0.25, "ROCK": 0.88, "WOOD": 0.45}
+RANGE_LEVELS = {"Near": 2, "Wide": 5}      # levels of detail above the card's own choice
 
 
 def range_material():
     m = ue.new_material("Range", "M_Range")
     node = scene.node
     white = ue.texture("Built", "T_plain_white", os.path.join(SOURCES, "Built", "plain_white.png"), "opaque")
-    picture = node(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, 0, parameter_name="Picture", texture=white, sampler_type=ue.KIND["opaque"][2])
+
+    def picture(y, **level):
+        return node(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, y, parameter_name="Picture", texture=white, sampler_type=ue.KIND["opaque"][2], **level)
+    reads = {"Colour": (picture(0), "RGB")}
+    for i, (name, bias) in enumerate(RANGE_LEVELS.items()):
+        reads[name] = (picture(-300 * (i + 1), mip_value_mode=unreal.TextureMipValueMode.TMVM_MIP_BIAS, const_mip_value=bias), "RGB")
+    code = RANGE_HLSL
+    for name, value in RANGE_DETAIL.items():
+        code = re.sub(rf"\b{name}\b", f"{value:.4g}" if value % 1 else f"{value:.1f}", code)
     vertex = scene.linear_vertex_colour(m, -900, 300)
-    made = ue.custom(m, RANGE_HLSL, {"Colour": (picture, "RGB"), "Vertex": vertex, "Wetness": ue.weather(m, "Wetness", -900, 600),
+    made = ue.custom(m, code, {**reads, "Vertex": vertex, "Wetness": ue.weather(m, "Wetness", -900, 600),
                                      "Position": node(m, unreal.MaterialExpressionWorldPosition, -900, 750)}, {"Occlusion": 1, "Roughness": 1, "Specular": 1}, description="Range")
     return ue.finish(m, usages=("nanite",), base=(made, "return"), occlusion=(made, "Occlusion"), roughness=(made, "Roughness"), specular=(made, "Specular"))
 

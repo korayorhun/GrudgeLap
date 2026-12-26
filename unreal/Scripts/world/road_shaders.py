@@ -136,8 +136,9 @@ float Paint(float across, float wide, float left01, float tone, float yellow, fl
 {
     float rim = min(across, 1.0 - across) * wide * 1000.0;                 // mm from the line's edge
     float left = left01 + 0.10 * (tone - 0.85) - 0.55 * (grainHigh - 0.52) + 0.07 * blotch;
-    left = left - 0.5 * Even(max(11.0 + 9.0 * streak, 3.0), 0.0, rim);
-    float soft = 0.05 + 6.0 * foot;
+    left = left - 0.5 * Even(max(7.0 + 6.0 * streak, 2.0), 0.0, rim);
+    left = left - (1.0 - yellow) * 0.4 * Even(max(20.0 + 22.0 * streak, 3.0), 0.0, (1.0 - across) * wide * 1000.0);     // an edge line goes from outside, where the asphalt crumbles
+    float soft = 0.05 + 14.0 * foot;                                       // far off the wear greys a line and does not cut teeth into it
     float whole = Even(0.46 - soft, 0.46 + soft, left);
     float3 white = float3(0.640, 0.620, 0.575);
     float3 gold = float3(0.500, 0.270, 0.015);
@@ -151,11 +152,12 @@ float Paint(float across, float wide, float left01, float tone, float yellow, fl
 // Rain: the pores fill and darken, a sheen, mirrors where the puddles stand. porous: 1 bare stone, 0 tar or paint; track: 1 where the wheels run. In the tracks, worn smooth and a
 // little hollow, stands a film that mirrors lamps and posts as long smears; between them the water runs off among the stones, which keep nearly all their relief (0.92: one sheen for
 // the whole road had been an even pale sheet).
-void Rain(float wetness, float puddle, float porous, float track, inout float3 base, inout float rough, inout float bumpX, inout float bumpS)
+// damp: the rim round a puddle, where the pores stand full but no water lies over the stones: darker than the wet road and without its sheen.
+void Rain(float wetness, float puddle, float damp, float porous, float track, inout float3 base, inout float rough, inout float bumpX, inout float bumpS)
 {
-    base = base * lerp(1.0, lerp(0.86, 0.43, porous), wetness);
-    rough = lerp(rough, lerp(lerp(0.40, 0.24, track), 0.04, puddle), wetness);
-    float left = 1.0 - wetness * lerp(lerp(0.15, 0.35, track), 1.0, puddle);
+    base = base * lerp(1.0, lerp(0.86, 0.43, porous) * lerp(1.0, 0.76, damp), wetness);
+    rough = lerp(rough, lerp(lerp(lerp(0.41, 0.21, track), 0.48, damp), 0.04, puddle), wetness);
+    float left = 1.0 - wetness * lerp(lerp(0.15, 0.42, track), 1.0, puddle);
     bumpX = bumpX * left;
     bumpS = bumpS * left;
 }
@@ -303,7 +305,10 @@ STRUCT_HLSL = r"""struct FGlpRoad
             float q, o, h;
             float side = x < 0.0 ? -1.0 : 1.0;
             Shoulder(abs(x) - 5.5, s, side, dx * float2(side, 1.0), dy * float2(side, 1.0), c, q, b, o, h);
-            float lies = Even(-0.10 - 3.0 * foot, 0.10 + 3.0 * foot, map.a - 0.72 + 0.30 * (h - 0.5));
+            // Single stones decide where the gravel ends: the map's cover rises over a hand's breadth outside the break, the tallest stones lie on its lowest part, and between them the
+            // break's black crumbs show. There the gravel lies in the asphalt's shade.
+            float lies = Even(-0.03 - 2.0 * foot, 0.03 + 2.0 * foot, map.a - 0.72 + 0.90 * (h - 0.5));
+            c *= lerp(0.42, 1.0, Even(0.70, 0.97, map.a));
             base = lerp(base, c, lies);
             rough = lerp(rough, q, lies);
             bump = lerp(bump, b * float2(side, 1.0), lies);
@@ -354,7 +359,8 @@ STRUCT_HLSL = r"""struct FGlpRoad
     // cracks first, and never on the stones' tops. (A mask that came again every nine metres lay across the wet road like the rungs of a ladder.)
     // film: the water that lies in the wheel tracks between the puddles, in ragged patches, torn by stones and joints, coming and going along the road (0.93; a smooth curve over
     // the whole lap mirrored the sky as four airbrushed ribbons).
-    float Puddle(float2 at, float2 dx, float2 dy, float mm, float high, out float film)
+    // slope: the road's fall in metres a metre. Down a hill the water runs: no puddle stands there, only the film. physics/Race/RoadWater.cs keeps the same rule for the tyres.
+    float Puddle(float2 at, float2 dx, float2 dy, float mm, float high, float slope, out float film, out float damp)
     {
         // The noises lie across the road at odd angles: along it they do not come round again.
         float2x2 one = float2x2(0.825, -0.565, 0.565, 0.825) / 67.0;
@@ -362,7 +368,13 @@ STRUCT_HLSL = r"""struct FGlpRoad
         float4 wide = Noise.SampleGrad(NoiseSampler, mul(one, at), mul(one, dx), mul(one, dy));
         float4 fine = Noise.SampleGrad(NoiseSampler, mul(two, at), mul(two, dx), mul(two, dy));
         float4 streak = Noise.SampleGrad(NoiseSampler, float2((at.x + 0.043 * at.y) / 4.3 + 0.37, at.y / 41.0), float2((dx.x + 0.043 * dx.y) / 4.3, dx.y / 41.0), float2((dy.x + 0.043 * dy.y) / 4.3, dy.y / 41.0));
-        film = Track(at.x + 0.5 * (wide.z - 0.5)) * Even(0.25, 0.80, 0.52 + 1.1 * (wide.w - 0.5) + 0.9 * (streak.w - 0.5) + 0.5 * (fine.w - 0.5));
+        // Down a hill it runs in all the tracks alike; on the level it lies in some stretches and not in others.
+        float hill = Even(0.015, 0.05, slope);
+        float lot = lerp(Even(0.25, 0.80, 0.52 + 1.1 * (wide.w - 0.5) + 0.9 * (streak.w - 0.5) + 0.5 * (fine.w - 0.5)), 0.62, hill);
+        // Drawn out along the road by the wheels and the fall, a hand wide and some metres long; the stones' tops, the joints and the cracks tear it.
+        float4 flow = Noise.SampleGrad(NoiseSampler, float2(at.x / 1.3 + 0.2 * wide.z, at.y / 16.0), float2(dx.x / 1.3, dx.y / 16.0), float2(dy.x / 1.3, dy.y / 16.0));
+        film = Track(at.x + 0.35 * (wide.z - 0.5)) * lot;
+        film = Even(0.05, 0.95, film + (0.20 + film) * (1.2 * (flow.x - 0.5) + 0.7 * (flow.y - 0.5)) - (0.15 + 0.6 * film) * (high - 0.5) - 0.025 * clamp(mm, -6.0, 2.0) - 0.02);
         // Every path counts its metres from its own start. Where two of them meet the noises do not: a ruled edge lay across the wet road at the start line, the fork and the
         // merge. There the film is the same on both sides.
         film = lerp(0.35 * Track(at.x), film, Even(0.0, 14.0, min(at.y, PathLength - at.y)));
@@ -370,7 +382,12 @@ STRUCT_HLSL = r"""struct FGlpRoad
         float rut = Track(x);
         float field = 0.95 * (wide.x - 0.5) + 0.75 * (fine.y - 0.5) + 0.35 * (fine.z - 0.5) + 0.15 * rut + 0.20 * Even(4.3, 4.9, x) - 0.45 * Even(5.05, 5.4, x);
         // The edge runs out over a few centimetres of damp stone: cut off hard, a puddle was a piece of paper on the road (0.92).
-        return saturate((field - 0.25 - 0.012 * clamp(mm, -6.0, 2.0) - 0.20 * (high - 0.5)) * 11.0);
+        field = field - 0.25 - 0.012 * clamp(mm, -6.0, 2.0) - 0.06 * (high - 0.5);
+        float level = 1.0 - Even(0.015, 0.04, slope);
+        float stands = saturate(field * 18.0) * level;
+        damp = saturate((field + 0.085) * 12.0) * level * (1.0 - stands);
+        // Over its first foot or so the water is shallow and the stones still show in it: the mirror closes towards the middle.
+        return level * (0.70 * saturate(field * 18.0) + 0.30 * saturate(field * 5.0));
     }
 
     // The step between two pixels of the picture, in the surface's metres. At a mesh's rim the next pixel belongs to another mesh and tells of other coordinates: the maps were then
@@ -433,16 +450,26 @@ float3 base;
 float2 bump;
 float rough, open, porous, mm, paint, high;
 R.Road(at.x, at.y, dx, dy, base, rough, bump, open, porous, mm, paint, high);
-float film;
-float puddle = R.Puddle(at, dx, dy, mm, high, film);
+float film = 0.0, damp = 0.0, puddle = 0.0;
+[branch] if (Wetness > 0.001)
+{
+    puddle = R.Puddle(at, dx, dy, mm, high, length(up.xy), film, damp);
+}
 rough = max(rough, 0.80);   // a low sun ran along every smoother patch and tyre mark like spilled paint
-R.Rain(Wetness, puddle, porous, film, base, rough, bump.x, bump.y);
+R.Rain(Wetness, puddle, damp, porous, film, base, rough, bump.x, bump.y);
 // While it rains no puddle lies still; where a ring is finer than a pixel the water only mirrors less sharply for it.
 [branch] if (Raining * puddle > 0.004)
 {
     float foot = sqrt(min(dot(dx, dx), dot(dy, dy)) * 0.5 + 0.5 * abs(dx.x * dy.y - dx.y * dy.x));
     float seen = 1.0 - R.Even(0.010, 0.040, foot);
     bump += R.Rings(at, View.GameTime) * (seen * puddle * saturate(Raining));
+    // Gusts ruffle the water in patches of a metre or so, which mirror less of the sky than the still ones: a puddle is not one flat tone. Seen flat it leans only so far that no mirrored
+    // ray dips under the horizon.
+    float2 blown = at + float2(0.35, 0.60) * View.GameTime;
+    float4 gust = Noise.SampleGrad(NoiseSampler, blown / 9.0, dx / 9.0, dy / 9.0);
+    float2 wave = 0.30 * (gust.xy - 0.5) + 0.16 * (Noise.SampleGrad(NoiseSampler, blown / 1.1, dx / 1.1, dy / 1.1).yx - 0.5);
+    bump += wave * (puddle * saturate(Raining) * min(1.0, 2.0 * abs(dot(normalize(Relative), up))));
+    rough = lerp(rough, max(rough, 0.30), R.Even(0.42, 0.66, gust.z) * puddle * saturate(Raining));
     rough = lerp(rough, max(rough, 0.16), (1.0 - seen) * puddle * saturate(Raining));
 }
 // Dry stone hardly mirrors: with a wet road's share a low sun's sheen outshone the lines and the asphalt alike, a sheet of gold sand (0.92). Water has its own.
@@ -524,7 +551,7 @@ bump *= 1.0 - lies;
 open = lerp(open, o3, lies);
 float2 ground = Position.xy / 900.0;
 float puddle = saturate((Puddles.SampleGrad(PuddlesSampler, ground, ddx(ground), ddy(ground)).r - 0.62 - 0.012 * clamp(mm, -6.0, 2.0) - 0.20 * (high - 0.5)) * 25.0) * (1.0 - lies);
-R.Rain(Wetness, puddle, porous * (1.0 - whole), 0.0, base, rough, bump.x, bump.y);
+R.Rain(Wetness, puddle, 0.0, porous * (1.0 - whole), 0.0, base, rough, bump.x, bump.y);
 Shine = lerp(0.10, 0.25, saturate(Wetness));
 """ + FINISH_ROAD
 
@@ -563,9 +590,12 @@ open = lerp(open, 1.0, 0.6 * whole);
 porous *= 1.0 - whole;
 Whole = whole;
 // The water stands on the paint as it does on the road round it.
-float film;
-float puddle = R.Puddle(at, dx, dy, mm, high, film);
-R.Rain(Wetness, puddle, porous, film, base, rough, bump.x, bump.y);
+float film = 0.0, damp = 0.0, puddle = 0.0;
+[branch] if (Wetness > 0.001)
+{
+    puddle = R.Puddle(at, dx, dy, mm, high, length(up.xy), film, damp);
+}
+R.Rain(Wetness, puddle, damp, porous, film, base, rough, bump.x, bump.y);
 first = lateral;
 """ + FINISH_ROAD
 
@@ -722,7 +752,8 @@ shader road_look(point T = 0, float Kind = 0, float X = 0, float S = 0, float Se
                 base, rough, bumpX, bumpS, open, seal, mm);
         porous = 1.0 - 0.9 * seal;
         paint = DataA;
-        float lies = MapA > 0.35 ? Even(-0.10 - 3.0 * foot, 0.10 + 3.0 * foot, MapA - 0.72 + 0.30 * (h - 0.5)) : 0.0;
+        float lies = MapA > 0.35 ? Even(-0.03 - 2.0 * foot, 0.03 + 2.0 * foot, MapA - 0.72 + 0.90 * (h - 0.5)) : 0.0;
+        c = c * lerp(0.42, 1.0, Even(0.70, 0.97, MapA));
         base = lerp(base, c, lies); rough = lerp(rough, q, lies); bumpX = lerp(bumpX, bx * side, lies); bumpS = lerp(bumpS, bs, lies); open = lerp(open, o, lies);
         porous = lerp(porous, 1.0, lies);
         paint = paint * (1.0 - lies);
@@ -740,7 +771,7 @@ shader road_look(point T = 0, float Kind = 0, float X = 0, float S = 0, float Se
             porous = porous * (1.0 - whole);
         }
     }
-    Rain(Kind == 1.0 ? Wetness * 0.8 : Wetness, Kind == 1.0 ? 0.0 : Puddle, porous, 0.0, base, rough, bumpX, bumpS);
+    Rain(Kind == 1.0 ? Wetness * 0.8 : Wetness, Kind == 1.0 ? 0.0 : Puddle, 0.0, porous, 0.0, base, rough, bumpX, bumpS);
     Base = max(base, color(0.0)) * Tint;
     Roughness = saturate(rough);
     Open = saturate(open);

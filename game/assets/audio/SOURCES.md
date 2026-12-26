@@ -877,11 +877,39 @@ car, a clack for every wheel on every rail joint of 39 ft rails, and the horn's 
 |---|---|---|---|
 | `crash/crash1.wav` | Freesound #592388 "Car Crash (with Glass)" by magnuswaker, https://freesound.org/s/592388/ | 0.0 s + 2.3 s, 0.5 s fade-out | CC0 1.0 |
 | `crash/crash2.wav` | Freesound #807438 "car crash short 1" by Logicogonist (made from #237375 below), https://freesound.org/s/807438/ | 0.0 s + 0.6 s, 0.15 s fade-out | CC0 1.0 |
-| `crash/crash3.wav` | Freesound #237375 "Car Crash" by squareal, https://freesound.org/s/237375/ | 0.0 s + 1.6 s, 0.4 s fade-out | CC0 1.0 |
+| `crash/crash3.wav` | Freesound #237375 "Car Crash" by squareal, https://freesound.org/s/237375/ | 0.395 s + 1.205 s, 0.4 s fade-out (the blow lies 0.44 s into the recording) | CC0 1.0 |
 
 Cut with `tools/make-oneshot.py` (peak 0.9) from the high-quality previews. `EngineAudio` plays one at random
 per crash with a spread of pitch (x/÷ 1.08) and level (±2 dB) and a thump under it; 1989 mode keeps the
 cabinet's burst of noise.
+
+### After the blow (0.94)
+
+`crash1.wav` to `crash3.wav` are the older recordings of the blow. The rest of `crash/` (0.94) is made by `tools/make-crash-sounds.py` from the recordings that THIRD_PARTY.md lists; each file's stretch of its source, seconds:
+
+| File | From | Length |
+|---|---|---|
+| `blaze1.wav` | bsb 1341, 0-1.7 | 1.70 s |
+| `blaze2.wav` | bsb 1342, 0-1.9 | 1.90 s |
+| `fire-roar.wav` (loop) | bsb 1342, 8.5-25.0, levelled, under 2.2 kHz | 14 s |
+| `fire-crackle.wav` (loop) | 164939, 0.6-15.1, over 350 Hz; bsb 0987, 0.2-14.7, over 700 Hz, at 0.9 of its level | 12 s |
+| `scrape-road.wav` (loop) | grains of 0.2 s: 453367 at 3.05-4.55, 5.6-6.35, 18.0-18.7, 19.75-21.1, 23.6-25.15; 584204 at 0.17-1.02, at 0.6 | 9 s |
+| `scrape-earth.wav` (loop) | grains of 0.3 s: 545562 at 8.4-11.4, 13.6-16.1, 27.0-28.4; 341069 at 1.0-6.0, at 0.7 | 9 s |
+| `steam.wav` (loop) | bsb 0805, 26.0-38.5 | 11 s |
+| `glass-pane1.wav` | 452670, from 0.105 | 2.20 s |
+| `glass-pane2.wav`, `glass-pane3.wav` | 402016, from 3.655 and from 11.54 | 1.95 and 1.50 s |
+| `glass-screen.wav` | 806423, from 0.018 | 0.95 s |
+| `glass-bit1.wav` ... `glass-bit8.wav` | 828101, from 2.803, 2.987, 4.319, 5.097, 9.083, 9.268, 3.376, 7.512 | 0.12-0.25 s |
+| `part1.wav`, `part2.wav`, `part3.wav` | bsb 1774 from 0.098, 1776 from 0.05, 1771 from 0.03, their ring damped | 0.42-0.80 s |
+| `part4.wav`, `part5.wav` | 453367, from 13.09 and from 14.055 | 0.4 s |
+
+Loops are at -20 LUFS, what sounds once at -13 LUFS in its loudest tenth of a second, no peak over -1.5 dBFS; `GlpCrashSound.cpp` holds their levels in the mix.
+
+Rebuild (each recording under its own number, in one folder or in folders of their own; about 6 s):
+
+    python -I tools/make-crash-sounds.py <folder of sources> game/assets/audio/crash
+
+Freesound previews: https://cdn.freesound.org/previews/164/164939_2986493-hq.mp3, https://cdn.freesound.org/previews/402/402016_4415905-hq.mp3, https://cdn.freesound.org/previews/584/584204_13174353-hq.mp3, https://cdn.freesound.org/previews/452/452670_612689-hq.mp3, https://cdn.freesound.org/previews/453/453367_612689-hq.mp3, https://cdn.freesound.org/previews/545/545562_6233742-hq.mp3, https://cdn.freesound.org/previews/341/341069_3366749-hq.mp3, https://cdn.freesound.org/previews/806/806423_13017680-hq.mp3, https://cdn.freesound.org/previews/828/828101_6775466-hq.mp3. BigSoundBank: the MP3 on each sound's page.
 
 ## Exhaust pops (`v8/pop1.wav` … `v8/pop5.wav`, `v8/crackle.wav`)
 

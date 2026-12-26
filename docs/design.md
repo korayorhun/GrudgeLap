@@ -4587,6 +4587,113 @@ round dials are off, as they were there.
 **Bushes** stood up through the cabin of a wreck that had come to rest among them: those under the car are pressed down for as long as it stands there. The same list, trees and all, is what the camera by the road looks for a gap
 between; where there is none it stands higher.
 
+### A crash you hear, air before the mountains, and a fourth round against photographs (0.94.0)
+
+**The sounds of a crash** (`GlpCrashSound`, `tools/make-crash-sounds.py`). 0.93.0 showed a crash and played one recording of a blow. Now everything that is seen is heard, told frame by frame by `FGlpCrash::TakeSound` in the drive, in the
+wreck's two seconds and in the replay alike: the petrol that goes off, the roar of the pool and the crackle of paint and rubber after it, metal over asphalt or earth by its speed over the ground, a flank along a rail or another car, windows that
+burst and a windscreen that cracks and stays, bumpers, lids and crumbs of glass that land, steam from three fifths of the damage on. From the seat what burns is heard through the bulkhead, dull, what scrapes through the floor, the glass beside the
+ear. The replay's slow second is slow for the ear too, but not by all of the picture's three times, which would leave nothing above a rumble. No free recording of a car on its roof was found: the scrape is built from
+grains of sheet metal and a steel frame over concrete. Levels are measured against the drive and the replay's tune, not judged by ear. The third of the old blow recordings struck 0.44 s after its beginning, so that one crash in three was heard late;
+it begins at the blow now.
+
+**What the fourth round of critics found.** Six critics held 0.93.0's pictures against photographs, and a judge looked at each finding again.
+
+- *Air before the range.* At sunrise the woods at the range's foot were olive-brown and at dusk the whole range was brown smog; a photograph from the same valley at five in the morning has them slate blue. Two causes: the engine's fog keeps
+  2^-(density x distance) of what lies behind it and not e^-, so that the haze took a fifth of the range instead of half of it, and at dusk the engine's own reddened sun was still mixed into the fog, whose colour comes from the photographed sky. The haze is
+  two and a half times as thick at sunrise, and the engine's share in it is 0.15 wherever the haze stands in for the air. In the rain the range stood before the sky as a cut-out a third darker than it: the horizon's colour had been measured
+  all round instead of behind the range (`sky_photo.py range` runs for the rain's sky too now).
+- *Sunrise* was two thirds of a stop too dark on the road and in the shade, because 0.92 had taken the exposure down for the paint's sake: the sky's light is up by half a stop and the sun's down by as much, so that the road gains and a red bumper stays red.
+- *Bridges.* The kerbs of both overpasses were inside out, their outline wound the wrong way: the guard rails stood on a ribbon in the air beside the asphalt. The gravel strips were cut off flat before the decks, up to 1.1 m short of them and up to
+  0.7 m over the ground; in a low sun even a step of 5 cm lay there as a black pit. They run on to the deck and down to the ground now (`road_edge.py`, `banks`). The steel of the expansion joints was a bright rusty line across the road: it is as
+  dark as its rubber. Through the joints of the great guide signs' panels the low sun fell as five bright lines over the asphalt: a strip of sheet closes each from behind.
+
+- *Trees.* The cottonwoods were clipped boxes with a level foot and upright sides, black inside. Their crowns grow from limbs of unequal height now (`woody_plants.py`, `plumes`), open below 1.8 to 2.8 m, where cattle browse, and the leaves hold a photograph's
+  blue: a crown against the light has a median of 65 of 255 instead of 15 (photographs 44 to 83). Sagebrush turned olive against the sun, though its leaves are felted and shine silver just then; the conifers carried white dots of sun on every needle. Sage and
+  rabbitbrush got the sheen, the conifers lost the gloss.
+- *The range by day* was milky and marbled. The rock is a quarter darker with dark cracks in it (`far.py`), its contrast at one to eight pixels now that of photographs. And the air: the valley lies 2 000 m above the sea, where it has four fifths of the
+  density that the sky's model gives its ground; with the sea's air before them no woods could be as dark and no rock as grey as in pictures taken there.
+- *The road.* The sealed joint in the middle was a row of felt-pen dabs: it is one ragged dark band with matt sealant in it, broken off now and then, 0.63 as bright as the asphalt beside it (0.67 to 0.74 on the photograph of a valley road). The edge
+  line had worn off like a bar code; it flakes from outside in pieces of all sizes. Where the asphalt ends it has a torn black lip, and stones of one to four centimetres lie beside it, none on the lanes.
+- *Pools* stood on a ten per cent hill, in a ladder of H shapes. Water stands where the road falls by less than 1.5 %, none above 4 %; on a climb the wheel tracks stay wet and are torn by the stones. The tyres' puddles had been computed from the ground's noise
+  instead of the road's, so that a car swam where the picture was dry: they are the picture's now (`road_water.py`, `road-water.bin`).
+- *Fence posts* were bent like bananas and are straight to a centimetre; the herd had one coat and has eight (`rural_coats.py`), none like its neighbour's.
+- *The loop's open floor* was pixel noise from afar, bars of 10 mm that a masked material can only show or leave out. It is two layers at every distance: the masked grating draws only what is certainly steel (and stays whole for shadows and rays), a translucent
+  copy over it has the steel's exact share of the pixel as its opacity. The guys and the braces are lines of the same kind, the modelled ones ending where they get thinner than a pixel and a half. The contrast between neighbouring pixels fell from 16 to 4 %.
+- *Cabins.* Under a low sun black plastic turned to brass, for the fill light went along with the sun's colour. The steering wheels were matt foam: leather has a line of light along the rim. The 205's inside mirror stood on a neck as thick as a thumb,
+  the Mercedes' roof lamp was lit all night, two mirrors had torn outlines, the Clio's dashboard ended before its door.
+- *Wipers* had a fringe in the rain: the film of water blurred the road behind a blade with the blade in it. What lies on the glass no longer counts (`WINDSCREEN_HLSL`).
+- *Cars.* The Testarossa had no rear window. It was in the model and had been thrown out in 0.93 because it stood as a light sheet; it is tinted glass in black rubber now (`car_window.py`). Side windows mirrored straight steel as snakes, because the import had
+  rounded their normals to eight bits. In a low sun tyres and sills shone like brass: rubber mirrors less there. The McLaren's lamp glowed beside its projector, and the number plate of the first car was a smear.
+
+**A fifth of the frame, given back.** The windscreen is the engine's "front layer" of glass over half the picture from the seat, and for a reflection of 0.6 % each of its pixels was traced and what it hit was lit: 5 ms of 30 at 1920x1080, 13 of 75 at 2560x2880.
+From the seat the player's own panes draw nothing now (`M_GlassInside`, unlit, of no colour and no opacity; translucent all the same, because Lumen's rays pass a translucent triangle and stop at a masked one, and panes that were all hole took a quarter to a half of the cabin's light; in nine of ten cars the panes share a mesh with the lamps' glass and the black band round the windscreen, so it is the material that leaves them out; the drops, the cracks and the mirror have materials of their own). The mirror's camera keeps what it saw last, so that
+the engine leaves out what hills and trees hide. Measured inside one drive, both ways by turns: by day 30.1 to 24.4 ms, at dusk 32.2 to 26.7, at 2560x2880 75.1 to 62.3; a storm at night hardly changes, there the glass's reflections were off already.
+At ULTRA the engine's quality group had forced them on over the game's own switch, at night too: a line in `DefaultEngine.ini` stops that.
+
+**The first start's choice, measured anew.** The steps' shares of the time (`GlpGraphics::SuitSteps`) dated from a picture with Ray Reconstruction in it, which the steps from HIGH, QUALITY down run without. Measured on the title at 1920x1080, each step between two stretches of
+HIGH, QUALITY: 2.35, 1.44, 1, 0.85, 0.78, then MEDIUM 0.61, LOW 0.54 and 0.51; a drive's lie within 0.1 of them, ULTRA's within 0.35. A drive from the seat takes 1.11 to 1.22 times the title's time, so what has to fit is a title of 23.5 ms, not 27: a card that just passed used to drive
+at 32 to 36 pictures a second and now does without Ray Reconstruction, at 46 to 53. Without Ray Reconstruction DLSS runs another network for each mode, and PERFORMANCE's (M) made it no cheaper than BALANCED; it has BALANCED's (K) now, 5 to 6 % of the card's time less, and at 2560x2880 no
+difference to be seen in motion. ULTRA PERFORMANCE keeps its own (L), because K loses the far fence there; cards of the RTX 20 and 30 series, which have no hardware for the numbers M and L reckon in, get K in both (from what is public; not measured on one).
+
+**No rim of light along the pillars.** The local exposure that lifts the shade of a cabin goes by a blurred copy of the picture as well as by one that keeps its areas apart; at the engine's share of the first (0.6) the blue sky was a third brighter along a dark pillar than a hand's
+width beside it, and the same stood round every barn and signpost: the halo of an overdone photograph. At 0.2 it is a tenth and no longer seen, and nothing else changes (`LocalBlend`, tried with the fourth number of `-GlpLocal`).
+
+**The dust on the windscreen knows the shade.** With the sun ahead the glass's dust lights up; how much went by the sun's place in the view alone. In the loop the sun stands behind the steel for a second, and before that dark wall the dust hung like a grey cloud, blotches and all. The glass
+now gets the sun that comes past the decks (`FGlpStructures::SunAt`, a ray against the table of deck pieces the echo uses): a quarter through the grating, none under a bridge. And the dust is a veil, its noise a quarter of what it was.
+
+**The replay's music, dropped onto the window** (`GlpTune`, wish T18). A song dropped onto the title screen becomes the instant replay's tune: Windows' own decoders read MP3, M4A, WMA, FLAC and WAV (looked up when they are needed: Windows' N editions come without
+them), the engine's reads Ogg Vorbis. The silence before the first note is cut, two minutes are kept, and the song is brought to the loudness of the game's own tune, measured over the stretches of 0.4 s within 10 dB of the loudest. The tune it replaces stays beside it
+as `replay-before.wav`. The file is read on a thread of its own, because a song on a network drive held the game and the window it was dragged from as long as the line was slow; the new tune is written beside the old one first and the two change places last, so a file of nothing but
+silence, a full disk or a tune that a player holds open costs nobody the music they had. Six channels are folded into two (a film's voice is in its third), and of an Ogg file no more is decoded than is kept: an hour's mix would have held two gigabytes.
+The layer that takes the file is there on the title only; the menu, the showroom and the drive never meet it.
+
+**Along a bridge's rail.** The rail touches the car at the corner that leads and turns it along itself; until 0.93 it pushed at a point beside the middle of the flank, wherever the car had struck. Two things followed that the review before the release measured. A
+wreck spins, and its corners come round to the rails again and again: the blow through its centre was reckoned from the corner's speed, so the spin came back as new speed each time and threw the wreck from rail to rail and, in 20 of 120 crashes, out over the rail; it is reckoned from
+the centre's own way into the rail now. A car that comes on to a deck at an angle may reach far over the rail's line where the rail begins: it was put right in one frame, by up to 2.8 m; now by half a metre at most in each look (a quarter was tried: the car then hung in the rail
+until its other corner struck as well). And a fault as old as the wreck's two seconds: a wreck's damage is full, which the knock read as "wrecked already, nothing more to do", so below the crash speed it went through whatever it met, rails, trees and trucks. It bounces off them now.
+In the test 130 crashes of five cars into a bridge's rail leave no wreck beyond it, and no touch adds to a wreck's motion.
+
+### Fire with tongues, steel instead of cloth, and dents on trucks and buses (0.94.0)
+
+Seven findings of critics who saw the crash of 0.93 beside photographs, and what the maker had left open.
+
+**Finer flames** (`crash.py`, `Fine`; `crash_sheets.py`, `flames`). A simulated cell is four centimetres of the game's ball of fire: from the road that is fine, half a metre before the driver's eyes it was wax, or orange clay. A finer simulation
+does not cure it (twice as fine is eight times the memory, and the sheet's own pictures are 256 pixels wide). So the material draws the tongues: a square of noise, once in 1.28 m and drawn out upwards, is carried along with the gas by the
+same motion pictures that blend the simulation's, two copies of it in turn, each for a fifth of a second, or the flow would pull it to threads; two noises mixed are greyer than one, so the contrast is given back. It multiplies the glow
+(dark between the tongues, two and a half times as bright in them) and bends the pictures' rims by a centimetre or two. The film behind it is harder, and since most of such a flame is dark it stands more light: the ball before the driver
+burns at 1.1 instead of 0.65 of what the simulation gives, the engine's flames at 1.95 instead of 1.5. The smoke's cover is not multiplied by the noise: its holes had black outlines. Only its rims are eaten by it. In its
+first tenth of a second the ball is overexposed (`Flash`), as a petrol flash is on a photograph: dimmer, the dark places between the tongues made a leopard's skin of the small ball. It starts from a slightly later picture, 0.36 s, and the tongues come only with
+its fourth tenth of a second (`Torn`, 0.45 to 1): petrol vapour flashes as one bright body before it tears, and with the whole of the pattern at once the small ball was a net.
+
+**What goes is thinned, not dimmed.** A cloud that ended was multiplied by less and less, and a solid shape that dims evenly is a pane of blue glass before the sky. Now the thickness goes down (one minus the remaining light to the power of what is left),
+unevenly by the noise's broad part (its fine part left black lace in the air), and soot that is thin has a little grey-brown light of its own instead of only darkening the blue. The flames' foot runs out raggedly: the lower border of the picture had been a ruler laid on the paint. From the road,
+too, the fire now stands 60 cm behind the place it burns at, so that the fold of the bonnet hides its foot.
+
+**From the seat** the fire leans back less and stands at least a metre and a half from the eye. A card thins out close before the eye (it would cut through the cabin), and the estate's short bonnet had brought the ball so near that it was a violet veil. Where a bus's face fills the windscreen a metre before the driver, the fire comes up out of the gap before it, not inside it.
+
+**Night.** The camera stops down by two stops and a half at most, not by the eight that a night's exposure is away from a fire's: the sky, the range and the bus's lamps had gone out within a tenth of a second and left one mustard fire in a
+black country. What the camera does not stop down the fire gives up (`Dimmed`): the light it throws on the road and on its own smoke is that much weaker, and another stop at night, where the road's red had run over into yellow. Day and dusk are as before. The lamps of a truck
+or a bus that is struck on its front go out with the blow, as a car's do: lit, they stood a metre and a half before the windscreen and made white plaster of the wheel and the pillars, by a fire that looked dull beside them. And the fire's lamp stands a metre and a half above the engine, but never behind the windscreen: in
+a car that came down on its nose it stood inside the cabin, and everything there was one flat amber.
+
+**The bonnet** was cloth: five layers of buckles a hand wide over the whole sheet, a wandering ridge with a row of small teeth, crumbs of primer three centimetres wide along it, and an edge without thickness. Steel folds in one place and stays nearly flat
+between: one fold, a second one across the front half, two or three long creases that run from the blow to the corners, a few short ones at the fold, all of a third of the depth; the paint cracks in a line of a centimetre. For that the bonnet's own vertices
+are 12.5 mm apart (`LID`), and its free edges are rounded and turned down by 12 mm (`hem`).
+
+**Cracks** are hairlines: 0.3 mm and a pixel instead of a millimetre and a pixel, and most of a crack's length is faint; only what stands right for the light is white. With one width and one white they were cords.
+They end at the pane's face: on its rim, which stands across it, every ray had ended in a white tooth on the dashboard. And the pane goes along with the body without its buckles: glass does not fold as steel does, and each facet of the
+windscreen had stood before the driver as a small mirror in a dark frame, hanging in the air over the bonnet.
+
+**Trucks and buses** give way where they are struck. They had not, and a car folded up against an untouched bumper. They have crash files as the cars have (only the body cut finer, and the front lamps' glass); the blow is returned onto their box 60 cm above
+its foot, at 0.6 of the depth the car's own nose has, 8 to 36 cm: they are as stiff as eleven tons, but a bumper bends and a wing creases. Their paint has no hurt twin; scrapes and bare metal are written into the colours their vertices have anyway. The wreck stands farther in by what the
+heavy one gave way.
+
+**Sparks are lines again.** The engine smears whatever has no velocity of its own by the velocity of what lies behind it. Before the wreck's belly, which stands still in the picture, a spark was a fine line; before the country rushing past it was a lozenge, near the eye a strip of
+gauze. So the sparks are drawn after that blur (`M_CrashSpark`, after motion blur) and carry the whole of it in their own shape: a streak is the way of the spark past the eye while the shutter is open, with the eye's own way and its turning taken off. That late nothing hides them by
+itself, so the material compares their depth with the picture's; and nothing smooths them, so they are at least two drawn pixels wide, at the same total light.
+
+**The replay is a film**: no clock, score, lap, route and weather over it; they stood still at the blow's figures. And its camera counts the marker posts along the road when it looks for a gap: one stood across a third of the picture.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

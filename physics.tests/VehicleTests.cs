@@ -835,18 +835,136 @@ public sealed class VehicleTests
         var rampStart = track.Common.Frames.First(f => f.Kind == SegmentKind.RampUp).Distance;
         var knocked = false;
         var maxLateral = 0f;
+        var furthestTouch = 0f;
         for (var i = 0; i < 60 * 12; i++)
         {
             // Towards the right edge of the deck once on the ramp.
             var steer = car.Cursor.Distance > rampStart - 20f ? 0.25f : FollowRoad(car);
+            var before = session.LastKnock;
             session.Step(new DriverInputs { Steer = steer, Throttle = 0.5f, Gear = DriverInputs.NoGearChange }, Dt);
             if (session.Phase != SessionPhase.Driving) break;
             if (session.Events.Contains(RaceEvent.Knocked)) knocked = true;
+            if (session.LastKnock != before && session.LastKnock.Kind == KnockKind.Rail) furthestTouch = MathF.Max(furthestTouch, session.LastKnock.Point.Length());
             if (car.BodyHit.Frame.Kind == SegmentKind.RampUp) maxLateral = MathF.Max(maxLateral, MathF.Abs(car.BodyHit.Lateral));
             if (car.BodyHit.Frame.Kind is SegmentKind.Gap or SegmentKind.RampDown) break;
         }
-        _out.WriteLine($"rail: knocked={knocked} ({session.LastKnock.Kind}), furthest from the centre on the ramp {maxLateral:F2} m (half width {track.Common.First.HalfWidth:F1}), phase {session.Phase}, crash {session.LastCrash}");
+        _out.WriteLine($"rail: knocked={knocked} ({session.LastKnock.Kind}, touched {furthestTouch:F2} m from the car's middle), furthest from the centre on the ramp {maxLateral:F2} m (half width {track.Common.First.HalfWidth:F1}), phase {session.Phase}, crash {session.LastCrash}");
         Assert.True(maxLateral < track.Common.First.HalfWidth + 0.2f - car.Spec.BodyHalfWidth + 0.35f, "held on the deck");
+        Assert.NotEqual(CrashReason.FellOffBridge, session.LastCrash);
+        // The dent and the sparks come where the rail touches: at most a corner's distance from the car's middle.
+        Assert.InRange(furthestTouch, 0.5f, 3f);
+    }
+
+    /// <summary>A session whose car stands <paramref name="ahead"/> metres past the bridge's beginning, its nose turned to the right, and is put in motion.</summary>
+    private static RaceSession OnABridge(float ahead, float beside, float degrees, float speed, VehicleSpec? spec = null)
+    {
+        var track = WithFeature(b => b.Overpass(300f, 6f));
+        var session = new RaceSession(track, spec ?? new VehicleSpec(), RaceOptions.MediumNoTraffic);
+        session.ChooseTransmission(TransmissionMode.Automatic);
+        for (var i = 0; i < 70; i++) session.Step(new DriverInputs { Ignition = i == 0, Brake = 1f, Gear = DriverInputs.NoGearChange }, Dt);
+        var distance = track.Common.Frames.First(f => f.Kind == SegmentKind.Overpass).Distance + ahead;
+        var frame = track.Common.FrameAt(distance);
+        var ahead3 = Vector3.Transform(frame.Tangent, Quaternion.CreateFromAxisAngle(frame.Normal, degrees * MathUtil.Deg2Rad));
+        var turned = new RoadFrame(frame.Origin + frame.Lateral * beside, ahead3, frame.Normal, Vector3.Cross(frame.Normal, ahead3), frame.Distance, frame.HalfWidth, frame.Surface, frame.Kind, frame.SegmentIndex);
+        session.Car.Reset(turned, new PathCursor(track.Common, track.Common.FrameIndexAt(distance)));
+        session.Car.LaunchAt(speed);
+        return session;
+    }
+
+    /// <summary>What a car's motion holds, its spin about the vertical included (J).</summary>
+    private static float EnergyOf(VehicleSim car) =>
+        0.5f * car.Spec.MassKg * car.Velocity.LengthSquared() + 0.5f * car.Spec.InertiaYaw * car.AngularVelocity.Y * car.AngularVelocity.Y;
+
+    /// <summary>
+    /// A wreck gets nothing from a bridge's rail (0.94). The blow spins it, and its corners come round to both rails again and again while the wreck is watched: none of those touches may
+    /// give it new motion, which threw it from rail to rail and off the deck.
+    /// </summary>
+    [Theory]
+    [InlineData(36f, 25f)]
+    [InlineData(45f, 20f)]
+    [InlineData(45f, 25f)]
+    [InlineData(50f, 40f)]
+    public void A_wreck_is_not_thrown_from_rail_to_rail(float speed, float degrees)
+    {
+        var session = OnABridge(104f, 0f, degrees, speed);      // where the deck is level: over its crest a car at this speed takes off
+        var car = session.Car;
+        var (furthest, gained, before) = (0f, 0f, float.MaxValue);
+        for (var i = 0; i < 60 * 3; i++)
+        {
+            session.Step(new DriverInputs { Gear = DriverInputs.NoGearChange }, Dt);
+            if (session.Phase == SessionPhase.Replay)
+            {
+                gained = MathF.Max(gained, EnergyOf(car) - before);
+                before = EnergyOf(car);
+            }
+            if (car.BodyHit.Frame.Kind == SegmentKind.Overpass) furthest = MathF.Max(furthest, MathF.Abs(car.BodyHit.Lateral));
+        }
+        _out.WriteLine($"wreck on the bridge at {speed:F0} m/s and {degrees:F0} deg: {gained / 1000f:F1} kJ gained at most in a frame, furthest from the middle {furthest:F2} m, crash {session.LastCrash}, {car.Position.Y:F1} m up");
+        Assert.Equal(CrashReason.HitBuilding, session.LastCrash);
+        Assert.True(gained < 0.01f * 0.5f * car.Spec.MassKg * speed * speed, $"a touch gave the wreck {gained / 1000f:F1} kJ");
+        Assert.True(furthest < car.BodyHit.Frame.HalfWidth, "stays between the rails");
+    }
+
+    /// <summary>The same for five cars over every speed and angle a player comes to a rail with: none of the wrecks leaves the deck, whether the blow or the damage before it wrecked it.</summary>
+    [Fact]
+    public void No_wreck_leaves_a_bridge_over_its_rail()
+    {
+        var (crashes, driven, beyond) = (0, 0, 0);
+        foreach (var spec in new[] { VehicleSpec.FlatTwelve, VehicleSpec.V8Evo, VehicleSpec.HotHatch, VehicleSpec.Estate, VehicleSpec.FlatPlaneV8 })
+        {
+            for (var speed = 20f; speed <= 50f; speed += 5f)
+            {
+                for (var degrees = 10f; degrees <= 45f; degrees += 5f)
+                {
+                    var session = OnABridge(104f, 0f, degrees, speed, spec);
+                    var car = session.Car;
+                    var (gained, before, left) = (0f, float.MaxValue, false);
+                    for (var i = 0; i < 60 * 3; i++)
+                    {
+                        session.Step(new DriverInputs { Gear = DriverInputs.NoGearChange }, Dt);
+                        if (session.Phase == SessionPhase.Replay)
+                        {
+                            gained = MathF.Max(gained, EnergyOf(car) - before);
+                            before = EnergyOf(car);
+                        }
+                        left |= car.BodyHit.Frame.Kind == SegmentKind.Overpass && MathF.Abs(car.BodyHit.Lateral) > car.BodyHit.Frame.HalfWidth || car.Position.Y < 5f;
+                    }
+                    if (session.LastCrash == CrashReason.None) continue;
+                    crashes++;
+                    if (gained > 0.02f * 0.5f * spec.MassKg * speed * speed) driven++;
+                    if (left) beyond++;
+                }
+            }
+        }
+        _out.WriteLine($"{crashes} crashes into a rail: {driven} given new motion by it, {beyond} beyond the rail");
+        Assert.True(crashes > 50, "most of these are crashes");
+        Assert.Equal(0, beyond);
+        Assert.Equal(0, driven);
+    }
+
+    /// <summary>
+    /// A car that comes on to a bridge at an angle, a corner already far over the rail's line where the rail begins, is moved back over some frames (0.94), not thrown sideways in one.
+    /// </summary>
+    [Theory]
+    [InlineData(30f, 1f)]
+    [InlineData(30f, 2f)]
+    [InlineData(20f, 2f)]
+    public void A_bridges_rail_takes_a_car_in_without_a_jump(float degrees, float beside)
+    {
+        var session = OnABridge(-8f, beside, degrees, 14f);
+        var car = session.Car;
+        var jump = 0f;
+        var furthest = 0f;
+        for (var i = 0; i < 60 * 3; i++)
+        {
+            var before = car.Position;
+            session.Step(new DriverInputs { Gear = DriverInputs.NoGearChange }, Dt);
+            jump = MathF.Max(jump, MathF.Abs(Vector3.Dot(car.Position - before - car.Velocity * Dt, car.BodyHit.Frame.Lateral)));
+            if (i > 60 && car.BodyHit.Frame.Kind == SegmentKind.Overpass) furthest = MathF.Max(furthest, MathF.Abs(car.BodyHit.Lateral));
+        }
+        _out.WriteLine($"on to the bridge at {degrees:F0} deg, {beside:F0} m beside the middle: {jump:F2} m sideways at most in one frame, then {furthest:F2} m from the middle, crash {session.LastCrash}");
+        Assert.True(jump < 0.6f, $"jumped {jump:F2} m sideways");
+        Assert.True(furthest < car.BodyHit.Frame.HalfWidth, "held on the deck");
         Assert.NotEqual(CrashReason.FellOffBridge, session.LastCrash);
     }
 

@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from leaf_wood import read
 from plan import OUTER_HALF, OUTER_STEP, noise, smooth
 
-COTTONWOODS = 4      # models of them (dress.py: woody_cottonwood_[efgh])
+COTTONWOODS = 6      # models of them (dress.py: woody_cottonwood_[efghij])
 
 
 def concrete(steel, names, origin, box, ground, step=0.1):
@@ -279,14 +279,14 @@ def main():
         lists[name] = np.stack([q[:, 0], q[:, 1], q[:, 2], 90.0 * rng.integers(0, 4, len(q)), np.ones(len(q)), -q[:, 3], -q[:, 4], rng.random(len(q)), rng.random(len(q))], 1).astype(np.float32)
 
     # A grove of five stood there with one tree four times, drawn by chance: every cottonwood now takes the model whose nearest other tree is farthest from it.
-    # The first model has the evenest outline: it stands among others only, for alone in the open it would look clipped.
+    # The fifth is a column, as they grow in a row or a grove: it does not stand alone in the open.
     both = np.concatenate([lists["tree_solid"], lists["tree_cottonwood"]])
     apart = np.hypot(both[:, None, 0] - both[None, :, 0], both[:, None, 2] - both[None, :, 2]) + np.diag(np.full(len(both), 1e6))
     alone = apart.min(1) > 18.0
     model = np.arange(len(both)) % COTTONWOODS
     for _ in range(6):
         for i in range(len(both)):
-            nearest = [np.where(model == k, apart[i], 1e6).min() if k > 0 or not alone[i] else -1.0 for k in range(COTTONWOODS)]
+            nearest = [np.where(model == k, apart[i], 1e6).min() if k != 4 or not alone[i] else -1.0 for k in range(COTTONWOODS)]
             if max(nearest) > nearest[model[i]] + 0.5:
                 model[i] = int(np.argmax(nearest))
     both[:, 8] = (model + 0.5) / COTTONWOODS

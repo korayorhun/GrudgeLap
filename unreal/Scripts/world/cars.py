@@ -26,6 +26,10 @@ c *= 1.0 + Fuzz * 1.8 * edge * edge * edge;
 Occlusion = Orm.r * Vertex.a;
 Roughness = clamp(Orm.g * Rough, 0.04, 1.0);
 Specular = lerp(Shine, 0.18, saturate(Fuzz)) * lerp(0.35, 1.0, Vertex.a);
+// A sun a few degrees up lies along lids and pillars. There the engine's lobe rises to its full height for all but the smallest Specular (F_Schlick: 50 x F0 at the grazing end), a rough skin throws it
+// back as one broad sheet, and black plastic was brass, twice as light as the road (0.93). Glass as raked as a windscreen lets half of such a sun in, and a real grain stands in its own shadow: a fifth
+// is left, a glare near the pane, under the light of the road beside it. The view's own sun and the road's own measure of it (road_shaders.py): by day, by moonlight and under a deck nothing changes.
+Specular *= lerp(1.0, 0.2, 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z)));
 // Lean: little light comes out of a black skin's body, most of what one sees of it lies on its grain (CABIN_FILL_HLSL). With all of its colour in the body it stood in the sun like clay (0.93).
 Body = c * (1.0 - Lean);
 return c;"""
@@ -41,7 +45,9 @@ float3 v = normalize(V);
 float facing = dot(N, v), up = 2.0 * facing * N.z - v.z, glance = pow(1.0 - saturate(facing), 5.0);
 float sky = glance / (1.0 + 2.5 * glance) * smoothstep(0.35, 0.85, N.z) * smoothstep(-0.25, 0.15, up) * lerp(1.35, 0.45, smoothstep(0.12, 0.60, up)) * (1.0 - smoothstep(0.65, 0.95, up));
 // Cool: how blue that light is; bluer than this a black dashboard looks painted blue, for the picture's white is the sun's, not the sky's (0.93).
-return Shade * Air.rgb * (day + Sheen * sky * 2.0 * min(Air.a, 0.3) * float3(1.0 - Cool, 1.0, 1.0 + Cool));"""
+// Under a low sun the lids do without the engine's reflection of the sky too (CABIN_HLSL): here they get that part back.
+float low = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
+return Shade * Air.rgb * (day + Sheen * (1.0 + 0.6 * low) * sky * 2.0 * min(Air.a, 0.3) * float3(1.0 - Cool, 1.0, 1.0 + Cool));"""
 
 
 def daylight(m, colour, shade, x, y, sheen=None):
@@ -124,17 +130,21 @@ def level_materials():
             "mirror": at("M_Mirror"), "cabin": at("M_CabinTriplanar"), "cabin_instances": {}}
 
 
-def surfaces(package, path, master):
-    """The instances of M_Cabin a car's file asks for: material name -> instance."""
+def surfaces(package, path, master, worn=None):
+    """The instances of M_Cabin a car's file asks for: material name -> instance. worn (name -> instance): only those of them whose numbers are not the file's any more."""
     table = json.load(open(os.path.join(CABIN, "surfaces.json"), encoding="utf-8"))
     _, doc = ue.glb_names(path)
     made = {}
     for entry in doc.get("materials", []):
         name, extras = entry.get("name", ""), entry.get("extras", {})
-        if not name.startswith("C_") or "surface" not in extras:
+        if not name.startswith("C_") or "surface" not in extras or worn is not None and name not in worn:
             continue
         row = table[extras["surface"]]
         pbr = entry.get("pbrMetallicRoughness", {})
+        scalars = {"Repeats": 1.0 / (row["metres"] * extras.get("size", 1.0)), "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
+                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0)}
+        if worn is not None and all(abs(mel.get_material_instance_scalar_parameter_value(worn[name], key) - value) < 1e-3 for key, value in scalars.items()):
+            continue
         maps = {}
         for parameter, key, kind in (("Base", "base", "opaque"), ("Orm", "orm", "mask"), ("Normal", "normal", "normal")):
             if row.get(key):
@@ -142,12 +152,24 @@ def surfaces(package, path, master):
                 # A drawn face (one metre to the sheet) is read by the driver from the first frame on: it stays whole in memory.
                 maps[parameter] = ue.texture("Cabin", "T_" + os.path.splitext(os.path.basename(file))[0], file, kind, flip_green=kind == "normal", stay=key == "base" and row["metres"] == 1.0)
         tint = tuple(pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))
-        scalars = {"Repeats": 1.0 / (row["metres"] * extras.get("size", 1.0)), "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
-                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0)}
         # Lit: a face or a legend that shines at night, its colour (linear) as a share of the screen's white.
         light = tuple(extras.get("lit", row.get("lit", (0.0, 0.0, 0.0))))[:3] + (0.0,)
         made[name] = ue.instance(package, f"MI_{name}", master, scalars=scalars, vectors={"Tint": tint, "Lit": light}, textures=maps)
     return made
+
+
+def again(key, car, master):
+    """A car that stays as it was imported takes its surfaces' numbers from its cabin's own file (Import/Cars/parts) once more: a change of those alone costs no import."""
+    path = os.path.join(os.path.dirname(SOURCES), "Cars", "parts", f"{key}.glb")
+    worn = {}
+    for component in scene.mesh_components(car):
+        for look in map(component.get_material, range(component.get_num_materials())):
+            if isinstance(look, unreal.MaterialInstanceConstant) and look.get_name().startswith("MI_C_"):
+                worn[look.get_name().removeprefix("MI_")] = look
+    if worn and os.path.exists(path):
+        package = next(iter(worn.values())).get_path_name().removeprefix(f"{ue.GAME}/").split("/Materials/")[0]
+        if changed := surfaces(package, path, master, worn):
+            log(f"cars: {key} stays, {len(changed)} surface(s) with other numbers: {', '.join(sorted(changed))}")
 
 
 # A windscreen's real wipers (nodes Wiper_L, Wiper_R): how far each turns about its spindle over a sweep, degrees, clockwise seen from outside, and how much
@@ -304,17 +326,36 @@ def ready(car, copies):
     return moved
 
 
+def fine_normals(car):
+    """The windows' normals in 16 bits. In the engine's usual 8 they turn in steps of half a degree, which on paint is nothing; but a window mirrors, and in it straight steel broke at every corner
+    of the pane, and the sun on a black printed band fell into flat patches (0.94). Before scene.dress_car, which builds the same meshes without Nanite: Nanite keeps normals its own way."""
+    library, done = unreal.EditorStaticMeshLibrary, set()
+    for component in scene.mesh_components(car):
+        mesh = component.get_editor_property("static_mesh")
+        if mesh is None or mesh.get_path_name() in done or not component.get_owner().get_actor_label().startswith("Mdl_Glass"):
+            continue
+        done.add(mesh.get_path_name())
+        settings = library.get_lod_build_settings(mesh, 0)
+        settings.use_high_precision_tangent_basis = True
+        settings.recompute_normals = False
+        mesh.modify()
+        library.set_lod_build_settings(mesh, 0, settings)
+        eal.save_loaded_asset(mesh, False)
+    return len(done)
+
+
 def soften_plates(car):
     """The number plate stands in the middle of the chase picture, its strokes there a pixel or two wide: from plain mip levels the letters come and go with every frame, from slightly blurred
-    ones they hold still."""
+    ones they hold still. It stays whole in the card's memory: streamed, the Testarossa's was drawn from the smallest level, a grey smear beside the sharp ones of the other cars (0.94)."""
     soft = unreal.TextureMipGenSettings.TMGS_BLUR1
     for component in scene.mesh_components(car):
         for worn in map(component.get_material, range(component.get_num_materials())):
             if not isinstance(worn, unreal.MaterialInstanceConstant) or not worn.get_name().startswith("CarPlate"):
                 continue
             picture = mel.get_material_instance_texture_parameter_value(worn, "BaseColorTexture")
-            if picture is not None and picture.get_editor_property("mip_gen_settings") != soft:
+            if picture is not None and (picture.get_editor_property("mip_gen_settings") != soft or not picture.get_editor_property("never_stream")):
                 picture.set_editor_property("mip_gen_settings", soft)
+                picture.set_editor_property("never_stream", True)
                 eal.save_loaded_asset(picture, False)
 
 
@@ -378,6 +419,7 @@ def cars():
         old = next((a for a in ue.actor_sub.get_all_level_actors() if a is not None and a.actor_has_tag(tag)), None)
         mark = "GLP.Stamp=" + "+".join(stale.stamp(p) for p in (path, arms_file(key)) if os.path.exists(p))
         if old is not None and old.actor_has_tag(mark):
+            again(key, old, master)
             continue
         if old is None:
             log(f"cars: {tag} ({key}) is not in the level")
@@ -387,6 +429,7 @@ def cars():
         car = bring(package, path)
         car.set_actor_label(label)
         car.set_actor_transform(place, False, True)
+        fine = fine_normals(car)
         home, scene.GAME = scene.GAME, f"{ue.GAME}/{package}"
         try:
             scene.dress_car(car, level_materials())
@@ -418,5 +461,5 @@ def cars():
         ready(car, copies)
         soften_plates(car)
         settle_spares(package, master)
-        log(f"cars: {key} as {label} ({tag}), {parts} cabin part(s), {dressed} surface(s) of {len(looks)}, dials: {', '.join(dials) or 'none'}, arms: {held}")
+        log(f"cars: {key} as {label} ({tag}), {parts} cabin part(s), {dressed} surface(s) of {len(looks)}, dials: {', '.join(dials) or 'none'}, arms: {held}, {fine} glass mesh(es) with fine normals")
     mirrors()

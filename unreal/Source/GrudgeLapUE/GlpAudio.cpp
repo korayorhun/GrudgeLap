@@ -3,6 +3,7 @@
 #include "GlpInstance.h"
 
 #include "GlpLibrary.h"
+#include "GlpTune.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
@@ -118,6 +119,55 @@ FString UGlpAudio::MusicFolder()
 	return FPaths::Combine(GlpInstance::DataDir(), TEXT("music"));
 }
 
+FString UGlpAudio::OwnTune()
+{
+	return FPaths::Combine(AudioDirectory(), TEXT("music"), TEXT("replay.wav"));
+}
+
+bool UGlpAudio::MakeTune(const FString& File)
+{
+	FClip Tune, Own;
+	if (!(File.EndsWith(TEXT(".ogg")) && LoadOggClip(File, Tune)) && !GlpTune::Read(File, Tune.Samples, Tune.Channels, Tune.Rate))
+	{
+		return false;
+	}
+	LoadClip(OwnTune(), Own, 2);
+	GlpTune::Fit(Tune.Samples, Tune.Channels, Tune.Rate, GlpTune::Loudness(Own.Samples, Own.Channels, Own.Rate));
+	// The new one is written under a name of its own first, and the player's files are touched last: a file without a sound in it, a full disk or a tune that another program holds open costs nothing.
+	const FString Folder = MusicFolder(), Mine = FPaths::Combine(Folder, TEXT("replay.wav"));
+	const FString New = FPaths::Combine(Folder, TEXT("replay-new.wav")), Aside = FPaths::Combine(Folder, TEXT("replay-aside.wav"));
+	IFileManager& Files = IFileManager::Get();
+	Files.MakeDirectory(*Folder, true);
+	const bool bHad = Files.FileExists(*Mine);
+	if (Tune.Frames() < Tune.Rate || !GlpTune::Write(New, Tune.Samples, Tune.Channels, Tune.Rate) || (bHad && !Files.Move(*Aside, *Mine, true, true)))
+	{
+		Files.Delete(*New, false, true, true);
+		UE_LOG(LogGlpAudio, Log, TEXT("%s is not taken: %.1f s of it can be heard"), *File, Tune.Frames() / FMath::Max(Tune.Rate, 1.f));
+		return false;
+	}
+	if (!Files.Move(*Mine, *New, true, true))
+	{
+		if (bHad)
+		{
+			Files.Move(*Mine, *Aside, true, true);
+		}
+		return false;
+	}
+	if (bHad)
+	{
+		Files.Move(*FPaths::Combine(Folder, TEXT("replay-before.wav")), *Aside, true, true);
+	}
+	UE_LOG(LogGlpAudio, Log, TEXT("the replay's tune is %s now"), *File);
+	return true;
+}
+
+void UGlpAudio::ReloadTune()
+{
+	const int32 Style = LoadedStyle;
+	GameClips.Reset();
+	SetCar(Style);
+}
+
 FString UGlpAudio::AudioDirectory()
 {
 	// Staged beside the binaries by the build; straight from the repository as a fallback.
@@ -210,18 +260,25 @@ bool UGlpAudio::LoadOggClip(const FString& File, FClip& Clip)
 		UE_LOG(LogGlpAudio, Warning, TEXT("not a readable Ogg Vorbis file: %s"), *File);
 		return false;
 	}
-	TArray<uint8> Pcm;
-	Pcm.SetNumZeroed(Quality.SampleDataSize);
-	Vorbis.ExpandFile(Pcm.GetData(), &Quality);
+	// No more than GlpTune::Fit may keep: an hour's mix would hold two gigabytes and stand for seconds. And not by ExpandFile, which never comes back from a file that holds less than it announces
+	// (two joined into one, the second of them mono).
 	const int32 Channels = static_cast<int32>(Quality.NumChannels);
-	const int32 Frames = Pcm.Num() / (static_cast<int32>(sizeof(int16)) * Channels);
+	const int32 Stride = static_cast<int32>(sizeof(int16)) * Channels;
+	const int32 Frames = static_cast<int32>(FMath::Min<int64>(Quality.SampleDataSize / Stride, static_cast<int64>((GlpTune::LongestSeconds + 10.f) * Quality.SampleRate)));
+	TArray<uint8> Pcm;
+	Pcm.SetNumZeroed(Frames * Stride);
+	Vorbis.ReadCompressedData(Pcm.GetData(), false, static_cast<uint32>(Pcm.Num()));
 	const int16* Samples = reinterpret_cast<const int16*>(Pcm.GetData());
 	Clip.Rate = static_cast<float>(Quality.SampleRate);
 	Clip.Channels = FMath::Min(Channels, 2);
 	Clip.Samples.SetNumUninitialized(Frames * Clip.Channels);
+	// Vorbis' order: left, centre, right of three channels and of five and more. The centre is where the voice is, and belongs to both ears.
+	const bool bCentre = Channels == 3 || Channels >= 5;
 	for (int32 i = 0; i < Clip.Samples.Num(); i++)
 	{
-		Clip.Samples[i] = Samples[i / Clip.Channels * Channels + i % Clip.Channels] / 32768.f;
+		const int16* Frame = Samples + i / Clip.Channels * Channels;
+		const int32 Side = i % Clip.Channels;
+		Clip.Samples[i] = (Frame[bCentre ? 2 * Side : Side] + (bCentre ? UE_INV_SQRT_2 * Frame[1] : 0.f)) / 32768.f;
 	}
 	return Frames > 1;
 #else
@@ -477,15 +534,19 @@ void UGlpAudio::Update(const glp_state& State, const FGlpSoundScene& Scene, floa
 
 	FGlpWorldSound::FFrame About;
 	const bool bWorld = World.Update(State, Scene, Found.bCovered, DeltaSeconds, About);
+	// What scrapes, burns and breaks, in the drive, in the wreck's two seconds and in the replay.
+	FGlpCrashSound::FFrame Breaks;
+	const bool bBreaks = Wreck.Update(Scene, World.Recordings(), DeltaSeconds, Breaks);
+	Frame.Thump = FMath::Max(Frame.Thump, Breaks.Thump);
 	if (!DumpFile.IsEmpty())
 	{
 		if (Traced.IsEmpty())
 		{
-			Traced = FString::Printf(TEXT("time,phase,speed,rpm,load,inside,roll,squeal,howl,scrub,gravel,abs,echo,gap,passing,covered,thump,%s\n"), FGlpWorldSound::TraceHead());
+			Traced = FString::Printf(TEXT("time,phase,speed,rpm,load,inside,roll,squeal,howl,scrub,gravel,abs,echo,gap,passing,covered,thump,%s,%s\n"), FGlpWorldSound::TraceHead(), FGlpCrashSound::TraceHead());
 		}
 		const FGlpCarNoise::FFrame& Car = Frame.Car;
-		Traced += FString::Printf(TEXT("%.3f,%d,%.1f,%.0f,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.1f,%.2f,%d,%.2f,%s\n"), Dumped.load(std::memory_order_relaxed) / static_cast<float>(MixRate), State.phase, State.speed, Rpm, Load,
-			Scene.bInside ? 1 : 0, Car.Level[0], Car.Level[1], Car.Level[2], Car.Level[3], Car.Level[4], Car.Abs, Frame.Echo, Frame.EchoGap, Car.Passing, Found.bCovered ? 1 : 0, Frame.Thump, *World.Trace(About));
+		Traced += FString::Printf(TEXT("%.3f,%d,%.1f,%.0f,%.2f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.1f,%.2f,%d,%.2f,%s,%s\n"), Dumped.load(std::memory_order_relaxed) / static_cast<float>(MixRate), State.phase, State.speed, Rpm, Load,
+			Scene.bInside ? 1 : 0, Car.Level[0], Car.Level[1], Car.Level[2], Car.Level[3], Car.Level[4], Car.Abs, Frame.Echo, Frame.EchoGap, Car.Passing, Found.bCovered ? 1 : 0, Frame.Thump, *World.Trace(About), *Wreck.Trace());
 	}
 
 	// Without an audio device (-nosound) the synth never starts and queued commands would only pile up.
@@ -497,9 +558,13 @@ void UGlpAudio::Update(const glp_state& State, const FGlpSoundScene& Scene, floa
 			if (!bWorldHanded)
 			{
 				bWorldHanded = true;
-				SynthCommand([this, Set = World.Recordings()]() { World.Take(Set); });
+				SynthCommand([this, Set = World.Recordings()]() { World.Take(Set); Wreck.Take(Set); });
 			}
 			SynthCommand([this, About]() { World.Apply(About); });
+		}
+		if (bBreaks && bWorldHanded)
+		{
+			SynthCommand([this, Breaks]() { Wreck.Apply(Breaks); });
 		}
 	}
 }
@@ -655,6 +720,7 @@ int32 UGlpAudio::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 		CarNoise.Render(Current.Car, LoopVolume, OutAudio, Frames);
 	}
 	World.Render(OutAudio, Frames);
+	Wreck.Render(OutAudio, Frames);
 
 	const bool bRest = GlpSound::Wanted(GlpSound::ELayer::Rest);
 	for (int32 i = 0; i < Frames; i++)

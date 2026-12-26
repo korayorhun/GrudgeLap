@@ -1,5 +1,5 @@
-"""The vertical loop's steelwork: python steel_loop.py. Writes SM_Loop_<part>.glb, all parts with one origin, the point on the ground
-under the loop's centre (ORIGIN below, printed at the end and kept in placements.json), axes as the world's.
+"""The vertical loop's steelwork: python steel_loop.py [ropes | parts, as Guys]. Writes SM_Loop_<part>.glb (all of them, or the parts named), all parts with one origin,
+the point on the ground under the loop's centre (ORIGIN below, printed at the end and kept in placements.json), axes as the world's; ropes: only their table.
 
 What carries what: two plate girders beside the deck with the kerb rails on them, floor beams between them under the grating (which is not
 drawn here), outside each girder a bent pipe chord tied to it by a truss, frames across from chord to chord, posts to the ground where the
@@ -120,9 +120,12 @@ for i in range(1, N - 1):
     for lat in (-2.75, 2.75): p0 = a[0] + a[3] * lat - a[2] * 0.165 + a[1] * 0.012; p1 = b[0] + b[3] * lat - b[2] * 0.165 - b[1] * 0.012; A.add(beam(channel(0.150, 0.055, 0.006, 0.010, 0.05), p0, p1, a[2] + b[2], 0.21), "W_Steel_Paint", WHITE, 0.03)
 
 
+RODS = []                                # the braces as lines for the level (built.py ropes), in the form of LINES below, and after that the way out of the loop where they are
+
+
 def rod(a, b, r, tint=WHITE, clevis=True):
     """A brace of round bar with a clevis at each end and a turnbuckle near one."""
-    a, b = np.asarray(a, float), np.asarray(b, float); d = unit(b - a); L = np.linalg.norm(b - a); A.add(tube(a, b, r, 8, 0.4), "W_Steel_Paint", tint, 0.06); c = a + d * min(1.4, L * 0.25); x = unit(np.cross(d, UP if abs(d[1]) < 0.9 else (1, 0, 0))); y = np.cross(d, x)
+    a, b = np.asarray(a, float), np.asarray(b, float); d = unit(b - a); L = np.linalg.norm(b - a); A.add(tube(a, b, r, 8, 0.4), "W_Steel_Rod", tint, 0.06); RODS.append([*(a + ORIGIN).tolist(), *(b + ORIGIN).tolist(), 0.0, r, *(-fr(min(ST, key=lambda s: np.linalg.norm(pt(s, 0, 0) - (a + b) / 2)))[2]).tolist()]); c = a + d * min(1.4, L * 0.25); x = unit(np.cross(d, UP if abs(d[1]) < 0.9 else (1, 0, 0))); y = np.cross(d, x)
     for q in (-1, 1): A.add(beam(flat(0.016, 0.030), c - d * 0.17 + x * q * (r + 0.014), c + d * 0.17 + x * q * (r + 0.014), up=y, step=0.12), "W_Steel_Galv", OLD, 0.12)
     for q in (-1, 1): A.add(tube(c + d * q * 0.13, c + d * q * 0.19, r + 0.022, 6, 0.1, True), "W_Steel_Galv", OLD, 0.12)
     if clevis:
@@ -251,7 +254,7 @@ MAST = [mast("MastA", 19.4, 2.85, FWD, 0), mast("MastB", -19.4, 14.65, -FWD, 1)]
 
 
 # ---- guys ------------------------------------------------------------------------------------------------------------------------------------
-LINES = []                               # the guys as lines for the level (built.py steel): from, to, the sag in the middle, the radius; metres in the world
+LINES = []                               # the guys as lines for the level (built.py ropes): from, to, the sag in the middle, the radius; metres in the world
 
 
 def guy(top, u, w, seed, r=0.0127):
@@ -262,7 +265,7 @@ def guy(top, u, w, seed, r=0.0127):
     for s in (-1, 1): A.add(beam(flat(0.030, 0.009), q(-0.02) + side * s * 0.020, q(0.11) + side * s * 0.020, side, 0.1, xdir=np.cross(side, d)), "W_Steel_Galv", OLD, 0.15); A.add(beam(flat(0.022, 0.013), q(0.20) + side * s * 0.027, q(0.62) + side * s * 0.027, side, 0.1, xdir=np.cross(side, d)), "W_Steel_Galv", OLD, 0.15)
     for a, b, rr in ((0.09, 0.34, 0.013), (0.48, 0.74, 0.013), (0.19, 0.25, 0.034), (0.57, 0.63, 0.034), (0.09, 0.115, 0.026)): A.add(tube(q(a), q(b), rr, 10, 0.1, True), "W_Steel_Galv", OLD, 0.15)
     t = np.linspace(0, 2 * np.pi, 21); A.add(pipe(q(0.80) + d * (0.055 * np.cos(t))[:, None] + side * (0.034 * np.sin(t))[:, None], 0.010, 8), "W_Steel_Galv", OLD, 0.15); L = np.linalg.norm(top - eye); a, b = q(0.86), top - d * 0.30; sag = 0.0045 * L; f = lambda k: a + (b - a) * k - UP * 4 * sag * k * (1 - k); m = 7.0 / np.linalg.norm(b - a); O = np.array([f(k) for k in np.linspace(0, m, 180)])
-    A.add(rope_on(O, r), "W_Steel_Galv", (0.62, 0.60, 0.56), 0.10); O = np.array([f(k) for k in np.linspace(m, 1, 60)]); A.add(pipe(O, r * 0.95, 8), "W_Steel_Galv", (0.62, 0.60, 0.56), 0.10); up = np.cross(side, d); tail = [f(k) + up * (0.030 if i else 0.012) for i, k in enumerate(np.linspace(0.004, 0.05, 6))]; A.add(pipe(np.array(tail), r, 8), "W_Steel_Galv", (0.62, 0.60, 0.56), 0.10)
+    A.add(rope_on(O, r), "W_Steel_Rope", (0.62, 0.60, 0.56), 0.10); O = np.array([f(k) for k in np.linspace(m, 1, 60)]); A.add(pipe(O, r * 0.95, 8), "W_Steel_Rope", (0.62, 0.60, 0.56), 0.10); up = np.cross(side, d); tail = [f(k) + up * (0.030 if i else 0.012) for i, k in enumerate(np.linspace(0.004, 0.05, 6))]; A.add(pipe(np.array(tail), r, 8), "W_Steel_Rope", (0.62, 0.60, 0.56), 0.10)
     LINES.append([*(a + ORIGIN).tolist(), *(b + ORIGIN).tolist(), float(sag), r])
     for k in (0.006, 0.013, 0.020):
         c_ = f(k) + up * 0.015; A.add(plate(rect(0.032, 0.052), 0.030, c_ - up * 0.024, side, d, 0.003, 0), "W_Steel_Galv", OLD, 0.12); t = np.linspace(0, np.pi, 9); u_ = c_ + side * (0.021 * np.cos(t))[:, None] + up * (0.018 + 0.020 * np.sin(t))[:, None]; A.add(pipe(np.concatenate([[u_[0] - up * 0.062], u_, [u_[-1] - up * 0.062]]), 0.006, 6), "W_Steel_Galv", OLD, 0.12)
@@ -276,8 +279,8 @@ for k, (u, w) in enumerate(((31.0, -7.5), (22.5, -17.0))): guy(place(19.4, 2.85,
 for k, (u, w) in enumerate(((-31.0, 25.0), (-22.5, 34.5))): guy(place(-19.4, 14.65, 23.6) + (-FWD if k == 0 else RIGHT) * 0.66, u, w, 530 + k)
 
 if __name__ == "__main__":
-    json.dump(LINES, open(os.path.join(OUT, "ropes_loop.json"), "w"))
+    json.dump(LINES, open(os.path.join(OUT, "ropes_loop.json"), "w")); json.dump(RODS, open(os.path.join(OUT, "ropes_loop_rods.json"), "w"))
     if "ropes" in sys.argv: sys.exit()
     v = np.array([(-60, 0, -60), (60, 0, -60), (60, 0, 60), (-60, 0, 60)], float); X, Z = np.meshgrid(np.linspace(-45, 45, 91), np.linspace(-45, 45, 91)); Y = _G(X + ORIGIN[0], Z + ORIGIN[2]); g = np.stack([X, Y, Z], -1).reshape(-1, 3); i = (np.arange(90)[:, None] * 91 + np.arange(90)).ravel()
-    A.finish(ground=(g, np.concatenate([np.stack([i, i + 91, i + 1], 1), np.stack([i + 1, i + 91, i + 92], 1)])), samples=24, ao=(0.25, 3.0), level=lambda x, z: _G(x + ORIGIN[0], z + ORIGIN[2])); print("origin", ORIGIN.tolist(), "grating", SA, SB, "panels", N, "chords from the ground", {k: np.round(v, 2).tolist() for k, v in IN.items()})
+    A.finish(ground=(g, np.concatenate([np.stack([i, i + 91, i + 1], 1), np.stack([i + 1, i + 91, i + 92], 1)])), samples=24, ao=(0.25, 3.0), level=lambda x, z: _G(x + ORIGIN[0], z + ORIGIN[2]), only=sys.argv[1:]); print("origin", ORIGIN.tolist(), "grating", SA, SB, "panels", N, "chords from the ground", {k: np.round(v, 2).tolist() for k, v in IN.items()})
     os.makedirs(WORK, exist_ok=True); json.dump({"origin": ORIGIN.tolist()}, open(os.path.join(WORK, "loop.json"), "w"))

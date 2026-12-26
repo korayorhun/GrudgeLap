@@ -37,6 +37,7 @@ car.material("C_Lining", "lining_cloth", (0.50, 0.455, 0.385))
 car.material("C_Visor", "plastic_fine", (0.47, 0.425, 0.355), bump=0.5)
 car.material("C_Carpet", "carpet", (0.115, 0.086, 0.062))
 car.material("C_Keys", "fleet_keys", 1.0, lit=0.5)
+car.material("C_Lens", "fleet_keys", 0.55, rough=1.0)                        # the reading lamp's lens, off: no legend that shines with the dials
 car.material("C_Hand", "plain", (0.80, 0.095, 0.022), rough=0.5, lit=(0.9, 0.25, 0.10))
 
 _add = car.add
@@ -595,7 +596,7 @@ def roof():
     car.add("Cabin_Roof", take(526, 638, 527, 624, mat="C_Low", k=2, shift=3) + take(529, 565, mat="C_Top", k=2), 0.05)
     car.add("Cabin_Seats", take(561, 621, mat="C_Seat", k=1), 0.05)
     car.add("Cabin_Roof", take(554, 606, mat="C_Lining", k=2, angle=50, shift=4), 0.03)
-    car.add("Cabin_Roof", take(592, 596, mat="C_Visor", k=3) + keys(282))
+    car.add("Cabin_Roof", take(592, 596, mat="C_Visor", k=3) + pictured(car, old, 282, mat="C_Lens").aged(0.3, 0.0))
     # The lamp over the rear seats, in its opening in the lining: without it the roof's bare paint showed there.
     car.add("Cabin_Roof", take(*old.find(node="mesh_Body_mat_inside_gauges_0", low=(-0.16, -1.47, 0.68), high=(0.16, -1.34, 0.73)), mat="C_Visor", k=1), 0.02)
     car.add("Cabin_Roof", take(555, 622, 623, mat="C_Visor", k=2), 0.02)

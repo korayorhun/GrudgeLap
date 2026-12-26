@@ -41,7 +41,7 @@ namespace GlpGraphics
 		int32 Upscaling;            // as AGlpGame::UpscaleChoice counts them
 		bool bRayReconstruction;
 		bool bFewerPixels;          // a very large window's picture at FewerPixels
-		float Share;                // of the time at HIGH and QUALITY without Ray Reconstruction, measured on an RTX 5060 at 1080 lines (0.92)
+		float Share;                // of the time at HIGH and QUALITY without Ray Reconstruction, on the title screen of an RTX 5060 at 1080 lines (0.94); a drive's lie within 0.1 of it, ULTRA's within 0.35
 	};
 
 	/** The card and its window, as far as the choice asks. */
@@ -55,7 +55,7 @@ namespace GlpGraphics
 	/** The steps from the finest picture to the lightest: Ray Reconstruction goes first, then the share of the picture that is rendered, then a very large window's pixels, the look last. */
 	constexpr int32 SuitSteps = 11;
 	constexpr int32 SuitBase = 1;         // HIGH, QUALITY, Ray Reconstruction: the picture a card is measured with
-	constexpr float SuitEnoughMs = 27.f;  // thirty-seven pictures a second on a clear day, so that the rain, the night and the traffic stay over thirty
+	constexpr float SuitEnoughMs = 23.5f; // of the title screen. From the seat a drive takes about a sixth longer (0.94): thirty-six pictures a second on a clear day, so that the rain, the night and the traffic stay at about thirty
 	const FSuit& Suit(int32 Step);
 	/** What a step should cost this card, as a share of the time at HIGH and QUALITY without Ray Reconstruction. */
 	float Cost(int32 Step, const FCard& Card);

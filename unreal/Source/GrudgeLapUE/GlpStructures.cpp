@@ -128,6 +128,55 @@ void FGlpStructures::Begin(const FGlpLibrary& Library, glp_session Session, cons
 	}
 }
 
+float FGlpStructures::SunAt(const FVector3f& Point, const FVector3f& Sun)
+{
+	float Share = 1.f;
+	for (int32 i = 0; i + 1 < UE_ARRAY_COUNT(Decks); i++)
+	{
+		const FDeck& From = Decks[i];
+		const FDeck& To = Decks[i + 1];
+		const FVector3f Start(From.X, From.Y, From.Z), Piece = FVector3f(To.X, To.Y, To.Z) - Start, Way = Start + Piece * 0.5f - Point;
+		const float Off = Way | Sun;
+		// Another deck begins, or the ray passes well beside this piece.
+		if (Piece.SizeSquared() > 12.f || Off < -7.f || (Way - Sun * Off).SizeSquared() > 49.f)
+		{
+			continue;
+		}
+		// The loop's road turns by an eighth of a radian in each piece, towards the loop's middle; a bridge's by next to nothing.
+		const FVector3f Turns(To.AlongX - From.AlongX, To.AlongY - From.AlongY, To.AlongZ - From.AlongZ);
+		const bool bLoop = Turns.SizeSquared() > 0.01f;
+		const FVector3f Along = Piece.GetSafeNormal(), Across = ((bLoop ? Turns : FVector3f(0.f, 1.f, 0.f)) ^ Along).GetSafeNormal(), Square = Along ^ Across;
+		const float Slope = Square | Sun;
+		const float Far = FMath::Abs(Slope) > 1e-3f ? (Square | (Start - Point)) / Slope : -1.f;
+		const FVector3f Hit = Point + Sun * Far - Start;
+		if (Far > 0.f && (Hit | Along) >= 0.f && (Hit | Along) <= Piece.Size() && FMath::Abs(Hit | Across) <= HalfWidth)
+		{
+			Share = FMath::Min(Share, bLoop ? 0.25f : 0.f);
+		}
+	}
+	return Share;
+}
+
+int32 FGlpStructures::SelfTest(TArray<FString>& Failures)
+{
+	int32 Checks = 0;
+	auto Check = [&Checks, &Failures](bool bHolds, const TCHAR* What)
+	{
+		Checks++;
+		if (!bHolds)
+		{
+			Failures.Add(FString::Printf(TEXT("structures: %s"), What));
+		}
+	};
+	const FVector3f Zenith(0.f, 1.f, 0.f), Slant = FVector3f(-0.6f, 0.77f, 0.2f).GetSafeNormal();
+	Check(SunAt(FVector3f(36.f, 5.f, -443.f), Zenith) == 0.25f, TEXT("a quarter of the sun comes through the loop's steel over the car"));
+	Check(SunAt(FVector3f(36.f, 3.f, -443.f), Slant) == 0.25f, TEXT("and through its wall ahead"));
+	Check(SunAt(FVector3f(36.f, 5.f, -425.f), Zenith) == 1.f && SunAt(FVector3f(36.f, 5.f, -443.f), FVector3f(0.f, 0.f, 1.f)) == 1.f, TEXT("beside the loop and out of its open side the sun is whole"));
+	Check(SunAt(FVector3f(36.f, 31.5f, -443.f), Zenith) == 1.f, TEXT("nothing stands over the loop"));
+	Check(SunAt(FVector3f(-39.f, 0.3f, 0.f), Zenith) == 0.f && SunAt(FVector3f(-39.f, 2.f, 0.f), Zenith) == 1.f, TEXT("under a bridge there is none, on it all"));
+	return Checks;
+}
+
 void FGlpStructures::Find(const glp_state& State, const glp_car_spec& Spec, FFound& Out)
 {
 	Out = FFound();

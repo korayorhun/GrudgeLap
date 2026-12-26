@@ -51,7 +51,7 @@ car.material("C_Mask", "plastic_fine", (0.105, 0.107, 0.111), rough=0.98, bump=0
 car.material("C_Strip", "metal_satin", (0.36, 0.365, 0.37), rough=1.0, metal=0)
 car.material("C_Light", "plastic_coarse", (0.285, 0.283, 0.270), rough=1.02)
 car.material("C_LightFine", "plastic_fine", (0.330, 0.328, 0.315), rough=1.06, bump=0.6)
-car.material("C_Post", "plastic_fine", (0.165, 0.164, 0.157), rough=1.06, bump=0.6)     # the pillars: in photographs a middle grey between the light lining and the dark dash
+car.material("C_Post", "plastic_coarse", (0.165, 0.164, 0.157), rough=1.06, bump=2.4, size=1.35)     # the pillars: in photographs a middle grey between the light lining and the dark dash, their moulded grain plain to see
 car.material("C_Wheel", "leather_wheel", (0.034, 0.035, 0.037), rough=1.0)
 car.material("C_Pad", "plastic_coarse", (0.0345, 0.035, 0.0357), rough=1.03, bump=0.8)
 car.material("C_Cloth", "cloth_a", (0.205, 0.212, 0.222))
@@ -76,11 +76,16 @@ both = lambda g, turned=True: g + (g.mirror(0, XC).shift_uv(0.137, 0.071) if tur
 
 # --- the dashboard's upper skin -------------------------------------------------------------------------------------------------------------------------------------------------
 def section(x):
-    e = float(smooth((abs(x - XC) - 0.44) / 0.06))              # the ends, where the vents sit, stand steeper
-    return [(x, 0.385, 0.099), (x, 0.348, 0.104), (x, 0.334, 0.165 - 0.012 * e), (x, 0.386 - 0.020 * e, 0.2760 - 0.010 * e), (x, 0.555, 0.2870 - 0.006 * e), (x, glass_y(x) - 0.010, 0.3080 - 0.004 * e)]
+    d = abs(x - XC)
+    e = float(smooth((d - 0.44) / 0.06))                        # the ends, where the vents sit, stand steeper
+    # Past the vents the same skin runs on to the door, its front edge rounding off into the corner under the pillar's foot: a piece of its own there read as a hole behind a board.
+    q = min(max((d - 0.6345) / 0.0940, 0.0), 1.0)
+    back, rise = 0.158 * (1 - math.sqrt(1 - q * q)), 0.020 * q * q
+    return [(x, 0.385 + back, 0.099), (x, 0.348 + back, 0.104), (x, 0.334 + back, 0.165 - 0.012 * e), (x, 0.386 - 0.020 * e + back, 0.2760 - 0.010 * e + rise), (x, 0.555 + 0.30 * back, 0.2870 - 0.006 * e + rise),
+            (x, (glass_y(x) - 0.010) * (1 - q) + 0.625 * q, 0.3080 - 0.004 * e + 0.5 * rise)]
 
 
-XS = [-0.622, -0.585, -0.545, -0.505, -0.465, -0.40, -0.25, -0.10, 0.10, 0.25, 0.40, 0.49, 0.53, 0.57, 0.61, 0.647]
+XS = [-0.716, -0.700, -0.676, -0.650, -0.622, -0.585, -0.545, -0.505, -0.465, -0.40, -0.25, -0.10, 0.10, 0.25, 0.40, 0.49, 0.53, 0.57, 0.61, 0.647, 0.675, 0.701, 0.725, 0.741]
 bare = loft([section(x) for x in XS], [0, 0.010, 0.060, 0.060, 0.20, 0], 0.010, ABOVE)
 front = lambda pts, s=None: (s or bare).drop([(p[0], 0.0, p[1]) for p in pts], (0, 1, 0))
 above = lambda pts, s=None: (s or bare).drop([(p[0], p[1], 0.60) for p in pts], (0, 0, -1))
@@ -128,19 +133,14 @@ def dash():
     car.add("Cabin_Dash", pipe(line, 0.0042, 8, mat="C_Rubber"))
 
 
-def cheek(ends=((-0.604, 0.404, -0.016), (-0.632, 0.414, -0.018), (-0.660, 0.434, -0.010), (-0.690, 0.462, 0.012), (-0.716, 0.492, 0.026))):
-    """The skin from the dash's end to the door, into which the pillar's foot runs. ends: x, its front edge, how much it rises towards the door: so that the driver sees the joint with the foot
-    as one line, within a third of a degree of straight (joint)."""
-    return loft([[(x, y + 0.004, 0.120), (x, y, 0.236 + 0.6 * r), (x, y + 0.030, 0.2630 + r), (x, 0.625, 0.2840 + r)] for x, y, r in ends], [0, 0.012, 0.026, 0], 0.012, (0.1, -0.6, 0.8)).lifted(wave(0.0004, 0.12, 16))
-
-
 def corners():
-    """Where the dash's end, the pillar's foot and the door meet: a cheek runs from the dash's end to the door, a trim closes the footwell's front corner."""
-    c = cheek()
+    """Under the dash's ends a trim closes the footwell's front corner."""
     k = loft([[(-0.560, 0.610, z), (-0.632, 0.590, z), (-0.6640, 0.535, z), (-0.6780, 0.462, z)] for z in (-0.345, -0.20, -0.05, 0.10, 0.19)], [0, 0.030, 0.030, 0], 0.016, (1.0, -0.8, 0)).lifted(wave(0.0006, 0.2, 17))
     # Between the door's sail and the pillar's foot the car's paint glowed through a chink: a black plate stands behind it, a few millimetres off the body's wall.
     p = strip(np.array([[(-0.705, 0.525, z), ((x - 0.705) / 2, (y + 0.525) / 2, z), (x, y, z)] for x, y, z in ((-0.7410, 0.537, 0.232), (-0.7385, 0.537, 0.255), (-0.7350, 0.537, 0.270), (-0.7265, 0.535, 0.284))]), mat="C_Dark")
-    return panel(c, c.whole(0.001, 0.003), (), 0.002, 0.006, 0.013, mat="C_Skin") + k.sheet(0.018, "C_LightFine") + facing(p, (0, -1, 0))
+    # Its outer edge runs back along the body's wall: past the bare edge a slit of a millimetre still showed the paint, a bright dot at the pillar's foot.
+    lip = strip(np.array([[(x, y, z), (x + 0.0006, y - 0.020, z)] for x, y, z in ((-0.7410, 0.537, 0.232), (-0.7385, 0.537, 0.255), (-0.7350, 0.537, 0.270), (-0.7265, 0.535, 0.284))]), mat="C_Dark")
+    return k.sheet(0.018, "C_LightFine") + facing(p, (0, -1, 0)) + facing(lip, (1, 0, 0))
 
 
 def border():
@@ -495,19 +495,23 @@ def post():
         at = lambda a, h: np.array([gx, gz]) + t * a + n * h
         ridge = at(float(np.interp(y, [0.015, 0.205, 0.395, 0.585], [0.060, 0.068, 0.084, 0.092])), float(np.interp(y, [-0.08, -0.050, -0.012, 0.03, 0.205, 0.395, 0.585], [0.012, 0.015, 0.019, 0.021, 0.022, 0.023, 0.022])))
         a, b, c = at(0.014, 0.014), at(wide - 0.006, 0.013), at(wide + 0.004, 0.004)
-        rows.append([(gx + lip, y, g - 0.0045), (a[0], y, a[1]), (ridge[0], y, ridge[1]), (b[0], y, b[1]), (c[0], y, c[1])])
+        # One soft curve from edge to edge: over few corners with small roundings it stood there in flat lengthwise bands.
+        m, r = 0.42 * a + 0.58 * ridge + n * 0.0016, 0.5 * (ridge + b) + n * 0.0020
+        rows.append([(q[0], y, q[1]) for q in ((gx + lip, g - 0.0045), a, m, ridge, r, b, c)])
     # The foot spreads towards the middle as it goes down: its inner flank stands upright, and led straight down along itself it lay in folds, with a black slit in them (0.93).
     first = np.array(rows[0])
     for y, sink, out in ((0.598, 0.020, 0.001), (0.607, 0.052, 0.002), (0.613, 0.095, 0.004), (0.617, 0.145, 0.006)):
-        rows.insert(0, [tuple(q) for q in np.c_[first[:, 0] - out + sink * np.array([0.36, 0.12, 0, 0, 0]), np.full(5, y), first[:, 2] - sink]])
-    radii, toward = (0, 0.012, 0.030, 0.008, 0), (-0.1, -0.3, 0.3)
-    return pillar(rows, "C_Post", [np.array(r[4]) for r in rows if r[4][1] < 0.310], radii=radii, toward=toward) + joint(loft(rows, list(radii), 0.010, toward), cheek())
+        rows.insert(0, [tuple(q) for q in np.c_[first[:, 0] - out + sink * np.array([0.18, 0.08, 0.03, 0, 0, 0, 0]), np.full(7, y), first[:, 2] - sink]])
+    radii, toward = (0, 0.016, 0.120, 0.120, 0.080, 0.012, 0), (-0.1, -0.3, 0.3)
+    return pillar(rows, "C_Post", [np.array(r[-1]) for r in rows if r[-1][1] < 0.310], radii=radii, toward=toward) + joint(loft(rows, list(radii), 0.010, toward), bare)
 
 
 def joint(s, skin):
-    """A black rubber bead where the pillar's foot runs into the cheek: both are curved, and the bare line where they meet wandered like a torn edge. At the dash's end it goes under the dash."""
+    """A black rubber bead where the pillar's foot runs into the dash's skin: both are curved, and the bare line where they meet wandered like a torn edge."""
     uv = np.stack(np.meshgrid(np.arange(0.001, skin.U, 0.002), np.arange(0.001, skin.V, 0.002), indexing="ij"), -1).reshape(-1, 2)
-    q, n = skin.at(uv), skin.normal(uv)
+    q = skin.at(uv)
+    here = (q[:, 0] < -0.590) & (q[:, 1] > 0.460)
+    q, n = q[here], skin.normal(uv[here])
     def out(P):                                                    # how far a point stands out of the skin; where it is not over it, far
         d = P[:, None] - q[None]
         i = (d ** 2).sum(-1).argmin(1)

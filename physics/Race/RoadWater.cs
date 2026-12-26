@@ -1,14 +1,16 @@
+using System.Numerics;
+
 namespace GrudgeLap.Physics;
 
 /// <summary>
 /// Where water stands on the road that the Unreal version draws (0.93): the same field as its road shader's
 /// (unreal/Scripts/world/road_shaders.py, <c>Puddle</c>), so the tyres meet the puddles the driver sees. Two noises of
 /// 67 and 19 metres lie across the road at odd angles; what the wheels have worn down and the edges, where the crown
-/// sends it, gather more. Left out are the shader's last centimetres, the asphalt's own hollows and stones: a tyre's
-/// patch covers them.
+/// sends it, gather more, and none stays where the road falls away. Left out are the shader's last centimetres, the
+/// asphalt's own hollows and stones: a tyre's patch covers them.
 /// </summary>
-/// <remarks>The noise (road-water.bin, 256 x 256 texels of three channels) is the picture's own noise.png at half its
-/// size; unreal/Scripts/world/road_water.py writes it again when that changes.</remarks>
+/// <remarks>The noise (road-water.bin, 256 x 256 texels of three channels) is the road material's own T_Road_Noise.png at
+/// half its size; unreal/Scripts/world/road_water.py writes it again when that changes.</remarks>
 public sealed class RoadWater : PuddleMap
 {
     private const int Size = 256;
@@ -46,8 +48,21 @@ public sealed class RoadWater : PuddleMap
         var beyond = x + 5.5f - halfWidth;
         var field = 0.95f * (wide - 0.5f) + 0.75f * (Tap(1, u, v) - 0.5f) + 0.35f * (Tap(2, u, v) - 0.5f)
             + 0.15f * track + 0.20f * Even(4.3f, 4.9f, beyond) - 0.45f * Even(5.05f, 5.4f, beyond);
-        return Math.Clamp((field - 0.25f) * 11f, 0f, 1f);
+        return Math.Clamp((field - 0.25f) * 18f, 0f, 1f);
     }
+
+    /// <inheritdoc/>
+    public override float At(float lateral, float halfWidth, float distance, Vector3 normal)
+    {
+        var level = Level(normal);
+        return level > 0f ? level * At(lateral, halfWidth, distance) : 0f;
+    }
+
+    /// <summary>
+    /// What is left of a puddle where the road falls away, lengthwise or across: all of it up to 1.5 in a hundred, nothing
+    /// from 4 in a hundred on (the shader's <c>level</c>). The film of rain on the hill stays: it is the weather's.
+    /// </summary>
+    private static float Level(Vector3 normal) => 1f - Even(0.015f, 0.04f, MathF.Sqrt(normal.X * normal.X + normal.Z * normal.Z));
 
     private static float Bell(float x) => MathF.Exp(-x * x / 0.12f);
 

@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace GrudgeLap.Physics;
 
 /// <summary>
@@ -43,6 +45,12 @@ public class PuddleMap
         var across = (Math.Clamp(lateral / MathF.Max(halfWidth, 0.1f), -1f, 1f) + 1f) * 0.5f * TilesAcross;
         return Sample(across, distance * TilesPerMetre);
     }
+
+    /// <summary>
+    /// The same under a wheel, where the road's unit normal is <paramref name="normal"/>. A tile lies on hills as on the
+    /// flat, as its view draws it.
+    /// </summary>
+    public virtual float At(float lateral, float halfWidth, float distance, Vector3 normal) => At(lateral, halfWidth, distance);
 
     /// <summary>Bilinear between the samples, wrapping round the tile's edges: the tile is seamless.</summary>
     public float Sample(float u, float v)

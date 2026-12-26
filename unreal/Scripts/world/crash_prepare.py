@@ -1,6 +1,6 @@
 """What a damaged car is drawn with: Import/World/Crash/crash_<key>.glb from the level's own car (Import/World/Cars/car_<key>.glb, cars_prepare.py).
 
-Usage: python crash_prepare.py [<key...>]     (without keys: every car whose file is newer than its crash file)
+Usage: python crash_prepare.py [<key...>]     (without keys: every car whose file is newer than its crash file; truck and bus are keys too)
 
 A sound car is drawn by Nanite from the model's own triangles, some of them half a metre long. A dent needs vertices to move, so the body is cut finer here (2.5 cm where
 cars get hit, more on the roof), nothing else about it changed: the same surface, the same shading, the same material names. The game (GlpDamage) shows these meshes from the
@@ -9,7 +9,7 @@ that a blow can take it off; so does every pane.
 
 Meshes, all in the car's own frame (metres, x right, y up, z back): "front" (the shell ahead of the windscreen's foot), "bonnet" (cut out along its shut lines, so that it can stand up in a
 fold of its own), "innards" (what is seen under it, crash_innards.py), "rest", "part_<n>" (what may come off, the largest first), "pane_<kind>" (screen, rear, left, right: one mesh a side),
-"lens_front" and "lens_rear" (the lamps' glass).
+"lens_front" and "lens_rear" (the lamps' glass). The traffic's truck and bus (Import/World/Heavy) have only "rest" and the lenses: eleven tons take a dent from a car, no more.
 """
 import glob
 import os
@@ -29,6 +29,9 @@ from prepare_model_car import read_accessor
 
 IMPORT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import")
 FIELDS = ("position", "normal", "uv0", "uv1", "colour")
+HEAVY = ("truck", "bus")
+LID = 0.0125      # how far apart the bonnet's own vertices are: as sharp is its fold, and as fine the line of cracked paint along it (GlpDamage.cpp, FoldLid)
+HEM = 0.012       # how far its free edges are turned down
 # The bonnet's shut lines, read off each car from above: half its width at the front edge and at the rear, where those edges lie (z).
 BONNETS = {"hothatch": (0.61, 0.63, -1.41, -0.68), "flat12": (0.38, 0.38, -2.26, -1.32), "v8": (0.36, 0.60, -2.22, -1.48), "five": (0.66, 0.66, -1.58, -0.66), "turbohatch": (0.60, 0.62, -1.68, -0.74), "saloon": (0.65, 0.68, -1.68, -0.76),
            "estate": (0.62, 0.64, -1.62, -0.72), "fleet": (0.52, 0.74, -1.78, -0.70), "458": (0.42, 0.66, -2.22, -1.42), "brz": (0.46, 0.68, -1.86, -0.86), "clio": (0.52, 0.66, -1.50, -0.78)}
@@ -120,7 +123,15 @@ def length_wanted(middle, box):
     return 0.025 * (1.0 - ahead) + ahead * (0.04 + 0.04 * before * (1.0 - flank)) + 0.05 * low
 
 
-def finer(p, box):
+def length_heavy(middle, box):
+    """The same for a truck or a bus: 3 cm on its ends, 5 cm along its flanks, as far up as a car's bonnet reaches; above that and between it stays as it is."""
+    end = np.minimum(middle[:, 2] - box[0][2], box[1][2] - middle[:, 2]) < 0.9
+    flank = np.abs(middle[:, 0]) > box[1][0] - 0.35
+    low = middle[:, 1] < box[0][1] + 1.45
+    return np.where(low & end, 0.03, np.where(low & flank, 0.05, np.where(end, 0.12, 0.60)))
+
+
+def finer(p, box, length_wanted=length_wanted):
     """The primitive with its long edges halved until none is longer than wanted; neighbours halve a shared edge at the same place, so no gap opens."""
     p = dict(p)
     for _ in range(9):
@@ -200,6 +211,38 @@ def cut(p, normal, offset):
     return p
 
 
+def hem(lid, end):
+    """The bonnet with its free edges as they are pressed, rounded off and turned down by a centimetre: without them the sheet that stands up before the driver has no thickness. Not at the hinges."""
+    unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    begin = np.cumsum([0] + [len(p["position"]) for p in lid])
+    position = np.concatenate([p["position"] for p in lid])
+    _, same = np.unique(np.round(position / 2e-4).astype(np.int64), axis=0, return_inverse=True)
+    ways = np.concatenate([np.concatenate([p["index"][:, [0, 1]], p["index"][:, [1, 2]], p["index"][:, [2, 0]]]) + o for p, o in zip(lid, begin)])
+    _, which, times = np.unique(np.sort(same.ravel()[ways], axis=1), axis=0, return_inverse=True, return_counts=True)
+    free = ways[times[which.ravel()] == 1]
+    free = free[position[free].mean(1)[:, 2] < end - 0.03]
+    made = []
+    for p, o in zip(lid, begin):
+        edges = free[(free[:, 0] >= o) & (free[:, 0] < o + len(p["position"]))] - o
+        if len(edges):
+            used, e = np.unique(edges, return_inverse=True)
+            e, n, k, m = e.reshape(-1, 2), p["normal"][used], len(used), len(p["position"])
+            across = np.cross(p["position"][edges[:, 1]] - p["position"][edges[:, 0]], p["normal"][edges].mean(1))      # away from the sheet
+            side = np.zeros((k, 3))
+            np.add.at(side, e[:, 0], across)
+            np.add.at(side, e[:, 1], across)
+            side = unit(side)
+            normal = p["normal"].copy()
+            normal[used] = unit(n + 0.6 * side)
+            rows = [(p["position"][used], unit(0.6 * n + side)), (p["position"][used] + 0.0012 * side - 0.004 * n, unit(0.2 * n + side)), (p["position"][used] - HEM * n, side)]
+            p = {**p, "position": np.concatenate([p["position"]] + [r[0] for r in rows]).astype(p["position"].dtype), "normal": np.concatenate([normal] + [r[1] for r in rows]).astype(p["normal"].dtype),
+                 **{key: np.concatenate([p[key]] + [p[key][used]] * 3) for key in ("uv0", "uv1", "colour") if p[key] is not None}}
+            strips = [np.stack(t, 1) for r in (0, 1) for a, b, c, d in ((m + r * k + e[:, 0], m + r * k + e[:, 1], m + (r + 1) * k + e[:, 0], m + (r + 1) * k + e[:, 1]),) for t in ((b, a, c), (b, c, d))]
+            p["index"] = np.concatenate([p["index"]] + strips).astype(p["index"].dtype)
+        made.append(p)
+    return made
+
+
 def bonnet(front, lines):
     """The shell ahead of the windscreen without its bonnet, the bonnet with an underside of its own, and how high it stands (a function of z)."""
     ahead, behind, start, end = lines
@@ -217,7 +260,7 @@ def bonnet(front, lines):
         np.maximum.at(highest, cell(m[i]), m[i, 1])
     top = [i & (m[:, 1] > highest[cell(m)] - 0.05) for m, i in zip(middle, inside)]
     left = [take(p, ~t) for p, t in zip(front, top) if (~t).any()]
-    lid = [take(p, t) for p, t in zip(front, top) if t.any()]
+    lid = [finer(take(p, t), None, lambda middle, box: np.full(len(middle), LID)) for p, t in zip(front, top) if t.any()]
     # The underside: the same sheet turned over, eight millimetres down but for its rim.
     under = {"position": np.concatenate([p["position"] for p in lid]), "normal": -np.concatenate([p["normal"] for p in lid])}
     begin = np.cumsum([0] + [len(p["position"]) for p in lid])
@@ -239,6 +282,7 @@ def bonnet(front, lines):
     q = (np.arange(40)[:, None] * 4 + np.arange(3)).ravel()
     lid.append({"position": seal, "normal": np.tile(np.float32([[0.0, 0.0, 1.0]]), (164, 1)), "uv0": np.zeros((164, 2), np.float32), "uv1": None, "colour": np.tile(np.float32([[0.013, 0.013, 0.013, 0.0]]), (164, 1)),
                 "index": np.concatenate([np.stack([q, q + 1, q + 5], 1), np.stack([q, q + 5, q + 4], 1)]).astype(index.dtype), "material": "Crash_Innards"})
+    lid = hem(lid[:-2], end) + lid[-2:]
     along = np.concatenate([m[t] for m, t in zip(middle, top)])
     steps = np.linspace(start, end, 12)
     heights = [np.median(along[np.abs(along[:, 2] - z) < 0.06][:, 1]) if (np.abs(along[:, 2] - z) < 0.06).any() else np.median(along[:, 1]) for z in steps]
@@ -270,6 +314,8 @@ def panes(low, high, area, box, screen):
 
 def model(key):
     """The car's file: the photographed country's (cars_prepare.py), or for a car that has not been made anew yet the one that build_scene.py imports."""
+    if key in HEAVY:
+        return os.path.join(IMPORT, "World", "Heavy", f"{key}.glb")
     made = os.path.join(IMPORT, "World", "Cars", f"car_{key}.glb")
     return made if os.path.exists(made) else os.path.join(IMPORT, f"car_{key}.glb")
 
@@ -353,6 +399,32 @@ def prepare(key):
           f"{', '.join(f'{kinds.count(k)} {k}' for k in sorted(set(kinds)))}", flush=True)
 
 
+def prepare_heavy(key):
+    """No bonnet to fold, no parts to lose: the body with its big panes, and the lamps' glass at either end."""
+    doc, blob = load(model(key))
+    root = np.linalg.inv(world_matrices(doc)[0][[n.get("name") for n in doc["nodes"]].index("PlayerCar")])
+    body, glass = read(doc, blob, "Mdl_Body", root), read(doc, blob, "Mdl_Glass_Body", root)
+    box = (np.min([p["position"].min(0) for p in body], 0), np.max([p["position"].max(0) for p in body], 0))
+    fine = lambda p: finer(p, box, length_heavy)
+    lens = [p for p in glass if p["material"] == "GLP_Lens"]
+    writer, total = glb.Writer(), 0
+    end = lambda p: p["position"][p["index"]][..., 2].mean(1) < (box[0][2] + box[1][2]) / 2
+    for name, primitives in (("rest", [fine(p) for p in body] + [p for p in glass if p["material"] != "GLP_Lens"]), ("lens_front", [take(p, end(p)) for p in lens]), ("lens_rear", [take(p, ~end(p)) for p in lens])):
+        primitives = [dict(p) for p in primitives if len(p["index"])]
+        for p in primitives:
+            n = len(p["position"])
+            colour = np.ones((n, 4), np.float32) if p["colour"] is None else p["colour"].astype(np.float32)
+            colour = np.c_[colour, np.ones(n, np.float32)] if colour.shape[1] == 3 else colour.copy()
+            colour[0, :3] *= 0.996      # never the same one all over (add, above)
+            p.update(colour=colour, uv0=np.zeros((n, 2), np.float32) if p["uv0"] is None else p["uv0"])
+            p.pop("uv1")
+            total += n
+        if primitives:
+            writer.mesh(name, primitives)
+    writer.save(os.path.join(IMPORT, "World", "Crash", f"crash_{key}.glb"))
+    print(f"{key}: {total:,} vertices", flush=True)
+
+
 def inside(under, shell, margin=0.045):
     """The engine bay pressed in until all of it stands inside the car's skin as that is seen from above and from ahead: noses are round and low, and the inner wings' corners stood out beside
     them once they were pushed flat, or through the bonnet before."""
@@ -384,10 +456,11 @@ def main():
     if not keys:
         made = lambda k: os.path.join(IMPORT, "World", "Crash", f"crash_{k}.glb")
         cars = {k: model(k) for k in sorted({os.path.basename(p)[4:-4] for p in glob.glob(os.path.join(IMPORT, "World", "Cars", "car_*.glb")) + glob.glob(os.path.join(IMPORT, "car_*.glb"))})}
+        cars.update({k: model(k) for k in HEAVY if os.path.exists(model(k))})
         newest = lambda p: max(os.path.getmtime(p), os.path.getmtime(os.path.abspath(__file__)))
         keys = [k for k, p in cars.items() if not os.path.exists(made(k)) or os.path.getmtime(made(k)) < newest(p)]
     for key in keys:
-        prepare(key)
+        (prepare_heavy if key in HEAVY else prepare)(key)
 
 
 if __name__ == "__main__":

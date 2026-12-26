@@ -83,17 +83,17 @@ int32 GlpGraphics::FewerPixels(int64 Pixels)
 const GlpGraphics::FSuit& GlpGraphics::Suit(int32 Step)
 {
 	static constexpr FSuit Steps[SuitSteps] = {
-		{ EGlpGraphics::Ultra, 2, true, false, 1.93f },
-		{ EGlpGraphics::High, 2, true, false, 1.28f },
+		{ EGlpGraphics::Ultra, 2, true, false, 2.35f },
+		{ EGlpGraphics::High, 2, true, false, 1.44f },
 		{ EGlpGraphics::High, 2, false, false, 1.f },
-		{ EGlpGraphics::High, 3, false, false, 0.75f },
-		{ EGlpGraphics::High, 4, false, false, 0.63f },
+		{ EGlpGraphics::High, 3, false, false, 0.85f },
+		{ EGlpGraphics::High, 4, false, false, 0.78f },
 		{ EGlpGraphics::High, 2, false, true, 1.f },
-		{ EGlpGraphics::High, 3, false, true, 0.75f },
-		{ EGlpGraphics::High, 4, false, true, 0.63f },
-		{ EGlpGraphics::Medium, 4, false, true, 0.50f },
-		{ EGlpGraphics::Low, 4, false, true, 0.45f },
-		{ EGlpGraphics::Low, 5, false, true, 0.32f } };
+		{ EGlpGraphics::High, 3, false, true, 0.85f },
+		{ EGlpGraphics::High, 4, false, true, 0.78f },
+		{ EGlpGraphics::Medium, 4, false, true, 0.61f },
+		{ EGlpGraphics::Low, 4, false, true, 0.54f },
+		{ EGlpGraphics::Low, 5, false, true, 0.51f } };
 	return Steps[FMath::Clamp(Step, 0, SuitSteps - 1)];
 }
 
@@ -225,18 +225,21 @@ int32 GlpGraphics::SelfTest(TArray<FString>& Failures)
 		TEXT("a card that keeps up has the game's own picture"));
 	Check(Suit(Suiting(5.f, Rtx)).Preset == EGlpGraphics::Ultra, TEXT("a card with time to spare has the finest"));
 	Check(Suit(Suiting(30.f, Rtx)).Upscaling == 2 && !Suit(Suiting(30.f, Rtx)).bRayReconstruction, TEXT("a slower one does without Ray Reconstruction first"));
-	Check(Suit(Suiting(30.f, Other)).Preset == Default && Suit(Suiting(30.f, Other)).Upscaling == 3, TEXT("one that never had it renders a smaller share"));
+	Check(Suit(Suiting(25.f, Other)).Preset == Default && Suit(Suiting(25.f, Other)).Upscaling == 3, TEXT("one that never had it renders a smaller share"));
 	Check(Suit(Suiting(300.f, Rtx)).Preset == EGlpGraphics::Low && Suit(Suiting(300.f, Rtx)).Upscaling == 5, TEXT("the slowest has the lightest"));
 	Check(Suit(Suiting(300.f, Other)).Upscaling == 4, TEXT("a card without DLSS is never given a mode it lacks"));
-	Check(!Suit(Suiting(50.f, RtxWide)).bFewerPixels && Suit(Suiting(90.f, RtxWide)).bFewerPixels && Suit(Suiting(90.f, RtxWide)).Preset == Default,
+	Check(!Suit(Suiting(40.f, RtxWide)).bFewerPixels && Suit(Suiting(70.f, RtxWide)).bFewerPixels && Suit(Suiting(70.f, RtxWide)).Preset == Default,
 		TEXT("a very large window gives up pixels before the look"));
-	// What an RTX 5060 told at 2560x2880: far slower with every pixel, far quicker with fewer than the shares foretell.
+	// What an RTX 5060 told at 2560x2880 (0.94): 63.1 ms with every pixel, 16.9 at the step this pointed to, 19.1 at the next finer one, where it stays.
 	const FCard RtxTall{ 2560 * 2880, true, true };
-	const int32 Careful = Suiting(59.5f, RtxTall);
-	const int32 Bolder = Finer(16.6f, Careful, SuitBase, RtxTall);
-	Check(Suit(Careful).bFewerPixels && Bolder != INDEX_NONE && !Suit(Bolder).bFewerPixels && Suit(Bolder).Preset == Default, TEXT("a guess that was too careful is followed by a finer step"));
-	Check(Finer(16.6f, Careful, Bolder, RtxTall) > Bolder && Finer(16.6f, Careful, Careful - 1, RtxTall) == INDEX_NONE, TEXT("a step the card has failed at is not tried again"));
-	Check(Finer(25.f, 2, SuitBase, Rtx) == INDEX_NONE && Finer(25.f, 4, SuitBase, Rtx) == INDEX_NONE, TEXT("a step that fits stays"));
+	const int32 Careful = Suiting(63.1f, RtxTall);
+	Check(Suit(Careful).bFewerPixels && Suit(Careful).Preset == Default && Finer(16.9f, Careful, SuitBase, RtxTall) == Careful - 1 && Finer(19.1f, Careful - 1, SuitBase, RtxTall) == INDEX_NONE,
+		TEXT("a large window's first guess is put right by one step"));
+	// And a card that is far quicker there than the shares foretell.
+	const int32 Bolder = Finer(12.f, Careful, SuitBase, RtxTall);
+	Check(Bolder != INDEX_NONE && !Suit(Bolder).bFewerPixels && Suit(Bolder).Preset == Default, TEXT("a guess that was too careful is followed by a finer step"));
+	Check(Finer(12.f, Careful, Bolder, RtxTall) > Bolder && Finer(12.f, Careful, Careful - 1, RtxTall) == INDEX_NONE, TEXT("a step the card has failed at is not tried again"));
+	Check(Finer(22.4f, 2, SuitBase, Rtx) == INDEX_NONE && Finer(22.4f, 4, SuitBase, Rtx) == INDEX_NONE, TEXT("a step that fits stays"));
 	for (const FCard& Card : { Rtx, Other, RtxWide })
 	{
 		int32 Steps = 1;

@@ -55,7 +55,7 @@ car.material("C_Roll", "vinyl", 0.031, rough=0.98)
 car.material("C_Grille", "plastic_fine", 0.032, rough=1.05, bump=0.6)
 car.material("C_Shroud", "plastic_fine", 0.033, rough=1.05, bump=0.7)
 car.material("C_Small", "plastic_fine", 0.033, rough=0.92, bump=0.4)
-car.material("C_Wheel", "plastic_coarse", 0.031, rough=0.88, bump=0.55)
+car.material("C_Wheel", "plastic_coarse", 0.031, rough=0.70, bump=0.55, specular=0.50, lean=0.55, sheen=1.30)     # bare hard plastic that hands have polished
 car.material("C_Alu", "metal_brushed", (0.50, 0.50, 0.485), rough=1.35, metal=0.45, bump=0.4)      # satin, half paint: bare metal mirrors the dark cabin and reads black
 car.material("C_Seat", "vinyl", TAN, rough=0.95)
 car.material("C_Card", "vinyl", TAN2, rough=1.0)

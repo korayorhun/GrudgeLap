@@ -21,9 +21,21 @@ float lies = saturate(Dust * (low * low * (0.65 + 0.35 * film.x) + 0.03 * film.x
 lies *= 1.0 - 0.80 * Wet;
 Metallic = Metal * (1.0 - lies);
 Roughness = clamp(lerp(Rough * lerp(0.84, 1.18, film.x), 0.88, lies), 0.05, 1.0);
+// With the sun low ahead of the car rough black sent it back at the eye behind as strongly as a smooth plastic does, up to five times the light of the road beside it, and stood there cream white: its
+// grain shades itself in light so flat. The measure of a low sun is the road's (road_shaders.py); by day, on smooth plastic, on metal and in the rain everything mirrors as ever.
+float low_sun = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
+Specular = 0.5 * lerp(1.0, 0.12, low_sun * smoothstep(0.45, 0.70, Rough) * (1.0 - Metal) * (1.0 - Wet));
 // Under rain plastic and rubber drink the light and shine.
 Roughness = lerp(Roughness, min(Roughness, 0.24 + 0.10 * film.x), 0.9 * Wet);
 return lerp(Colour.rgb * Vertex, float3(0.17, 0.155, 0.135), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
+
+TYRE_HLSL = """// A tyre with pictures of its own (car_outside.py's CarTyre, the McLaren's tire-low). With the sun low it hardly mirrors (TRIM_HLSL); by day it does as any plastic, for in the car's shade that is half of the
+// light it has, and without it the tyre was a black hole. Wet it is darker and shines.
+float low_sun = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
+Roughness = lerp(Orm.g, min(Orm.g, 0.34), 0.9 * Wet);
+Specular = lerp(0.5, 0.08, low_sun * (1.0 - Wet));
+Occlusion = Orm.r;
+return Base * lerp(1.0, 0.75, Wet);"""
 
 TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
 # Finishes a model has wrong, by the car's stem and the start of the material's name: colour, metallic, roughness, dust. The McLaren's tail and the BRZ's lower bumper are satin black, which
@@ -54,8 +66,27 @@ def trim_material():
     film = scene.number_map("Cars", "film", os.path.join(SOURCES, "Cars", "film.png"))
     made = ue.custom(m, TRIM_HLSL, {"Local": local, "Normal": facing, "Film": ue.texture_object(m, film, "linear", -900, 300), "Colour": ue.vector(m, "Colour", (0.04, 0.04, 0.04, 1.0), -900, 500), "Vertex": scene.linear_vertex_colour(m, -900, 1000),
                                     "Metal": ue.scalar(m, "Metal", 0.0, -900, 650), "Rough": ue.scalar(m, "Rough", 0.6, -900, 730), "Dust": ue.scalar(m, "Dust", 0.6, -900, 810),
-                                    "Turns": ue.scalar(m, "Turns", 0.0, -900, 890), "Wet": scene.car_wet(m, -900, 980)}, {"Metallic": 1, "Roughness": 1}, description="Trim")
-    return ue.finish(m, usages=("nanite",), base=(made, "return"), metallic=(made, "Metallic"), roughness=(made, "Roughness"), specular=0.5)
+                                    "Turns": ue.scalar(m, "Turns", 0.0, -900, 890), "Wet": scene.car_wet(m, -900, 980)}, {"Metallic": 1, "Roughness": 1, "Specular": 1}, description="Trim")
+    return ue.finish(m, usages=("nanite",), base=(made, "return"), metallic=(made, "Metallic"), roughness=(made, "Roughness"), specular=(made, "Specular"))
+
+
+def tyre_material():
+    m = ue.new_material("Cars", "M_CarTyre")
+    reads = {}
+    for i, (name, kind, stand_in) in enumerate((("Base", "opaque", "plain_white"), ("Orm", "mask", "plain_masks"), ("Normal", "normal", "plain_normal"))):
+        default = ue.texture("Built", f"T_{stand_in}", os.path.join(SOURCES, "Built", f"{stand_in}.png"), kind)
+        reads[name] = scene.node(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, 250 * i, parameter_name=name, texture=default, sampler_type=ue.KIND[kind][2])
+    made = ue.custom(m, TYRE_HLSL, {"Base": (reads["Base"], "RGB"), "Orm": (reads["Orm"], "RGB"), "Wet": scene.car_wet(m, -900, 800)}, {"Roughness": 1, "Specular": 1, "Occlusion": 1}, description="Tyre")
+    return ue.finish(m, usages=("nanite",), base=(made, "return"), normal=(reads["Normal"], "RGB"), roughness=(made, "Roughness"), occlusion=(made, "Occlusion"), specular=(made, "Specular"))
+
+
+def tyre_look(car, material, master):
+    """The car's own tyre pictures, out of the importer's material, under M_CarTyre; None without a colour or a relief. A tyre without a picture of its roughness keeps the plain one, dull all over."""
+    maps = {name: mel.get_material_instance_texture_parameter_value(material, own) for name, own in (("Base", "BaseColorTexture"), ("Orm", "MetallicRoughnessTexture"), ("Normal", "NormalTexture"))}
+    maps = {name: picture for name, picture in maps.items() if picture is not None and picture.get_path_name().startswith("/Game/")}
+    if not {"Base", "Normal"} <= set(maps):
+        return None
+    return ue.instance("Cars", f"MI_Tyre_{car.get_actor_label()}", master, textures=maps)
 
 
 def flat(material):
@@ -79,8 +110,8 @@ def flat(material):
 
 
 def trims():
-    master, made = trim_material(), {}
-    dressed = tyres = 0
+    master, black, made = trim_material(), tyre_material(), {}
+    dressed = tyres = new = 0
     for car in ue.actor_sub.get_all_level_actors():
         if car is None or not any(re.fullmatch(r"GLP\.Car\d*", str(t)) for t in car.get_editor_property("tags")):
             continue
@@ -95,6 +126,14 @@ def trims():
             for component in actor.get_components_by_class(unreal.StaticMeshComponent):
                 for slot in range(component.get_num_materials()):
                     material = component.get_material(slot)
+                    if turns and material is not None and material.get_name().startswith(("CarTyre", "tire-low")):
+                        key = material.get_path_name()
+                        if key not in made:
+                            made[key] = tyre_look(car, material, black)
+                        if made[key] is not None:
+                            component.set_material(slot, made[key])
+                            new += 1
+                        continue
                     wanted = finish_of(car, material) if material is not None else None
                     said = flat(material)
                     if said is None and wanted is None:
@@ -110,7 +149,7 @@ def trims():
                                                 scalars={"Metal": 0.0 if tyre else metal, "Rough": 0.74 if tyre else max(rough, 0.05), "Dust": 0.30 if tyre else 0.25 if turns else wanted[3] if wanted else 0.35, "Turns": float(turns)})
                     component.set_material(slot, made[key])
                     dressed, tyres = dressed + 1, tyres + int(tyre)
-    log(f"paint: {dressed} flat trims in {len(made)} looks, {tyres} of them tyres")
+    log(f"paint: {dressed} flat trims in {len(made)} looks, {tyres} of them tyres; {new} tyres with pictures of their own")
 
 
 def paint():

@@ -228,10 +228,10 @@ bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, f
 	const float One = Along1(1.7f, 11u), Two = Along1(5.3f, 12u), Three = Along1(2.6f, 13u);
 	const float Across = FMath::Clamp(P.X / FMath::Max(B.Broad, 0.1f), -1.2f, 1.2f);
 	const float Hard = FMath::Clamp(D / 0.22f, 0.f, 1.f);
-	const float Fold = 0.53f + 0.06f * One + 0.078f * B.Slant * Across + 0.012f * Two;
+	const float Fold = 0.53f + 0.06f * One + 0.078f * B.Slant * Across + 0.004f * Two;
 	const float Rear = Fold * Whole, Fore = (1.f - Fold) * Whole, Base = FMath::Max(Whole - D, FMath::Abs(Rear - Fore) + 0.03f);
 	const float Cos = FMath::Clamp((Rear * Rear + Base * Base - Fore * Fore) / (2.f * Rear * Base), -1.f, 1.f);
-	const float Along = Rear * Cos, High = Rear * FMath::Sqrt(1.f - Cos * Cos) * (0.90f - 0.15f * Across * Across + 0.07f * Two), Foot = 0.015f + 0.10f * D;
+	const float Along = Rear * Cos, High = Rear * FMath::Sqrt(1.f - Cos * Cos) * (0.90f - 0.15f * Across * Across + 0.05f * One + 0.015f * Two), Foot = 0.015f + 0.10f * D;
 	const bool bRear = T < Fold;
 	const float U = bRear ? T / Fold : (T - Fold) / (1.f - Fold);
 	// The rear half sags between the hinges and the fold; the front one is pressed out or in by what it leans on and has a second fold across it.
@@ -239,15 +239,15 @@ bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, f
 	const float Bow = Hard * (bRear ? Rear * (-0.035f + 0.045f * Three) * Arch : Fore * ((0.05f + 0.10f * Three) * Arch + (0.10f + 0.08f * One) * Tri(U)));
 	const float Far = (bRear ? U * Along - Bow * High / Rear : FMath::Lerp(Along, Base, U) + Bow * (High - Foot) / Fore);
 	const float Up = (bRear ? U * High + Bow * Along / Rear : FMath::Lerp(High, Foot, U) + Bow * (Base - Along) / Fore);
-	// Shallow buckles run from the blow to the corners, and the free edges have sprung up.
+	// Two or three long creases run from the blow to the corners, with large and nearly flat facets between them, and the free edges have sprung up. (With small buckles all over it, five layers of them,
+	// the sheet was cloth: steel mirrors the sky in few broad pieces.)
 	const float H = P.X - B.Point.X;
-	const float Phase = (P.Z - B.Lip) / 0.31f + 0.95f * FMath::Abs(H) / 0.36f + B.Shift + 0.25f * Three, Second = (P.Z - B.Lip) / 0.21f - 1.2f * H / 0.40f + 0.4f * B.Shift + 0.2f * One;
+	const float Phase = (P.Z - B.Lip) / 0.62f + 0.95f * FMath::Abs(H) / 0.72f + B.Shift + 0.08f * Three;
 	const float Held = FMath::SmoothStep(0.f, 0.18f, T);
-	// Small creases fan out from the fold, finer the nearer to it.
-	const float Near = FMath::Exp(-FMath::Abs(T - Fold) * Whole / 0.15f);
-	const float Fan = (P.X + 0.45f * (T - Fold) * Whole * FMath::Sign(H)) / 0.17f + 0.55f * CrumpleNoise(P * 4.5f, B.Seed + 15u);
-	const float Buckles = 0.034f * (Tri(Phase) - 0.5f) + 0.018f * (Tri(Second) - 0.5f) + 0.010f * CrumpleNoise(P * 9.f, B.Seed + 14u) * FMath::Clamp(1.f - FMath::Abs(T - Fold) / 0.2f, 0.25f, 1.f)
-		+ 0.026f * Near * (Tri(Fan) - 0.5f) + 0.007f * FMath::Sqrt(Near) * (Tri(Fan * 2.3f + 0.3f) - 0.5f);
+	// A few shorter ones fan out from the fold.
+	const float Near = FMath::Exp(-FMath::Abs(T - Fold) * Whole / 0.17f);
+	const float Fan = (P.X + 0.45f * (T - Fold) * Whole * FMath::Sign(H)) / 0.41f + 0.8f * B.Shift + 0.12f * Three;
+	const float Buckles = 0.022f * (Tri(Phase) - 0.5f) + 0.013f * Near * (Tri(Fan) - 0.5f) + 0.002f * CrumpleNoise(P * 6.f, B.Seed + 14u);
 	const float Free = FMath::Square(Across);
 	Move.X = Pushed.X * T + 0.05f * P.X * Up / FMath::Max(Whole, 0.1f);
 	Move.Y = Up + Hard * Held * (Buckles + 0.035f * Free * Free * T);
@@ -256,9 +256,10 @@ bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, f
 	if (Crease)
 	{
 		const float Broken = FMath::Clamp(0.55f + 0.85f * CrumpleNoise(P * 7.f, B.Seed + 9u), 0.f, 1.f);
-		const float Halfway = bRear ? 0.f : FMath::Max(1.f - FMath::Abs(U - 0.5f) * Fore / 0.03f, 0.f);
-		*Crease = FMath::Max3(FMath::Max(1.f - FromFold / 0.030f, 0.f) * FMath::Clamp(D / 0.12f, 0.f, 1.f) * (0.45f + 0.55f * Broken), 0.75f * Hard * Held * AtCrease(Phase, 0.09f) * Broken,
-			FMath::Max3(0.5f * Held * AtCrease(Second, 0.12f), 0.6f * Halfway, 0.7f * Near * AtCrease(Fan, 0.08f)) * Hard * Broken);
+		// The paint cracks in a fine line along the fold: as wide as the bonnet's own vertices are apart (crash_prepare.py, LID).
+		const float Halfway = bRear ? 0.f : FMath::Max(1.f - FMath::Abs(U - 0.5f) * Fore / 0.014f, 0.f);
+		*Crease = FMath::Max3(FMath::Max(1.f - FromFold / 0.014f, 0.f) * FMath::Clamp(D / 0.12f, 0.f, 1.f) * (0.45f + 0.55f * Broken), 0.6f * Hard * Held * AtCrease(Phase, 0.022f) * Broken,
+			FMath::Max(0.6f * Halfway, 0.6f * Near * AtCrease(Fan, 0.035f)) * Hard * Broken);
 	}
 	if (Strain)
 	{
@@ -271,8 +272,14 @@ bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, f
 	return true;
 }
 
-void FGlpDamage::Bend(const FFrame& B, TArray<FVertex>& Vertices, const FPiece& Piece, bool& bAny)
+void FGlpDamage::Bend(const FFrame& Blow, TArray<FVertex>& Vertices, const FPiece& Piece, bool& bAny)
 {
+	FFrame B = Blow;
+	if (Piece.bPane)
+	{
+		// Glass goes along with what holds it and does not buckle as the steel does: each facet of the windscreen stood before the driver as a small mirror in a dark frame.
+		B.Fold = 0.f;
+	}
 	const FBox3f& Around = Piece.Box;
 	const bool bRigid = Piece.bPart && Around.GetSize().GetMax() < 70.f;
 	const FVector3f Centre = In(Around.GetCenter());
@@ -606,7 +613,7 @@ void FGlpDamage::Dress()
 			continue;
 		}
 		const TArray<FName> SlotNames = Shown->GetMaterialSlotNames();
-		TArray<bool> Shows;
+		TArray<uint8> Shows;
 		Shows.SetNumZeroed(SlotNames.Num());
 		for (int32 Slot = 0; Slot < SlotNames.Num(); Slot++)
 		{
@@ -622,9 +629,13 @@ void FGlpDamage::Dress()
 			}
 			const UMaterial* Base = Material->GetMaterial();
 			UMaterialInterface* Parent = !Base ? nullptr : Base->GetFName() == TEXT("M_CarPaintSolid") ? HurtSolid.Get() : Base->GetFName() == TEXT("M_CarPaintTextured") ? HurtTextured.Get() : nullptr;
+			if (Base && Base->GetName().StartsWith(TEXT("M_HeavyPaint")))
+			{
+				Shows[Slot] = 2;
+			}
 			if (Parent)
 			{
-				Shows[Slot] = true;
+				Shows[Slot] = 1;
 				// The paint is the cabin's lining within a box round the driver, from the windscreen's foot up (build_scene.py, paint_finish): a bonnet that has come up into it stays paint.
 				const bool bAhead = Piece->bLid || Piece->Name == TEXT("front");
 				UMaterialInterface*& Damaged = Made[bAhead].FindOrAdd(Material);
@@ -651,7 +662,7 @@ void FGlpDamage::Dress()
 			{
 				for (uint32 i = Section.MinVertexIndex; i <= Section.MaxVertexIndex && i < static_cast<uint32>(Piece->Skin.Num()); i++)
 				{
-					Piece->Skin[i] = 1;
+					Piece->Skin[i] = Shows[Section.MaterialIndex];
 				}
 			}
 		}
@@ -1020,7 +1031,16 @@ void FGlpDamage::Upload(FPiece& Piece, float Share)
 		}
 		if (bColours)
 		{
-			if (Piece.Skin[i])
+			if (Piece.Skin[i] == 2)
+			{
+				// A truck's paint is in its vertices' colours (Scripts/world/heavy.py), and so is what scraped it: primer grey steel in patches, rougher (the alpha).
+				const float Took = FMath::Max(1.1f * FMath::Lerp(A.Contact, B.Contact, Share), 0.75f * FMath::Lerp(A.Crease, B.Crease, Share));
+				const float Gone = FMath::SmoothStep(0.f, 0.18f, Took - 0.42f - 0.38f * CrumpleNoise(B.P * 0.30f, 3u));
+				const FColor Was = Piece.Colour[i];
+				auto Mix = [Gone](uint8 From, float To) { return static_cast<uint8>(FMath::RoundToInt(FMath::Lerp(static_cast<float>(From), To, Gone))); };
+				Colours[i] = FColor(Mix(Was.R, 152.f), Mix(Was.G, 149.f), Mix(Was.B, 143.f), Mix(Was.A, 150.f));
+			}
+			else if (Piece.Skin[i])
 			{
 				float Black = 0.f;
 				if (Soot > 0.f)

@@ -15,7 +15,7 @@ bool GlpSound::Wanted(ELayer Layer)
 		{
 			return ~0u;
 		}
-		const TCHAR* Layers[] = { TEXT("engine"), TEXT("tyres"), TEXT("noise"), TEXT("beds"), TEXT("traffic"), TEXT("train"), TEXT("cows"), TEXT("storm"), TEXT("echo"), TEXT("rest") };
+		const TCHAR* Layers[] = { TEXT("engine"), TEXT("tyres"), TEXT("noise"), TEXT("beds"), TEXT("traffic"), TEXT("train"), TEXT("cows"), TEXT("storm"), TEXT("echo"), TEXT("rest"), TEXT("wreck") };
 		TArray<FString> Parts;
 		Names.ParseIntoArray(Parts, TEXT(","));
 		uint32 Mask = 0;

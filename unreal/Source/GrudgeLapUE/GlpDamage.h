@@ -66,6 +66,9 @@ public:
 	/** The meshes are there. */
 	bool Ready() const { return bReady; }
 
+	/** The level has a crash file for it (it may still be on its way). */
+	bool HasFile() const { return !Names.IsEmpty() && !Own.IsEmpty(); }
+
 	/** The car as it stands after these blows, at once. None: sound. */
 	void Stand(TArray<FGlpBlow> Blows);
 
@@ -126,7 +129,7 @@ private:
 		TWeakObjectPtr<UStaticMeshComponent> Shown;
 		TArray<FVertex> Rest, From, To;
 		TArray<FColor> Colour;          // the file's own, for the materials that read it
-		TArray<uint8> Skin;             // the vertices whose material shows damage
+		TArray<uint8> Skin;             // the vertices whose material shows damage; 2: whose colour is the paint's own
 		TArray<int8> Hand;              // the tangent frame's handedness
 		FBox3f Box = FBox3f(ForceInit);
 		bool bPart = false, bPane = false, bLid = false, bGone = false;

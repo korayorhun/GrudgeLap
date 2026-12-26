@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Async/Future.h"
 #include "GameFramework/Actor.h"
 #include "GlpCamera.h"
 #include "GlpCarView.h"
@@ -45,9 +46,9 @@ class UMaterialInstanceDynamic;
  * The driver's seat (0.78): -GlpFov=<degrees upright> and -GlpDrop=<m> for every car, -GlpCockpit=<FGlpCockpit::Read's
  * text> for the car driven and -GlpCockpits=<file> for each car try a seat without building the module;
  * -GlpTour[=seconds] photographs each car to drive in turn after that many seconds of its credit (Saved/Screenshots/Glp/
- * tour_<index>_<view>.png) and quits, -GlpTourCars=1+8 only those; -GlpLocal=<shadow>,<highlight>[,<detail>] and
- * -GlpCabinEv=<stops>, -GlpCabinFill=<share> set the seat's local exposure, its extra exposure and its fill, -GlpGlass=<transmittance>,<specular>,<opacity>
- * the glass the windows wear from the seat.
+ * tour_<index>_<view>.png) and quits, -GlpTourCars=1+8 only those; -GlpLocal=<shadow>,<highlight>[,<detail>[,<blend>]] and
+ * -GlpCabinEv=<stops>, -GlpCabinFill=<share> set the seat's local exposure, its extra exposure and its fill.
+ * -GlpDropTune=<file>[;<file>...] drops music files onto the title's window one after the other, as the player would (0.94).
  *
  * The menu, the upscaler and the updater (0.78): -GlpFrameGen=off|2x|3x|4x|auto generates pictures for a run (0.92), -GlpNoFG leaves NVIDIA's frame generation and Reflex out of it and -GlpFrameGenTour=<seconds> shows each mode for so long; -GlpRefresh=<Hz> holds the frame rate as for such a screen, -GlpFocus as if the window had the keyboard; -GlpUpscaling=off|native|quality|balanced|performance|ultra sets the
  * upscaler's mode for a run; -GlpData=<folder> names the folder the settings, scores and best laps are kept in (a
@@ -56,8 +57,7 @@ class UMaterialInstanceDynamic;
  * (FGlpUpdate). The scripted keys reach the menu: -GlpKeys=2:Escape,3:Down,3.5:Enter.
  *
  * The showroom and the paints (0.79; on the title screen Down opens it, in the menu the CAR line): -GlpShowroom[=<catalogue
- * index>] opens the showroom at the start,
- * -GlpTurn=<degrees> holds its camera at that bearing round the car (0 ahead of the nose, 90 on the driver's side),
+ * index>] opens the showroom at the start, -GlpTurn=<degrees> holds its camera at that bearing round the car (0 ahead of the nose, 90 on the driver's side),
  * -GlpShowroomPaint=<paint> chooses a paint there (a preset's name or number, or "#RRGGBB:finish", which opens the
  * colour picker on it), and -GlpPaint=<paint> puts the driven car in a paint for this run without keeping it. The
  * scripted keys and the scripted mouse (-GlpMouse, with :down and :up for a drag) reach the showroom too.
@@ -219,6 +219,8 @@ public:
 	FString UpdateNotice() const;
 	/** What the first start chose for this graphics card, while the title screen says so (0.92). */
 	const FString& PictureNotice() const { return SuitNotice; }
+	/** What the title screen says beside M: that the replay's music can be dropped here, or what has become of a dropped file (0.94). */
+	FString TuneLine() const;
 	/** Where the updater stands (GLP_UPDATE_IDLE .. GLP_UPDATE_FAILED), -1 when this copy does not update itself. */
 	int32 UpdatePhase() const { return Updater.Running() ? Updater.Phase() : -1; }
 
@@ -403,7 +405,7 @@ private:
 	FString CockpitText;                    // -GlpCockpit=
 	float FixedFov = 0.f;                   // -GlpFov=
 	float FixedDrop = -1.f;                 // -GlpDrop=
-	/** The windows' glass from the seat: an instance of InsideGlassMaterial, so -GlpGlass can set it. */
+	/** What the player's windows wear from the seat, where they are not drawn (InsideGlassMaterial). */
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> InsideGlass;
 	/**
@@ -414,6 +416,11 @@ private:
 	float CabinShadow = 0.62f;
 	float CabinHighlight = 0.9f;
 	float CabinDetail = 1.f;
+	/**
+	 * What the lift goes by: so much of the picture blurred, the rest its areas kept apart (the engine's bilateral grid). At the engine's own 0.6 the sky was a third brighter along every dark
+	 * pillar than a hand's width beside it, the halo of an overdone photograph (0.94); at 0.3 a seventh, at 0.1 a twentieth.
+	 */
+	float LocalBlend = 0.2f;
 	/** The same for the views from outside (0.90): a camera's file of a sunlit scene keeps the shaded side of a barn readable; until then the shade was nearly black. */
 	static constexpr float OpenShadow = 0.82f;
 	static constexpr float OpenHighlight = 0.94f;
@@ -456,6 +463,7 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> GlassPane;   // GlassPaneMaterial, loaded
 	bool bWindscreenShown = false;
+	float SunOnGlass = 1.f;           // the share of the sun that reaches the windscreen past the decks (FGlpStructures::SunAt), following it over a tenth of a second
 	FGlpWipers Wipers;
 	/** The windscreen's lower edge on the car's middle line, in the car's frame, cm (GLP.Cowl; without one, from the eye). */
 	FVector CowlLocal = FVector::ZeroVector;
@@ -711,6 +719,17 @@ private:
 	float SuitRough = 0.f;            // ms, the step's times so far, smoothed: what a timing broken off has to go by
 	TArray<float> SuitTimes;          // ms
 	FString SuitNotice;               // what the title screen says about it
+
+	// The replay's music, dropped onto the window at the title (0.94, GlpTune). It is read on a thread of its own: the game and the window it was dragged from would wait for a slow disk otherwise.
+	void TakeTune(const FString& File);
+	/** Lets the title, and only it, take a dropped file and what has become of it; drops -GlpDropTune='s files through the window's own events, from four seconds after the start on. */
+	void WatchForTune();
+	TSharedPtr<class SWidget> TuneCatcher;
+	FString TuneNotice;
+	double TuneNoticeUntil = 0.0;
+	TFuture<bool> TuneJob;            // the file being read, one at a time
+	FString TuneFile;
+	FString DropTest;
 	bool bRayReconstruction = true;   // the settings' rr=
 	bool bDlss = false;               // the card and the plugin run DLSS
 	bool bDlssRR = false;             // and Ray Reconstruction, with hardware ray tracing

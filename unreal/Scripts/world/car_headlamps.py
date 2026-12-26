@@ -1,5 +1,5 @@
 """Headlamps with room in them for the cars whose models had none (car_outside.py puts them in): the 205's lamps were blocks in flat colours of its paint sheet, the Clio's bowls held two
-glowing balls.
+glowing balls, the lamps in the Testarossa's bumper were empty blocks of glass, in which their own floors stood as pale shelves.
 
 A lamp is made as the real one is: clear glass in front (GLP_Lens, to which the level gives its glass), behind it a metallised bowl round the bulb, the bulb with its cap on the bowl's
 axis, the housing's walls, and beside it the indicator of amber plastic pressed into small prisms. The flutes of an old glass stand in the bowl's normal map: the level's glass does not
@@ -559,7 +559,39 @@ def draw_facets(sheet, k, first, amber, wide, tall):
     sheet.put((0, 0), base, 0.085 + 0.02 * sheet.fine[cut], np.ones((h, w)), ndi.gaussian_filter(height, 0.6), k)
 
 
-CARS = {"hothatch": hothatch, "clio": clio}
+# --- the Testarossa -------------------------------------------------------------------------------------------------------------------------------------------------------
+def flat12(car):
+    """Two storeys in the bumper on either side: above a lamp beside the indicator, which stays the model's, below a wider one. The blocks' fronts become the glass; the sheets behind them go."""
+    sheet, opaque, glass, k = Sheet(), {1.0: Mesh(), -1.0: Mesh()}, {1.0: Mesh(), -1.0: Mesh()}, 4.0
+    rules, amber = [{"node": "^Object_42$", "material": "^GLP_Lens$"}, {"node": "^Object_7[13]$", "material": "^GLP_Glass$"}], 0.6105
+    for s, p, n, uv, t, _ in pieces(car, rules[:1]):
+        middle, face = p[t].mean(1), geometric(p, t)
+        skin = (np.abs(face[:, 2]) > 0.35) & (middle[:, 2] < -2.17)
+        for storey, mine, top in (("upper", skin & (middle[:, 1] > -0.1995), 400), ("lower", skin & (middle[:, 1] <= -0.1995), 0)):
+            front = Front(p[t[mine]])
+            some(glass[s], p, np.where(n[:, 2:] > 0, -n, n), np.zeros((len(p), 2)), t[mine])
+            if storey == "upper":
+                h, w = front.z.shape
+                front = Hollow(front, (front.deep > 0) & (front.lo[0] + (np.arange(w) + 0.5) * front.cell < amber)[None], front.z)
+            inside = np.nonzero(front.deep > 0)
+            x0, x1 = (front.lo[0] + (v + 0.5) * front.cell for v in (inside[1].min(), inside[1].max()))
+            y0, y1 = (front.lo[1] + (v + 0.5) * front.cell for v in (inside[0].min(), inside[0].max()))
+            at = (x0 + (0.50 if storey == "upper" else 0.40) * (x1 - x0), 0.5 * (y0 + y1))
+            planar = lambda x, y: np.stack([(x - x0 + 0.002) * 1000 * k, top + (y1 + 0.002 - y) * 1000 * k], -1) / SIZE
+            vertex = housing(opaque[s], front, at, 0.082, 0.046, planar, around=160, slanted=True)
+            lit_by(opaque[s], at, vertex, 0.0062, 0.028, 0.011)
+            if s > 0:
+                w, h = int((1000 * (x1 - x0) + 4) * k), int((1000 * (y1 - y0) + 4) * k)
+                yy, xx = np.mgrid[0:h, 0:w] / k
+                away = np.abs(xx - 1000 * (at[0] - x0) - 2)
+                height = np.where(away < 46, flute(xx, 7.6, 0.28), flute(xx, 5.0, 0.24)) - 0.16 * np.exp(-((away - 46) / 0.45) ** 2)
+                cut = (slice(top, top + h), slice(0, w))
+                sheet.put((0, top), ALUMINIUM * (1 + 0.03 * sheet.cloud[cut])[..., None], 0.12 + 0.02 * sheet.fine[cut], np.ones((h, w)), height, k)
+                print(f"flat12: {storey} lamp {1000 * (x1 - x0):.0f} x {1000 * (y1 - y0):.0f} mm, its bulb at {at[0]:.3f}, {at[1]:.3f}, the glass before it at {float(front.ahead(*at)):.3f}")
+    return sheet, opaque, glass, rules
+
+
+CARS = {"hothatch": hothatch, "clio": clio, "flat12": flat12}
 
 
 def build(key, car, file):

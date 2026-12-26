@@ -1,5 +1,6 @@
 #include "GlpGame.h"
 
+#include "Async/Async.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -37,6 +38,8 @@
 #include "GlpLibrary.h"
 #include "GlpSpace.h"
 #include "GlpStorm.h"
+#include "GlpStructures.h"
+#include "GlpTune.h"
 #include "HAL/FileManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "HAL/PlatformMisc.h"
@@ -48,11 +51,13 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "RenderUtils.h"
+#include "RHIGlobals.h"
 #if WITH_EDITOR
 #include "ShaderCompiler.h"
 #include "AssetCompilingManager.h"
 #endif
 #include "UnrealClient.h"
+#include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogGlpGame, Log, All);
 
@@ -231,6 +236,16 @@ void AGlpGame::ApplyUpscaling()
 		// (safe to change at run time since 5.4) and goes back to what it was with Ray Reconstruction off.
 		bReconstruct = bOn && bDlssRR && bRayReconstruction;
 		UDLSSLibrary::EnableDLSSRR(bReconstruct);
+		// The network without Ray Reconstruction (0.94). By itself DLSS takes K for DLAA, QUALITY and BALANCED, M for
+		// PERFORMANCE and L for ULTRA PERFORMANCE. M made PERFORMANCE nearly as dear as BALANCED: from the seat an RTX 5060
+		// took 27.0 ms against 28.8 at 2560x2880 and 13.9 against 14.1 at 1920x1080. With K it takes 25.4 and 13.0, and in
+		// motion only a far fence is a little more ragged. ULTRA PERFORMANCE keeps L, for there K loses that fence. An RTX 20
+		// or 30 has K there too: M and L reckon in eight-bit floats, for which it has no hardware (not measured on one).
+		if (IConsoleVariable* Network = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset")))
+		{
+			const bool bOldCard = GRHIAdapterName.Contains(TEXT("GeForce RTX 20")) || GRHIAdapterName.Contains(TEXT("GeForce RTX 30"));
+			Network->Set(Choice == 4 || (Choice == 5 && bOldCard) ? 11 : 0, ECVF_SetByCode);   // 11 is K, 0 the mode's own
+		}
 		if (IConsoleVariable* Bilateral = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.Reflections.BilateralFilter")))
 		{
 			if (BilateralBefore < 0)
@@ -396,6 +411,7 @@ void AGlpGame::BeginPlay()
 			CabinShadow = static_cast<float>(V[0]);
 			CabinHighlight = static_cast<float>(V[1]);
 			CabinDetail = V.Num() > 2 ? static_cast<float>(V[2]) : CabinDetail;
+			LocalBlend = V.Num() > 3 ? static_cast<float>(V[3]) : LocalBlend;
 		}
 	}
 	FParse::Value(FCommandLine::Get(), TEXT("GlpCabinEv="), CabinEv);
@@ -416,16 +432,6 @@ void AGlpGame::BeginPlay()
 	if (UMaterialInterface* Glass = InsideGlassMaterial.LoadSynchronous())
 	{
 		InsideGlass = UMaterialInstanceDynamic::Create(Glass, this);
-		if (FString Text; FParse::Value(FCommandLine::Get(), TEXT("GlpGlass="), Text, false))
-		{
-			const TArray<double> V = GlpSpace::Numbers(Text);
-			if (V.Num() == 3)
-			{
-				InsideGlass->SetVectorParameterValue(TEXT("Transmittance"), FLinearColor(static_cast<float>(V[0]), static_cast<float>(V[0]), static_cast<float>(V[0])));
-				InsideGlass->SetScalarParameterValue(TEXT("Specular"), static_cast<float>(V[1]));
-				InsideGlass->SetScalarParameterValue(TEXT("Opacity"), static_cast<float>(V[2]));
-			}
-		}
 	}
 	else
 	{
@@ -483,6 +489,13 @@ void AGlpGame::BeginPlay()
 		}
 		return Height * 100.0;
 	};
+	FParse::Value(FCommandLine::Get(), TEXT("GlpDropTune="), DropTest);
+	if (GEngine && GEngine->GameViewport)
+	{
+		TuneCatcher = GlpTune::Catcher([this](const FString& File) { TakeTune(File); });
+		TuneCatcher->SetVisibility(EVisibility::HitTestInvisible);
+		GEngine->GameViewport->AddViewportWidgetContent(TuneCatcher.ToSharedRef(), 100);
+	}
 	FString Shots;
 	if (FParse::Value(FCommandLine::Get(), TEXT("GlpShots="), Shots, false))
 	{
@@ -585,6 +598,8 @@ void AGlpGame::BeginPlay()
 	Mirror = NewObject<USceneCaptureComponent2D>(this, TEXT("Mirror"));
 	Mirror->bCaptureEveryFrame = false;
 	Mirror->bCaptureOnMovement = false;
+	// It keeps what it saw last, so that the engine leaves out what is hidden behind the hills and the trees (0.94: 1.3 ms of each of its pictures by day, 2 at 2560x2880).
+	Mirror->bAlwaysPersistRenderingState = true;
 	Mirror->RegisterComponent();
 
 	// The tyre marks (0.76): unit planes in world space, stretched along each strip.
@@ -648,6 +663,12 @@ void AGlpGame::BeginPlay()
 		{
 			const int32 Model = TrafficModels.IsValidIndex(Drone) ? TrafficModels[Drone] : INDEX_NONE;
 			Like = Cars.IsValidIndex(Model) ? Cars[Model].Get() : nullptr;
+			return Like && TrafficCars.IsValidIndex(Drone) ? TrafficCars[Drone].Get() : nullptr;
+		};
+		Crash->AskHeavy = [this](int32 Drone, FGlpCarView*& Like) -> FGlpCarView*
+		{
+			const int32 Kind = DroneBodies.IsValidIndex(Drone) ? DroneBodies[Drone].kind - GLP_DRONE_TRUCK : INDEX_NONE;
+			Like = Kind >= 0 && Kind < UE_ARRAY_COUNT(Heavies) ? Heavies[Kind].Get() : nullptr;
 			return Like && TrafficCars.IsValidIndex(Drone) ? TrafficCars[Drone].Get() : nullptr;
 		};
 	}
@@ -754,7 +775,8 @@ void AGlpGame::BeginPlay()
 		// The paints' and the showroom's own checks (0.79), the windscreen's (0.80) and the HUD's (0.81), for an automated
 		// run: the result in the log, and out with it as the exit code (0 when every check held).
 		TArray<FString> Failures;
-		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures);
+		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures)
+			+ GlpTune::SelfTest(Failures, UGlpAudio::OwnTune()) + FGlpStructures::SelfTest(Failures);
 		for (const FString& Failure : Failures)
 		{
 			UE_LOG(LogGlpGame, Error, TEXT("self test failed: %s"), *Failure);
@@ -891,6 +913,8 @@ void AGlpGame::ApplyWeather()
 				SkyFactor = Sky->SkyAndAerialPerspectiveLuminanceFactor;
 			}
 			Sky->SetSkyAndAerialPerspectiveLuminanceFactor(SkyFactor.GetValue() * Look.SkyFactor);
+			// Where the fog stands in for the air it has the photograph's colour alone: the engine's own reddened sun in it made brown smog of the range at dusk (0.94).
+			Sky->SetHeightFogContribution(Look.Haze > 0.f ? 0.15f : 1.f);
 			break;
 		}
 	}
@@ -1222,10 +1246,16 @@ void AGlpGame::ApplyViewLook()
 		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : bNight ? 1.f : Hour == EGlpHour::Sunrise ? SunriseHighlight : OpenHighlight;
 		Settings.bOverride_LocalExposureDetailStrength = true;
 		Settings.LocalExposureDetailStrength = bLift ? CabinDetail : 1.f;
+		Settings.bOverride_LocalExposureBlurredLuminanceBlend = true;
+		Settings.LocalExposureBlurredLuminanceBlend = LocalBlend;
 		Settings.MotionBlurAmount = bViewLookFilm ? FMath::Max(LookShutter, FilmShutter) : LookShutter;
-		// At night the glass mirrors nothing sharp from the seat (0.92): the wheel's yellow button hung in the sky as a pale disc, upside down.
-		Settings.bOverride_LumenFrontLayerTranslucencyReflections = bViewLookInside && bNight;
+		// From the seat no glass is traced or lit by the lamps on its own account. Until 0.93 the player's own panes were the front layer of glass, over half the picture, and took 5 ms of 28 by
+		// day at 1920x1080 and 14 of 80 at 2560x2880 for a reflection of 0.6 %; at night the wheel's yellow button hung in the sky (0.92). They are not drawn now (InsideGlass), and what is
+		// left are the windows of the cars ahead, which never had it from here.
+		Settings.bOverride_LumenFrontLayerTranslucencyReflections = bViewLookInside;
 		Settings.LumenFrontLayerTranslucencyReflections = false;
+		Settings.bOverride_MegaLightsFrontLayerTranslucency = bViewLookInside;
+		Settings.MegaLightsFrontLayerTranslucency = false;
 	}
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather")))
 	{
@@ -1435,6 +1465,16 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// The live gauges' pictures are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
 	Crash.Reset();
+	if (TuneCatcher && GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->RemoveViewportWidgetContent(TuneCatcher.ToSharedRef());
+	}
+	TuneCatcher.Reset();
+	if (TuneJob.IsValid())
+	{
+		// The thread is let finish its files, but holds nobody up for a network that does not answer.
+		TuneJob.WaitFor(FTimespan::FromSeconds(2.0));
+	}
 	if (LightHurry > 0.f)
 	{
 		// Ended while the light was still being hurried: the switches are the engine's, not this world's.
@@ -2231,6 +2271,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 		ToggleFullScreen();
 	}
 	RunUpdater();
+	WatchForTune();
 	if (GlpInstance::Summoned())
 	{
 		// The player started the game a second time: that copy has gone and this one comes to the front.
@@ -2458,6 +2499,79 @@ void AGlpGame::Tick(float DeltaSeconds)
 		Car->TurnNeedles([this](const FString& Gauge) { return Gauge.StartsWith(TEXT("wiper_")) ? Wipers.Swept() : Gauges->Read(Gauge); });
 	}
 	Automate(DeltaSeconds);
+}
+
+FString AGlpGame::TuneLine() const
+{
+	return TuneJob.IsValid() ? FString(TEXT("replay music: reading the file"))
+		: FPlatformTime::Seconds() < TuneNoticeUntil ? TuneNotice : FString(TEXT("replay music: drop a song here"));
+}
+
+void AGlpGame::TakeTune(const FString& File)
+{
+	if (TuneJob.IsValid())
+	{
+		return;
+	}
+	TuneFile = File;
+	TuneJob = AsyncThread([File]()
+	{
+		FPlatformMisc::CoInitialize(ECOMModel::Multithreaded);
+		const bool bMade = UGlpAudio::MakeTune(File);
+		FPlatformMisc::CoUninitialize();
+		return bMade;
+	});
+}
+
+void AGlpGame::WatchForTune()
+{
+	if (!TuneCatcher)
+	{
+		return;
+	}
+	const bool bWanted = Current.phase == GLP_PHASE_SELECT_TRANSMISSION && !PauseMenu.bOpen && !Room.bOpen;
+	if (const EVisibility Now = bWanted ? EVisibility::Visible : EVisibility::HitTestInvisible; TuneCatcher->GetVisibility() != Now)
+	{
+		TuneCatcher->SetVisibility(Now);
+	}
+	if (bWanted && TuneJob.IsValid() && TuneJob.IsReady())
+	{
+		const bool bTaken = TuneJob.Consume() && Audio;
+		TuneNotice = bTaken ? FString::Printf(TEXT("replay music: %s"), *FPaths::GetBaseFilename(TuneFile).Left(26)) : TEXT("replay music: that file cannot be used");
+		TuneNoticeUntil = FPlatformTime::Seconds() + 8.0;
+		UE_LOG(LogGlpGame, Log, TEXT("%s"), *TuneNotice);
+		if (bTaken)
+		{
+			Audio->ReloadTune();
+			Audio->Chime();
+		}
+	}
+	if (!DropTest.IsEmpty() && bWanted && Time > 4.f && !TuneJob.IsValid())
+	{
+		FString File;
+		if (!DropTest.Split(TEXT(";"), &File, &DropTest))
+		{
+			File = MoveTemp(DropTest);
+			DropTest.Reset();
+		}
+		const TSharedPtr<SWindow> Window = GEngine->GameViewport->GetWindow();
+		if (const TSharedPtr<FGenericWindow> Native = Window ? Window->GetNativeWindow() : nullptr)
+		{
+			FSlateApplication& Slate = FSlateApplication::Get();
+			FGenericApplicationMessageHandler& Events = Slate;
+			const FVector2D Middle(Window->GetPositionInScreen() + Window->GetSizeInScreen() * 0.5f);
+			Slate.SetCursorPos(Middle);
+			Events.OnDragEnterFiles(Native.ToSharedRef(), { File });
+			if (const TSharedPtr<ICursor> Pointer = Slate.GetPlatformCursor())
+			{
+				// As Windows moves it: Slate asks its widgets only when the pointer stands elsewhere than it knows, and SetCursorPos would tell it.
+				Pointer->SetPosition(static_cast<int32>(Middle.X) + 8, static_cast<int32>(Middle.Y) + 8);
+			}
+			const EDropEffect::Type Over = Events.OnDragOver(Native.ToSharedRef());
+			const EDropEffect::Type Dropped = Events.OnDragDrop(Native.ToSharedRef());
+			UE_LOG(LogGlpGame, Log, TEXT("dropped %s: %s over the window, %s"), *File, Over == EDropEffect::None ? TEXT("refused") : TEXT("welcome"), Dropped == EDropEffect::None ? TEXT("not taken") : TEXT("taken"));
+		}
+	}
 }
 
 bool AGlpGame::HandleMenu()
@@ -2723,7 +2837,10 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 	};
 	const FVector3f Sun = InView(LightTowards);
 	const float Share = GlpWindscreen::SunShare(Hour, Current.weather);
-	const float Glare = GlpWindscreen::Glare(Sun, Share);
+	// In the loop and under a bridge the dust is in the shade: lit as in the open it lay before the loop's dark steel like a fog.
+	auto ToSim = [](const FVector& V) { return FVector3f(static_cast<float>(V.X), static_cast<float>(V.Z), static_cast<float>(-V.Y)); };
+	SunOnGlass = FMath::FInterpTo(SunOnGlass, FGlpStructures::SunAt(ToSim(View.GetLocation() * 0.01), ToSim(LightTowards)), DeltaSeconds, 12.f);
+	const float Glare = GlpWindscreen::Glare(Sun, Share * SunOnGlass);
 	// Under a sun's share the picture is only ever drawn for the haze: the rain and a wet day have none.
 	const bool bShow = bSeat && (Water.Any() || GlpWindscreen::Hazy(Sun, Share, bWindscreenShown) || GlassTune.Z > 0.f);
 	if (bShow != bWindscreenShown)
@@ -3114,6 +3231,12 @@ void AGlpGame::SyncSound(const glp_state& State, bool bInside, float DeltaSecond
 	Scene.bWipers = bWindscreenShown && Wipers.bOn;
 	Scene.WiperPhase = Wipers.Phase();
 	Scene.bRain = State.weather == GLP_WEATHER_RAIN;
+	FGlpCrashHeard Breaks;
+	if (Crash)
+	{
+		Crash->TakeSound(Breaks);
+		Scene.Wreck = &Breaks;
+	}
 	Audio->Update(State, Scene, DeltaSeconds);
 }
 

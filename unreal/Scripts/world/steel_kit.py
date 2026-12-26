@@ -309,6 +309,9 @@ MATERIALS = {
     # No textures: coloured glass, and the one lens that is lit.
     "W_Steel_Lens": dict(tex=None, tile=(1.0, 1.0), rough=0.12),
     "W_Steel_LampGreen": dict(tex=None, tile=(1.0, 1.0), rough=0.2, emissive=(0.0, 1.0, 0.16), strength=2.2),
+    # Wire rope and the braces of round bar: slots of their own, for the level draws both as lines where they are thinner than a pixel (built.py, ropes).
+    "W_Steel_Rope": dict(tex="Galv", tile=(1.0, 1.0), rust="T_Steel_Rust", rustScale=0.5),
+    "W_Steel_Rod": dict(tex="Paint", tile=(2.0, 2.0), rust="T_Steel_Rust", rustScale=1.0),
 }
 METAL = ("W_Steel_Paint", "W_Steel_Galv")
 
@@ -341,9 +344,9 @@ class Asset:
         s.add(instances(_BOLT[("r", d)], O, Z, spin=6.28, seed=int(s.rng.integers(1 << 30))), "W_Steel_Paint", tint, wear)
         if bleed: s.rust(O, bleed, d * 1.2, length)
 
-    def finish(s, path=None, ao=(0.25, 3.0), samples=48, sun=(-0.431, 0.682, -0.591), grime=1.0, ground=None, colour=None, report=True, level=0.0):
+    def finish(s, path=None, ao=(0.25, 3.0), samples=48, sun=(-0.431, 0.682, -0.591), grime=1.0, ground=None, colour=None, report=True, level=0.0, only=()):
         """Bakes the occlusion, weathers every vertex and writes the file. ground: occluders only, as (vertices, triangles);
-        level: the soil's height at points (x, z), a number or a function, for what the rain splashes up."""
+        level: the soil's height at points (x, z), a number or a function, for what the rain splashes up. only: the groups whose files are written (none named: all)."""
         full = join([p[0] for p in s.parts]); mats = [p[1] for p in s.parts]; sizes = [len(p[0].v) for p in s.parts]; tint = np.concatenate([p[2] for p in s.parts]); wear = np.concatenate([p[3] for p in s.parts]); dirt = np.concatenate([p[4] for p in s.parts]); keep = np.concatenate([p[5] for p in s.parts]); member = np.concatenate([p[6] for p in s.parts])
         t0 = time.time(); fix_winding(full); matv = np.repeat([list(MATERIALS).index(m) for m in mats], sizes); near, far = occlusion(s.name, full, ground, ao, samples); t1 = time.time()
         C = weather(full, tint, wear, dirt, matv, member, near, far, np.concatenate(s.sources) if s.sources else np.zeros((0, 6)), np.asarray(sun, float), s.seed, grime, full.v[:, 1] - (np.nan_to_num(level(full.v[:, 0], full.v[:, 2]), nan=-9.0) if callable(level) else level))
@@ -353,7 +356,7 @@ class Asset:
         groups = list(dict.fromkeys(p[7] for p in s.parts))
         if len(groups) > 1:                    # one file a group, all with the same origin, their occlusion baked together
             gv = np.repeat([groups.index(p[7]) for p in s.parts], sizes)[full.f[:, 0]]
-            for i, g in enumerate(groups): q = Part.__new__(Part); q.v, q.n, q.uv, q.e, q.f = full.v, full.n, full.uv, full.e, full.f[gv == i]; path = os.path.join(OUT, f"{s.name}_{g}.glb"); write_glb(path, f"{s.name}_{g}", q, C, matv); u = np.unique(q.f); print(f"{os.path.basename(path)}: {len(q.f)} triangles, {len(u)} vertices, {os.path.getsize(path) / 1e6:.1f} MB, box {np.round(full.v[u].min(0), 2)} {np.round(full.v[u].max(0), 2)}", flush=True)
+            for i, g in [(i, g) for i, g in enumerate(groups) if g in (only or groups)]: q = Part.__new__(Part); q.v, q.n, q.uv, q.e, q.f = full.v, full.n, full.uv, full.e, full.f[gv == i]; path = os.path.join(OUT, f"{s.name}_{g}.glb"); write_glb(path, f"{s.name}_{g}", q, C, matv); u = np.unique(q.f); print(f"{os.path.basename(path)}: {len(q.f)} triangles, {len(u)} vertices, {os.path.getsize(path) / 1e6:.1f} MB, box {np.round(full.v[u].min(0), 2)} {np.round(full.v[u].max(0), 2)}", flush=True)
             return full, C
         path = path or os.path.join(OUT, s.name + ".glb"); write_glb(path, s.name, full, C, matv)
         if report: print(f"{os.path.basename(path)}: {len(full.f)} triangles, {len(full.v)} vertices, {len(set(mats))} materials, {os.path.getsize(path) / 1e6:.1f} MB, box {np.round(full.v.min(0), 2)} {np.round(full.v.max(0), 2)}", flush=True)
@@ -441,7 +444,7 @@ def streaks(V, src, seed):
 def weather(p, tint, wear, dirt, matv, member, near, far, src, sun, seed, grime, high):
     V, N = p.v, p.n; sun = unit(sun); names = list(MATERIALS); n1 = fbm(V * 1.7, 4, seed); n2 = fbm(V * 9.0, 3, seed + 9); n3 = fbm(V * 0.35, 3, seed + 19); fine = vnoise(V * 45.0, seed + 29)
     up = N[:, 1]; open_ = np.clip(far, 0, 1); lit = np.clip(N @ sun, 0, 1) * open_; core, halo = streaks(V, src, seed); C = np.empty((len(V), 4)); crev = np.clip(1 - near, 0, 1)
-    rgb = tint.copy(); isp = np.isin(matv, [names.index("W_Steel_Paint")]); isg = matv == names.index("W_Steel_Galv"); isc = np.isin(matv, [names.index("W_Steel_Concrete"), names.index("W_Steel_ConcreteStain")]); isw = matv == names.index("W_Steel_Wood")
+    rgb = tint.copy(); isp = np.isin(matv, [names.index("W_Steel_Paint"), names.index("W_Steel_Rod")]); isg = np.isin(matv, [names.index("W_Steel_Galv"), names.index("W_Steel_Rope")]); isc = np.isin(matv, [names.index("W_Steel_Concrete"), names.index("W_Steel_ConcreteStain")]); isw = matv == names.index("W_Steel_Wood")
     # Paint: chalked and bleached where sun and rain reach it, keeping its colour under cover.
     chalk = np.clip(0.55 * open_ * np.clip(0.35 + 0.65 * up, 0, 1) + 0.45 * lit + 0.18 * n1, 0, 1); grey = (rgb @ np.array([0.2126, 0.7152, 0.0722]))[:, None]; pale = rgb * 0.62 + (grey * 0.55 + 0.40 * 0.62) * 0.38
     rgb = np.where(isp[:, None], lerp(rgb * (0.90 + 0.05 * n3[:, None]), lerp(rgb, pale, 0.55) * 1.03, chalk[:, None]), rgb); rgb = np.where((isg | isc | isw)[:, None], rgb * (1 + 0.05 * n3 + 0.05 * n1)[:, None], rgb)

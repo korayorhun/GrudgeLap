@@ -1,4 +1,6 @@
-"""physics/Race/road-water.bin from the road's noise: 256 x 256 texels of the three channels the road shader's Puddle() reads (R, G, B), each the mean of four of noise.png's."""
+"""physics/Race/road-water.bin from the road's noise: 256 x 256 texels of the three channels the road shader's Puddle() reads (R, G, B), each the mean of four of the picture's.
+Usage: python road_water.py <Import/World/Road/T_Road_Noise.png> <physics/Race/road-water.bin> [say]
+It must be the road's own noise: the ground's noise.png has the same form, and with it the tyres met puddles where the picture has none."""
 import sys, numpy as np
 from PIL import Image
 a = np.asarray(Image.open(sys.argv[1]).convert("RGBA")).astype(float)[..., :3]
@@ -16,7 +18,7 @@ def puddle(x, s):
     p, q = one @ (x, s), two @ (x, s); x = abs(x)
     rut = min(np.exp(-(x - 1.95) ** 2 / 0.12) + np.exp(-(x - 3.55) ** 2 / 0.12), 1)
     field = 0.95 * (tap(0, *p) - 0.5) + 0.75 * (tap(1, *q) - 0.5) + 0.35 * (tap(2, *q) - 0.5) + 0.15 * rut + 0.20 * even(4.3, 4.9, x) - 0.45 * even(5.05, 5.4, x)
-    return np.clip((field - 0.25) * 11, 0, 1)
+    return np.clip((field - 0.25) * 18, 0, 1)
 if len(sys.argv) > 3:
     rng = np.random.default_rng(5); found = []
     while len(found) < 6:

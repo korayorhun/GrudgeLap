@@ -5,7 +5,7 @@ Usage: python road_edge.py <Import/track.glb> <Import/World/Terrain/heights.npz>
 The export's strips begin exactly where the asphalt ends, two edges laid side by side: a dark hairline ran along every road, the gap between them. Here the
 gravel reaches a hand's breadth under the asphalt, a finger lower, so that the road has a rim and nothing shows between the two. Everything else (heights,
 texture coordinates, normals, tangents, the baked shade) is the export's, so the wheels stand on what is drawn. Between two branches that part or meet the strips are
-road_fork.py's: they fill the gap and end at its middle.
+road_fork.py's: they fill the gap and end at its middle. At a bridge's head the gravel runs on to the deck's end and down to the ground beside it (banks()).
 """
 import json
 import os
@@ -20,6 +20,7 @@ from glb import Writer
 STRIP = 2.6                                                                    # metres from the asphalt's edge to the strip's end
 COLUMNS = np.array([-0.16, 0.0, 0.5, 1.1, 1.8, STRIP])                          # metres out from the asphalt's edge; the first lies under it
 UNDER = 0.014
+DECKS = {"Final": (111.0, 161.0), "Stunt": (1719.5, 1809.0)}                    # metres along each road: steel_overpass.py's SITES
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
@@ -40,13 +41,55 @@ def reader(path):
     return doc, accessor
 
 
+def banks(name, made, ground, laid):
+    """The slopes at the ends of a strip that stand in the air: the export cuts it off flat where a bridge begins, up to 0.7 m over the ground and in one place
+    a metre short of the deck, and even a step of 5 cm throws half a metre of shadow in a low sun. laid: every strip's points; an end that another strip carries on is none.
+    One part of a mesh for each: the end's own row of points carried on level to the deck, then falling as loose gravel lies and a hand's breadth into the ground at its foot."""
+    from road_fork import grid, tangents, unit
+    edge = made["position"].reshape(-1, len(COLUMNS), 3)                            # every quad's two ends, first and last by turns
+    key = [tuple(k) for k in np.round(edge[:, [1, -1]][..., [0, 2]], 2).reshape(len(edge), 4)]
+    count = {}
+    for k in key:
+        count[k] = count.get(k, 0) + 1
+    for i in (i for i, k in enumerate(key) if count[k] == 1):
+        line, inner = edge[i], edge[i ^ 1]
+        out = (line - inner).mean(0) * (1, 0, 1)
+        out /= np.linalg.norm(out)
+        past = line + out * 0.6
+        if (line[1:, 1] - ground(past[1:, [0, 2]])).max() < 0.02 or np.linalg.norm(laid[:, [0, 2]] - past[3, [0, 2]], axis=1).min() < 0.55:
+            continue
+        quad, end = divmod(i, 2)
+        along = made["uv0"][quad, end, 0, 1]
+        level = max((abs(along - s) + 0.06 for s in DECKS.get(name, ()) if 0.1 < abs(along - s) < 1.5), default=0.0)
+        away = np.array([0.0, 0.06, 0.16, 0.32, 0.55, 0.85, 1.2, 1.6, 2.1])         # metres past the end, or past the level piece
+        p = line[None] + out * (away + level)[:, None, None]
+        p[0] = line
+        x, z = p[..., 0], p[..., 2]
+        wander = 0.05 * np.sin(2.9 * x + 1.7 * z) + 0.03 * np.sin(7.3 * z - 5.1 * x + 1.0)
+        fall = 0.66 * away[:, None] ** 2 / (away[:, None] + 0.18) * (1.0 + wander * np.minimum(away[:, None], 1.0) * 3.0)
+        p[..., 1] = line[None, :, 1] - fall
+        foot = ground(p[..., [0, 2]].reshape(-1, 2)).reshape(x.shape) - 0.08
+        p[..., 1] = np.where(away[:, None] > 0.2, np.maximum(p[..., 1], foot), p[..., 1])
+        along, across = np.gradient(p, axis=0), np.gradient(p, axis=1)
+        normal = unit(np.cross(along, across).reshape(-1, 3))
+        normal *= np.where(normal[:, 1:2] < 0, -1.0, 1.0)
+        u = np.broadcast_to(made["uv0"][quad, end, :, 0], x.shape)
+        step = np.sign(made["uv0"][quad, end, 0, 1] - made["uv0"][quad, 1 - end, 0, 1])
+        v = made["uv0"][quad, end, :, 1][None] + step * np.where(away > 0, away + level, 0.0)[:, None]
+        points = p.reshape(-1, 3)
+        ahead = np.broadcast_to(out * step, points.shape)
+        yield dict(position=points, index=grid(len(away), len(COLUMNS), points), material="W_Road_Shoulder", normal=normal, tangent=tangents(normal, ahead),
+                   colour=np.ones((len(points), 4)), uv0=np.stack([u, v], -1).reshape(-1, 2))
+        print(f"  a bank at ({line[2, 0]:.1f}, {line[2, 2]:.1f}), {(line[:, 1] - ground(past[:, [0, 2]])).max():.2f} m high, {level:.2f} m level before it")
+
+
 def main():
     from road_fork import Track, grid, tangents                                    # it builds on this file's reader
     source, terrain, out = sys.argv[1:4]
     track = Track(source, terrain)
     doc, accessor = track.doc, track.accessor
     parents = {c: i for i, n in enumerate(doc["nodes"]) for c in n.get("children", ())}
-    writer = Writer()
+    writer, strips = Writer(), []
     for number, node in enumerate(doc["nodes"]):
         if not node.get("name", "").startswith("Shoulder-"):
             continue
@@ -102,8 +145,13 @@ def main():
             turn = np.cross(p[faces[:, 1]] - p[faces[:, 0]], p[faces[:, 2]] - p[faces[:, 0]])[:, 1] < 0
             faces[turn] = faces[turn][:, ::-1]
             parts.append(dict(position=p, index=faces, material="W_Road_Shoulder", **{k: v.reshape(-1, v.shape[-1]) for k, v in made.items() if k != "position"}))
-        writer.mesh(node["name"], parts)
-        print(f"{node['name']}: {sum(len(q['index']) for q in parts)} triangles")
+            strips.append((node["name"], parts, made))
+    laid = np.concatenate([q["position"] for parts in {id(p): p for _, p, _ in strips}.values() for q in parts])
+    for name, parts, made in strips:
+        parts.extend(list(banks(name[9:], made, track.junctions[0].ground, laid)))
+    for name, parts in {name: parts for name, parts, _ in strips}.items():
+        writer.mesh(name, parts)
+        print(f"{name}: {sum(len(q['index']) for q in parts)} triangles")
     writer.save(out)
 
 

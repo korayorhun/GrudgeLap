@@ -1,6 +1,6 @@
 """Packs the simulated fire, smoke, dust and steam (crash_fluid.py) into the sheets the game draws, and draws the pictures that hurt paint and cracked glass wear.
 
-Usage: python crash_sheets.py <folder with crash_fluid.py's output> [<name...>]     names: burst engine puff dirt steam paint glass bits (all of them without names)
+Usage: python crash_sheets.py <folder with crash_fluid.py's output> [<name...>]     names: burst engine puff dirt steam paint glass flames bits (all of them without names)
 
 A sheet is 64 pictures, eight in a row, in three textures of numbers (no sRGB): <name>_a: red what the smoke covers, green its own glow (the red light's fourth root over GLOW cd/m2), blue
 how yellow that glow is (green light over red, doubled); <name>_b: the light it sends to the eye when lit from its right, left, top and bottom; <name>_c: how it moves across the
@@ -13,7 +13,7 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -347,6 +347,25 @@ def glass(n=2048, metres=1.7):
     print(f"cracks.png: {count} pieces between the cracks")
 
 
+def flames(n=512):
+    """Finer flames than the simulation's cells, a square of 1.28 m that repeats. Red and green bend the sheet's pictures sideways and upwards (smooth, or a picture folds over and shows contour
+    lines). Blue draws the flames out into tongues: turbulence, the sum of its octaves' own amounts, which runs in ridges as fire does, itself bent, and spread evenly from 0 to 1, so that the
+    material's curve alone says how much of a fire is dark."""
+    def field(longest, octaves, seed, fall):
+        rng = np.random.default_rng(seed)
+        f = np.maximum(np.hypot(np.fft.fftfreq(n)[:, None], np.fft.rfftfreq(n)[None, :]), 1e-9)
+        made = np.fft.irfft2(np.fft.rfft2(rng.standard_normal((n, n))) * np.where((f > 1.0 / longest) & (f < 2.0 ** octaves / longest), f ** -fall, 0.0), (n, n))
+        return made / made.std()
+    aside, up = field(n / 3, 3.4, 11, 2.3), field(n / 3, 3.4, 12, 2.3)
+    y, x = np.mgrid[0:n, 0:n]
+    turbulence = sum(0.55 ** k * np.abs(field(n / 3 / 2 ** k, 1.15, 30 + k, 1.0)) for k in range(5))
+    tongues = -map_coordinates(turbulence, [y + 12.0 * up, x + 12.0 * aside], order=1, mode="wrap")
+    even = np.empty(n * n)
+    even[np.argsort(tongues.ravel())] = np.linspace(0, 1, n * n)
+    Image.fromarray(np.round(np.stack([*(np.clip(v / 6.0 + 0.5, 0, 1) for v in (aside, up)), even.reshape(n, n)], -1) * 255).astype(np.uint8), "RGB").save(os.path.join(OUT, "flames.png"))
+    print(f"flames.png: {n} by {n}")
+
+
 def bits():
     """A splinter of a bumper or a lamp: a flat, slightly bent piece with a broken outline, a centimetre across (the game scales it)."""
     import glb
@@ -376,6 +395,6 @@ def bits():
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    source, names = sys.argv[1], sys.argv[2:] or [*TILES, "paint", "glass", "bits"]
+    source, names = sys.argv[1], sys.argv[2:] or [*TILES, "paint", "glass", "flames", "bits"]
     for what in names:
-        {"paint": paint, "glass": glass, "bits": bits}[what]() if what in ("paint", "glass", "bits") else sheet(what, source)
+        {"paint": paint, "glass": glass, "flames": flames, "bits": bits}[what]() if what in ("paint", "glass", "flames", "bits") else sheet(what, source)

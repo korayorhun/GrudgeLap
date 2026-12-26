@@ -430,7 +430,7 @@ namespace
 		struct FKey { const TCHAR* Key; FString Does; };
 		const FKey Keys[] = { { TEXT("ESC"), TEXT("menu") }, { TEXT("C"), FString::Printf(TEXT("camera: %s"), G.ViewName()) }, { TEXT("H"), FString::Printf(TEXT("weather: %s"), G.WeatherName()) },
 			{ TEXT("L"), FString::Printf(TEXT("light: %s"), G.LightName()) }, { TEXT("U"), FString::Printf(TEXT("units: %s"), G.UsesKmh() ? TEXT("KM/H") : TEXT("MPH")) }, { TEXT("F11"), TEXT("full screen") },
-			{ TEXT("M"), TEXT("replay music folder") }, { TEXT("F6"), TEXT("frame rate") } };
+			{ TEXT("M"), G.TuneLine() }, { TEXT("F6"), TEXT("frame rate") } };
 		for (int32 i = 0; i < UE_ARRAY_COUNT(Keys); i++)
 		{
 			const float Right = (i % 2) * W * 0.5f, Down = 402.f + (i / 2) * 24.f;
@@ -554,34 +554,38 @@ void AGlpHud::DrawHUD()
 	}
 
 	// ---- top readouts -------------------------------------------------------------------------
-	if (!bFilm)
+	// They would stand still over the replay, at the figures of the blow, and no film of an accident has a race's clock on it: they come back with the road.
+	if (!bReplays)
 	{
-		// The sky a little darker behind the readouts, fading out, in place of the band that lay over it until 0.90. (0.91: 12 %, from 30: every line has its own dark edge, and
-		// a summer sky is not dark at the top.)
-		P.Shade(0.f, 0.f, Size.X, 110.f, 1, 8, [](float, float Down) { return FLinearColor(0.f, 0.f, 0.f, 0.12f * FMath::Square(1.f - Down)); });
+		if (!bFilm)
+		{
+			// The sky a little darker behind the readouts, fading out, in place of the band that lay over it until 0.90. (0.91: 12 %, from 30: every line has its own dark edge, and
+			// a summer sky is not dark at the top.)
+			P.Shade(0.f, 0.f, Size.X, 110.f, 1, 8, [](float, float Down) { return FLinearColor(0.f, 0.f, 0.f, 0.12f * FMath::Square(1.f - Down)); });
+		}
+		const bool bHurry = S.time_remaining < 10.f && static_cast<int32>(Flash * 4.f) % 2 == 0;
+		P.Text(FString::Printf(TEXT("TIME %04.1f"), FMath::Max(S.time_remaining, 0.f)), 20.f, 44.f, EAlign::Left, -1.f, 34.f, bHurry ? FGlpPainter::Srgb(1.f, 0.3f, 0.25f) : White, true);
+		// The score under the clock, small and white: in the middle, in large yellow, it was printed over the gantries' signs just when they had to be read (0.91). A film's bar has
+		// room for it.
+		if (bFilm)
+		{
+			P.Text(TEXT("SCORE ") + Thousands(S.score), Size.X * 0.5f - 200.f, 44.f, EAlign::Centre, 400.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
+		}
+		else
+		{
+			P.Text(TEXT("SCORE ") + Thousands(S.score), 20.f, 74.f, EAlign::Left, -1.f, 20.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
+		}
+		P.Text(FString::Printf(TEXT("LAP %d  %.1fs"), S.lap, S.lap_time), Size.X - 320.f, 44.f, EAlign::Right, 300.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
+		const TCHAR* Route = S.route == GLP_ROUTE_SPEED ? TEXT("SPEED TRACK") : S.route == GLP_ROUTE_STUNT ? TEXT("STUNT TRACK") : TEXT("");
+		P.Text(Route, Size.X - 320.f, 62.f, EAlign::Right, 300.f, 14.f, FGlpPainter::Srgb(0.7f, 0.85f, 1.f), true);
 	}
-	const bool bHurry = S.time_remaining < 10.f && static_cast<int32>(Flash * 4.f) % 2 == 0;
-	P.Text(FString::Printf(TEXT("TIME %04.1f"), FMath::Max(S.time_remaining, 0.f)), 20.f, 44.f, EAlign::Left, -1.f, 34.f, bHurry ? FGlpPainter::Srgb(1.f, 0.3f, 0.25f) : White, true);
-	// The score under the clock, small and white: in the middle, in large yellow, it was printed over the gantries' signs just when they had to be read (0.91). A film's bar has
-	// room for it.
-	if (bFilm)
-	{
-		P.Text(TEXT("SCORE ") + Thousands(S.score), Size.X * 0.5f - 200.f, 44.f, EAlign::Centre, 400.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
-	}
-	else
-	{
-		P.Text(TEXT("SCORE ") + Thousands(S.score), 20.f, 74.f, EAlign::Left, -1.f, 20.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
-	}
-	P.Text(FString::Printf(TEXT("LAP %d  %.1fs"), S.lap, S.lap_time), Size.X - 320.f, 44.f, EAlign::Right, 300.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
-	const TCHAR* Route = S.route == GLP_ROUTE_SPEED ? TEXT("SPEED TRACK") : S.route == GLP_ROUTE_STUNT ? TEXT("STUNT TRACK") : TEXT("");
-	P.Text(Route, Size.X - 320.f, 62.f, EAlign::Right, 300.f, 14.f, FGlpPainter::Srgb(0.7f, 0.85f, 1.f), true);
 	// Under the clock the picture is the sky as often as not, and pale type on a pale sky does not read: every line there has a dark edge
 	// (0.90; plates of the old band's tone from 0.81).
 	auto Edged = [&P](const FString& Text, float X, float Y, float Width, float FontSize, const FLinearColor& Colour)
 	{
 		P.Text(Text, X, Y, EAlign::Right, Width, FontSize, Colour, true);
 	};
-	if (S.grudge_match)
+	if (S.grudge_match && !bReplays)
 	{
 		Edged(FString::Printf(TEXT("%sBEST %s"), S.ghost_visible ? TEXT("GHOST  ") : TEXT(""), *LapTime(S.best_lap_time)), Size.X - 320.f, 84.f, 300.f, 16.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
 	}
@@ -607,7 +611,7 @@ void AGlpHud::DrawHUD()
 		// Dashes for the game's first half second: there is no count yet, and a nought would be a figure.
 		LeftLines.Add({ FrameRate.Shown() <= 0 ? FString(TEXT("-- FPS")) : FrameRate.Drawn() < FrameRate.Shown() ? FString::Printf(TEXT("%d FPS   %d DRAWN"), FrameRate.Shown(), FrameRate.Drawn()) : FString::Printf(TEXT("%d FPS"), FrameRate.Shown()), FGlpPainter::Srgb(0.7f, 0.9f, 0.7f) });
 	}
-	if (const TCHAR* Weather = GlpHudLines::WeatherLabel(S.weather); *Weather)
+	if (const TCHAR* Weather = GlpHudLines::WeatherLabel(S.weather); *Weather && !bReplays)
 	{
 		LeftLines.Add({ Weather, FGlpPainter::Srgb(0.75f, 0.85f, 1.f) });
 	}

@@ -1996,8 +1996,9 @@ USUAL = {
 # grain has to be 2 to 3), the share of its colour a black skin's body goes without in the sun, and how strongly it mirrors the sky where it is seen flat (cars.py, CABIN_HLSL and CABIN_FILL_HLSL).
 # That mirror must stay weak: at 1.0 the lids were as light as the asphalt beside them, and blue; at 0.38 with a specular of 0.30 still 109 to 118 of 255 where 85 to 100 look black in the sun.
 # More than half of a lid's light by day is the engine's own dull reflection of the sky, so the specular counts as much as the sheen.
+# A steering wheel is the one part that hands polish: near black, with a thin band of light along the top of its rim. As dull as the lids it was a ring of grey foam (0.93).
 DULL = {"plastic_coarse": (0.56, 0.70, 0.20, 2.4, 1.35, 0.60, 0.20), "softskin": (0.63, 0.70, 0.20, 2.6, 1.5, 0.60, 0.20), "vinyl": (0.50, 0.70, 0.20, 2.4, 1.35, 0.60, 0.20),
-        "leather_fine": (0.52, 0.70, 0.20, 2.6, 1.4, 0.60, 0.20), "leather_wheel": (0.46, 0.72, 0.30, 1.8, 1.0, 0.40, 0.30), "plastic_fine": (0.57, 0.64, 0.38, 1.0, 1.0, 0.40, 0.30)}
+        "leather_fine": (0.52, 0.70, 0.20, 2.6, 1.4, 0.60, 0.20), "leather_wheel": (0.46, 0.42, 0.50, 1.3, 1.0, 0.55, 1.30), "plastic_fine": (0.57, 0.64, 0.38, 1.0, 1.0, 0.40, 0.30)}
 DARK = 0.08          # the brightest albedo that counts as dark
 
 
@@ -2211,11 +2212,12 @@ class Cabin:
         return said["out"]
 
     # --- what the new cabin is made of ----------------------------------------------------------------------------------------------------------------------------------
-    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None):
+    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None, sheen=None, size=None):
         """Defines a material C_<What>: a row of surfaces.json, its albedo (one number or linear r, g, b: the colour it shall have; walnut, carbon and pictures: 1), and factors on the tile's
         roughness and relief. metal: 1 for the metal_* and chrome tiles (set by itself). lit: night glow (share of white, times the colour). specular: the sheen's strength as the engine counts it
         (0.5: any glossy plastic). A dark skin takes DULL's roughness, sheen and grain by itself, times the factors given here; one that gives its own specular is left as it is. lean: the share of its
-        colour a black skin's body keeps from the sun (DULL's by itself)."""
+        colour a black skin's body keeps from the sun (DULL's by itself). sheen: how strongly it mirrors the sky where it is seen flat (cars.py, CABIN_FILL_HLSL; DULL's by itself). size: how much larger
+        than its own the tile is laid (a pixel of the seat's picture covers a millimetre of a pillar: its grain has to be 2 to 3 of them, or the trim looks airbrushed)."""
         if not name.startswith("C_"):
             raise ValueError("materials are named C_<What>")
         if surface not in self.table:
@@ -2231,8 +2233,9 @@ class Cabin:
             extras["specular"] = float(specular)
         if fuzz is not None:
             extras["fuzz"] = float(fuzz)
-        if lean is not None:
-            extras["lean"] = float(lean)
+        for word, value in (("lean", lean), ("sheen", sheen), ("size", size)):
+            if value is not None:
+                extras[word] = float(value)
         if bump is not None:
             extras["bump"] = float(bump)
         if lit is not None:

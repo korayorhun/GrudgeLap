@@ -25,10 +25,10 @@ car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Silver", "metal_satin", (0.50, 0.50, 0.51), rough=1.15)
 car.material("C_Trim", "metal_satin", (0.265, 0.270, 0.280), rough=1.05, metal=0)      # silver paint on plastic: it stays light in the shade, bare metal does not
 car.material("C_Wheel", "leather_wheel", 0.031)
-car.material("C_Perf", "lining_vinyl", 0.031, rough=1.08, bump=0.8, specular=0.30, lean=0.40)      # as dull as the leather beside it on the rim
+car.material("C_Perf", "lining_vinyl", 0.031, rough=0.66, bump=0.8, specular=0.50, lean=0.55, sheen=1.30)      # as the leather beside it on the rim (cabin_lib.py, DULL)
 car.material("C_Pad", "leather_fine", 0.032, rough=1.05)
 car.material("C_Thread", "thread", (0.42, 0.018, 0.014))
-car.material("C_Pillar", "plastic_fine", (0.150, 0.150, 0.152), rough=1.1)
+car.material("C_Pillar", "plastic_coarse", (0.150, 0.150, 0.152), rough=1.1, bump=2.2, size=1.35)
 car.material("C_Lining", "lining_cloth", (0.300, 0.300, 0.298))
 car.material("C_Leather", "leather_seat", 0.032)
 car.material("C_Cloth", "cloth_a", 0.040)

@@ -125,9 +125,9 @@ public:
 	/**
 	 * From the driver's seat the body shell, the outside details and the wheels are not drawn, only their shadows
 	 * (CarView.SetViewpoint): seen from inside, the single-sided shell showed its paint along the door tops. With
-	 * InsideGlass (0.78) the car's windows wear it from the seat and their own glass from outside: the level's glass,
-	 * right for a car seen from the road, took half the road's light on its way in through a raked windscreen and laid
-	 * the dashboard's reflection over what was left (AGlpGame::InsideGlassMaterial). Leaving the seat takes the glass's
+	 * InsideGlass (0.78; since 0.94 a material that draws nothing) the car's windows wear it from the seat and their own
+	 * glass from outside, which took half the road's light on its way in through a raked windscreen and laid the
+	 * dashboard's reflection over what was left (AGlpGame::InsideGlassMaterial). Leaving the seat takes the glass's
 	 * marks off (MarkGlass).
 	 */
 	void SetInside(bool bInside, UMaterialInterface* InsideGlass = nullptr);

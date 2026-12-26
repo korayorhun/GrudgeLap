@@ -6,6 +6,7 @@
 #include "grudgelap_physics.h"
 
 class FGlpLibrary;
+struct FGlpCrashHeard;
 
 /** A stroke of lightning: the sky has its flash from it, the ear its thunder Distance / 343 seconds later. */
 struct FGlpStrike
@@ -31,6 +32,7 @@ struct FGlpSoundScene
 	bool bWipers = false;    // the blades are seen going
 	float WiperPhase = 0.f;  // s into the sweep's period
 	bool bRain = false;
+	const FGlpCrashHeard* Wreck = nullptr;   // what of a crash, a graze or a hurt radiator is to be heard in this frame (GlpCrashSound)
 };
 
 /**
@@ -149,9 +151,12 @@ public:
 		GlpSound::FTake Horns[4], Clacks[6], Moos[5], Claps[3];
 		GlpSound::FTake Engines[Cars + Heavies];   // each catalogue car's own at the traffic's pace, the truck's and the bus's at theirs
 		GlpSound::FTake Idles[Heavies], Airs[Heavies];
+		// A crash's (GlpCrashSound): the petrol going off, the fire's roar and its crackle, steel over a road and over earth, glass, what lands, steam.
+		GlpSound::FTake Blazes[2], Roar, Crackle, Steel, Earth, Hiss, Panes[3], Screen, Parts[5], Crumbs[8];
 	};
 
 private:
+	friend class FGlpCrashSound;      // which places and plays its own the same way
 	static FBankPtr LoadBank(const FString& Directory);
 
 	struct FVoice
@@ -181,7 +186,7 @@ private:
 	void Thunders(const FEar& Ear, FFrame& Out);
 	static void Start(FFrame& Out, int32 Source, int32 Take);
 
-	void Play(FVoice& Voice, const FHeard& To, float* Out, int32 Frames);
+	static void Play(FVoice& Voice, const FHeard& To, float* Out, int32 Frames);
 	void PlayBed(const GlpSound::FTake& Take, double& Position, float From, float To, float HeadingFrom, float HeadingTo, GlpSound::FBiquad* High, float* Out, int32 Frames);
 	void PlayStereo(const GlpSound::FTake& Take, double& Position, float From, float To, float* Out, int32 Frames);
 	void PlayClacks(float* Out, int32 Frames);

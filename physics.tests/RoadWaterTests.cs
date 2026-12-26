@@ -12,12 +12,12 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
 {
     /// <summary>Points worked out from the shader's own arithmetic (unreal/Scripts/world/road_water.py say).</summary>
     [Theory]
-    [InlineData(0.15f, 828.8f, 0.623f)]
-    [InlineData(-4.46f, 1111.8f, 0.55f)]
-    [InlineData(3.8f, 186.2f, 0.304f)]
-    [InlineData(-2.64f, 927.4f, 0.496f)]
-    [InlineData(0.06f, 685.0f, 0.231f)]
-    [InlineData(-0.53f, 166.0f, 0.6f)]
+    [InlineData(-4.51f, 2897.6f, 0.271f)]
+    [InlineData(0.06f, 685.0f, 0.087f)]
+    [InlineData(1.35f, 1091.9f, 0.515f)]
+    [InlineData(2.13f, 2458.1f, 0.105f)]
+    [InlineData(-1.04f, 2266.9f, 0.201f)]
+    [InlineData(-1.77f, 1814.6f, 0.791f)]
     public void The_puddles_lie_where_the_road_shader_draws_them(float lateral, float distance, float depth) =>
         Assert.Equal(depth, RoadWater.Road.At(lateral, 5.5f, distance), 0.01f);
 
@@ -28,6 +28,32 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
         var tracks = (Share(1.8f, 2.1f) + Share(-2.1f, -1.8f)) / 2f;
         var between = (Share(0.6f, 0.9f) + Share(-0.9f, -0.6f)) / 2f;
         Assert.True(tracks > between * 1.4f, $"{tracks:P0} of the wheel tracks, {between:P0} between them");
+    }
+
+    /// <summary>The common stretch is level for 80 m and climbs 5 to 10 in a hundred from 112 to 208 m: there the water runs off, and the field's puddles are not met.</summary>
+    [Fact]
+    public void No_puddle_stands_on_the_climb_and_those_on_the_level_stay_whole()
+    {
+        int onTheHill = 0, onTheLevel = 0;
+        foreach (var frame in OriginalInspiredTrack.Build().Common.Frames)
+        {
+            for (var x = -5.4f; x <= 5.4f; x += 0.3f)
+            {
+                var drawn = RoadWater.Road.At(x, frame.HalfWidth, frame.Distance);
+                var met = RoadWater.Road.At(x, frame.HalfWidth, frame.Distance, frame.Normal);
+                if (frame.Distance < 80f)
+                {
+                    Assert.Equal(drawn, met, 0.001f);
+                    if (drawn > 0f) onTheLevel++;
+                }
+                else if (frame.Distance is > 112f and < 208f)
+                {
+                    Assert.Equal(0f, met);
+                    if (drawn > 0f) onTheHill++;
+                }
+            }
+        }
+        Assert.True(onTheHill > 100 && onTheLevel > 100, $"the field has {onTheHill} wet points on the hill, {onTheLevel} on the level");
     }
 
     private static float Share(float from, float to)
@@ -86,16 +112,18 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
         output.WriteLine($"{VehicleSpec.Catalogue[car].Name} {(stunt ? "stunt" : "speed")}: with water and wind {with}, without {without}");
         Assert.True(with.Laps == 1, $"{with} against {without}");
         Assert.True(with.Crashes + with.Off <= without.Crashes + without.Off, $"{with} against {without}");
+        // On the climb behind START the wheels meet the rain's film, half a millimetre, and never a puddle.
+        Assert.InRange(with.Hill, 0.4f, 0.6f);
     }
 
-    private static (int Laps, int Crashes, int Off, float Best, float Afloat, string Where) Drive(int car, bool stunt, bool outside)
+    private static (int Laps, int Crashes, int Off, float Best, float Afloat, float Hill, string Where) Drive(int car, bool stunt, bool outside)
     {
         var session = new RaceSession(OriginalInspiredTrack.Build(), VehicleSpec.Catalogue[car], RaceOptions.MediumNoTraffic with { Weather = Weather.Rain, InitialTime = 300f });
         if (outside) session.Car.Puddles = RoadWater.Road;
         session.ChooseTransmission(TransmissionMode.ManualAutoClutch);
         var driver = new ScriptedDriver { PreferStunt = stunt };
         int laps = 0, off = 0;
-        var afloat = 0f;
+        float afloat = 0f, hill = 0f;
         var where = "";
         for (var t = 0f; t < 300f && laps < 1 && session.Phase != SessionPhase.Finished; t += HandlingRig.Dt)
         {
@@ -108,8 +136,10 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
                 if (e is RaceEvent.LeftRoad or RaceEvent.Crashed) where += $" {e} {session.CurrentPathKind} s={session.PathDistance:F0} v={session.Car.SpeedMph:F0} mph plan={driver.PlannedMph:F0} lat={session.Car.BodyHit.Lateral:F1} {session.LastCrash};";
             }
             foreach (var wheel in session.Car.Wheels) if (wheel.InContact) afloat = MathF.Max(afloat, wheel.Aquaplaning);
+            if (session.CurrentPathKind == PathKind.Common && session.PathDistance is > 118f and < 200f)
+                foreach (var wheel in session.Car.Wheels) hill = MathF.Max(hill, wheel.WaterDepth);
             if (session.Phase == SessionPhase.Replay) session.Abort();
         }
-        return (laps, session.CrashCount, off, session.CreditBestLap, afloat, where);
+        return (laps, session.CrashCount, off, session.CreditBestLap, afloat, hill, where);
     }
 }

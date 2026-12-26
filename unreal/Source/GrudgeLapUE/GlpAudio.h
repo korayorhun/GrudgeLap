@@ -6,7 +6,7 @@
 #include "Components/SynthComponent.h"
 #include "GlpCarNoise.h"
 #include "GlpStructures.h"
-#include "GlpWorldSound.h"
+#include "GlpCrashSound.h"
 #include "GlpAudio.generated.h"
 
 /**
@@ -159,13 +159,22 @@ private:
 	};
 
 	static bool LoadClip(const FString& File, FClip& Clip, int32 MostChannels = 1);
-	/** An Ogg Vorbis file (the player's replay tune as the Godot version keeps it), its first two channels. */
+	/** An Ogg Vorbis file (the player's replay tune as the Godot version keeps it), in two channels and no longer than a replay's tune can be. */
 	static bool LoadOggClip(const FString& File, FClip& Clip);
 	static FString AudioDirectory();
 
 public:
 	/** The folder for the player's own replay music (Saved/GrudgeLap/music/replay.wav); the title screen's M opens it. */
 	static FString MusicFolder();
+	/**
+	 * Makes a music file the replay's tune (0.94, GlpTune), as loud as the game's own; the one it replaces is kept beside it as replay-before.wav. False when it cannot be used: the player's own is
+	 * untouched then. For a thread of its own: a file on a slow network has no time limit. ReloadTune makes it heard.
+	 */
+	static bool MakeTune(const FString& File);
+	/** The car's recordings are read again, the replay's tune with them. Game thread. */
+	void ReloadTune();
+	/** The game's own tune for the replay, a WAV file. */
+	static FString OwnTune();
 
 private:
 	static FJingleNote JingleNote(float Beat, float Beats, int32 Midi, int32 Voice, float Level, float Bpm);
@@ -207,6 +216,7 @@ private:
 	// Each has a part for either thread, which share nothing.
 	FGlpCarNoise CarNoise;
 	FGlpWorldSound World;
+	FGlpCrashSound Wreck;
 
 	// Audio thread.
 	TSharedPtr<const FClips, ESPMode::ThreadSafe> Clips;

@@ -637,6 +637,27 @@ public sealed class RaceSessionTests
         Assert.True(Vector3.Dot(tree.Position - nose, session.Car.Forward) > 0.4f, "the nose sank into the tree");
     }
 
+    /// <summary>What a wreck meets below the crash speed in the two seconds it is watched for stops it (0.94): its damage is full, and that let it through rails, trees and trucks.</summary>
+    [Fact]
+    public void A_wreck_does_not_go_through_a_tree()
+    {
+        var (_, session, tree) = TreeAhead(15f);
+        var car = session.Car;
+        RollInto(session, 20f, []);
+        Assert.Equal(SessionPhase.Replay, session.Phase);
+        Assert.Equal(CrashReason.HitTree, session.LastCrash);
+        car.SetVelocity(Vector3.Normalize(tree.Position - car.Position) * 9f);
+        var deepest = float.MinValue;
+        for (var i = 0; i < 60; i++)
+        {
+            session.Step(DriverInputs.Idle, Dt);
+            var nose = car.Position + car.Forward * car.Spec.BodyFront;
+            deepest = MathF.Max(deepest, Vector3.Dot(nose - tree.Position, car.Forward) + 0.5f);
+        }
+        _out.WriteLine($"wreck pushed at the tree with 9 m/s: its nose {deepest:F2} m inside the trunk at most, then {car.Velocity.Length():F1} m/s");
+        Assert.True(deepest < 0.3f, $"the nose went {deepest:F2} m into the tree");
+    }
+
     /// <summary>Knock after knock the damage adds up to a write-off: the third knock just under the crash speed is the crash.</summary>
     [Fact]
     public void Repeated_knocks_wreck_the_car_and_the_crash_repairs_it()

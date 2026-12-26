@@ -10,6 +10,7 @@ cars_join.py hangs on the car (the number plates come from car_plates.py, the ta
   nets       black mesh laid over the sheet that closes an opening, in place of wires thinner than a pixel, which flickered as white dashes
   door gaps  a matt black ribbon over slits narrower than a pixel (car_gaps.py)
   shield     a black dish behind a steel wheel's holes, through which the day shone
+  window     the upright pane behind the seats with the black rubber round it (car_window.py)
   belly      the underside's faces once more, looking up: the engine's sun passes the backs of faces, and what fell in at a lamp's edge lay in the car's shadow as light dashes
 
 Everything carries its colour in small pictures of its own, so that the level leaves it as it is (world/paint.py lays road dust over whatever is one flat value, which
@@ -23,12 +24,14 @@ from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import car_arches  # noqa: E402
 import car_gaps  # noqa: E402
 import car_headlamps as headlamps  # noqa: E402
 import car_lamps as lamps  # noqa: E402
 import car_plates as plates  # noqa: E402
 import car_rims as rims_made  # noqa: E402
 import car_trim  # noqa: E402
+import car_window  # noqa: E402
 import cars_join  # noqa: E402
 from car_plates import Car, File, Mesh, OUT, ndi, noise, np, step, unit  # noqa: E402
 
@@ -42,15 +45,14 @@ CARS = {
     # none that a wheel has (colour, metal, roughness: silver paint is metal in lacquer); valve: a stem in the rim's lip; rim: a new one (car_rims.py) for the material old;
     # grow: the rim made larger about its axle, where the model's is too small for the tyre's size (the BRZ's 215/45 R17: a 17 inch rim's edge stands 235 mm from the axle, its own stood at 204).
     "flat12": dict(tips=[((x, -0.3135, 2.030), 0.0355, 0.24, "steel", (0, -0.02, 1)) for x in (-0.5085, -0.4300, 0.4350, 0.5125)], belly=dict(node="^Object_53$", material="^tire$", low=(-0.95, -0.50, -2.40), high=(0.95, -0.20, 2.40)),   # the same part has the bulkheads and a plate behind the dashboard: looking up, that plate stood before the vents and the glovebox
-                   drop=[{"node": "^Object_22$", "material": "^metel$", "box": [[-0.57, -0.38, 1.70], [-0.35, -0.25, 2.10]]}, {"node": "^Object_22$", "material": "^metel$", "box": [[0.35, -0.38, 1.70], [0.57, -0.25, 2.10]]},
-                         {"node": "^Object_40$", "material": "^GLP_Glass$"}],
-                   # Last of the three: the upright pane behind the seats. Seen along it, past the side window, it mirrored the sky as a light sheet (the engine does not know that the roof stands before that sky).
+                   drop=[{"node": "^Object_22$", "material": "^metel$", "box": [[-0.57, -0.38, 1.70], [-0.35, -0.25, 2.10]]}, {"node": "^Object_22$", "material": "^metel$", "box": [[0.35, -0.38, 1.70], [0.57, -0.25, 2.10]]}],
+                   window={"node": "^Object_40$", "material": "^GLP_Glass$"},      # the model's own pane, which gives the new one its place and leaves the car
                    tyre={"material": "^tire$"}, disc=dict(x=(0.0705, 0.0615), inner=0.074, outer=0.1585), valve=True, finish={"weels": ((0.52, 0.525, 0.53), 1.0, 0.33)}),
     "v8": dict(throats=[((x, -0.300), 0.18, dict(node="^Object_128$")) for x in (0.62, -0.62)], belly=dict(node="^Object_102$", material=r"^floor\.black$")),
     "458": dict(tips=[((x, -0.2985, 2.028), 0.0435, 0.20, "steel", (0, -0.03, 1)) for x in (-0.1130, 0.0035, 0.1200)], drop=[{"node": "^TailPipe"}, {"node": "^Grille(Front|Rear)$"}], tyre={"node": "^Tyre(Wall)?_"}, valve=True,
                 nets=[(True, (-0.850, -0.290, 0.045, 0.210), {"node": "^InnerShellRear$", "material": "^DiffuseBlockers"}), (True, (0.290, 0.850, 0.045, 0.210), {"node": "^InnerShellRear$", "material": "^DiffuseBlockers"}),
                       (False, (-0.730, -0.130, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"}), (False, (0.130, 0.730, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"})]),
-    "brz": dict(tips=[((x, -0.322, 2.130), 0.0440, 0.22, "steel", (0, -0.05, 1)) for x in (-0.312, 0.312)], tyre={"material": "^tyre$"}, grow=1.15, disc=dict(x=(0.0110, 0.0110), inner=0.080, outer=0.1580), valve=True),
+    "brz": dict(tips=[((x, -0.322, 2.130), 0.0440, 0.22, "steel", (0, -0.05, 1)) for x in (-0.312, 0.312)], tyre={"material": "^tyre$"}, grow=1.15, disc=dict(x=(0.0110, 0.0110), inner=0.080, outer=0.1580), valve=True, arches=(0.3135, 0.120)),
     "hothatch": dict(tips=[((-0.480, -0.352, 2.030), 0.0250, 0.34, "aged", (0.0, -0.10, 1))], drop=[{"material": "^uv_2$", "box": [[-0.57, -0.44, 1.45], [-0.28, -0.285, 2.02]]}], tyre={"material": "^uv_2$", "triangles": 9216}, rim=dict(old="^rims$", edge=0.2125, back=-0.095), valve=True),
     "five": dict(tyre={"material": "^Tire$"}, valve=True),
     "turbohatch": dict(tyre={"material": "^Tyre(Wall|Tread)$"}, valve=True, gaps=[(-0.36, 0.36, -0.435, -0.335), (0.51, 0.66, -0.435, -0.325), (-0.66, -0.51, -0.435, -0.325)]),
@@ -152,7 +154,7 @@ def tyre_maps(size=1024):
     side_dust = np.clip(0.05 + 0.020 * cloud[y0:y1] + 0.020 * rings[y0:y1] + 0.08 * step(0.10 - v, 0, 0.10) + 0.03 * step(v, 0.76, 0.95), 0, 0.6)
     height[y0:y1] = h
     base[y0:y1] = np.array((0.0220, 0.0217, 0.0213), np.float32) * (1 - side_dust[..., None]) + np.array((0.225, 0.200, 0.170), np.float32) * side_dust[..., None]
-    orm[y0:y1] = np.dstack([1 - 0.5 * np.clip(-h / 2.4, 0, 1), 0.60 + 0.04 * grain[y0:y1] + 0.28 * side_dust, np.zeros_like(h)])
+    orm[y0:y1] = np.dstack([1 - 0.5 * np.clip(-h / 2.4, 0, 1), 0.84 + 0.03 * grain[y0:y1] + 0.10 * side_dust, np.zeros_like(h)])
     # The tread.
     y0, y1 = round(TREAD[0] * H), H
     v = ((np.arange(y1 - y0, dtype=np.float32) + 0.5) / (y1 - y0))[:, None]
@@ -623,6 +625,9 @@ def body_parts(key, car, said):
     glass = np.array(["/Wheel" in path or material.startswith(("GLP_Glass", "GLP_Lens")) for path, material in car.names])
     for p, n, t in car_gaps.build(key, car.tri[~glass[car.node]]):
         mesh.add(p, n, np.repeat(region("soot", 0.5, 0.6)[None], len(p), 0), t)
+    if "arches" in said:
+        for p, n, t in car_arches.build(car, *said["arches"]):
+            mesh.add(p, n, np.repeat(region("soot", 0.5, 0.6)[None], len(p), 0), t)
     if "belly" in said:
         print(f"{key}: {belly(mesh, car, said['belly'])} faces of the underside once more, looking up")
     for at, reach, part in said.get("throats", ()):
@@ -659,9 +664,20 @@ def make(key, folder=OUT):
 
     def look(name):
         if name not in looks:
-            looks[name] = f.material("CarSmall", small_maps()) if name == "small" else f.material("CarTyre", tyre_maps())
+            # Rubber, soot and mesh hardly mirror: with a plastic's 0.5 the tyres stood cream white in a low sun (paint.py). On the steel among the small parts the value has no effect.
+            looks[name] = f.material("CarSmall", small_maps(), specular=0.08) if name == "small" else f.material("CarTyre", tyre_maps(), specular=0.08)
         return looks[name]
     mesh = body_parts(key, car, said)
+    if "window" in said:
+        glass, (p, n, t, places) = car_window.build(car, said["window"])
+        mesh = mesh or Mesh()
+        # The rubber's patch of the sheet covers 12 by 6 centimetres of it and runs to and fro.
+        to_and_fro = lambda x: 0.02 + 0.96 * np.abs(np.mod(x, 2.0) - 1.0)
+        mesh.add(p, n, region("rubber", to_and_fro(places[:, 0] / 0.12), to_and_fro(places[:, 1] / 0.06)), t)
+        pane = Mesh()
+        pane.add(glass[0], glass[1], glass[0][:, :2], glass[2])
+        f.node("Body_RearWindow", f.mesh("Body_RearWindow", [(pane, f.copied(car_window.GLASS))]))
+        drop.append(dict(said["window"]))
     if mesh is not None:
         f.node("Body_Outside", f.mesh("Body_Outside", [(mesh, look("small"))]))
     lamp = lamps.build(key, car, f)
