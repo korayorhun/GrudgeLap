@@ -285,6 +285,14 @@ def metal_satin():
     return {"metres": 0.20}
 
 
+def metal_flake():
+    """A metallic paint: flakes a quarter of a millimetre wide, no two alike in how they lie, and their clusters a millimetre or two wide, which are what an eye half a metre and more away still finds."""
+    fine, clusters = noise(SIZE, 200, 640, 51), noise(SIZE, 55, 150, 52)
+    lies = normals(fine + 2.2 * clusters, 1.0)
+    save("metal_flake", 1 + 0.10 * fine + 0.065 * clusters, 1.0, np.clip(0.40 + 0.03 * fine, 0.2, 0.7), 1.0, slope_to(lies, 0.065))
+    return {"metres": 0.16}
+
+
 def chrome():
     """Plated metal with the haze and the hair scratches of years of wiping."""
     hair = np.clip(noise(SIZE, 200, 900, 41, 30.0) - 2.6, 0, 1) + np.clip(noise(SIZE, 200, 900, 42, 30.0).T - 2.8, 0, 1)
@@ -355,7 +363,7 @@ ROWS = {
     "carpet": lambda: from_scan("carpet", "Carpet012", 0.24, 0.24, 0.96, 0.020, 0.380, contrast=0.8, dark=0.55, sheen=0.45),
     "lining_cloth": lambda: from_scan("lining_cloth", "cotton_jersey", 0.2636, 0.2636, 0.94, 0.020, 0.110, contrast=0.9, dark=0.30, sheen=0.25),
     "rubber": lambda: from_scan("rubber", "Rubber004", 0.26, 0.26, 0.72, 0.030, 0.120, contrast=0.30, dark=0.25),
-    "lining_vinyl": lining_vinyl, "gloss_black": gloss_black, "screen": screen, "metal_brushed": metal_brushed, "metal_satin": metal_satin, "chrome": chrome, "carbon": carbon, "walnut": walnut, "thread": thread,
+    "lining_vinyl": lining_vinyl, "gloss_black": gloss_black, "screen": screen, "metal_brushed": metal_brushed, "metal_satin": metal_satin, "metal_flake": metal_flake, "chrome": chrome, "carbon": carbon, "walnut": walnut, "thread": thread,
 }
 
 

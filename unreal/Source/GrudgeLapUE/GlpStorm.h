@@ -15,7 +15,7 @@ class USkyLightComponent;
  * about it. When and where a stroke falls is the sound's to say (FGlpWorldSound::NextStroke), so the flash and its thunder belong together.
  *
  * For a third of a second the stroke borrows the hour's directional light, which under a deck of rain casts no shadow anybody misses: a second shadowed light would want its own shadow
- * maps and shaders, and the first flash of a run would stall on them. The light it gave, a tenth of the land's by day and most of it by night, comes from the sky's light meanwhile.
+ * maps and shaders, and the first flash of a run would stall on them. The light it gave, a tenth of the land's by day and a third of it by night, comes from the sky's light meanwhile.
  */
 class FGlpStorm
 {

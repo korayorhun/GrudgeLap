@@ -48,7 +48,8 @@ car.material("C_Ring", "metal_satin", (0.60, 0.61, 0.62), rough=0.62)
 car.material("C_Seat", "leather_seat", 0.032)
 car.material("C_Hide", "leather_fine", 0.031)
 car.material("C_Lining", "lining_cloth", (0.46, 0.455, 0.44))
-car.material("C_Trim", "plastic_coarse", (0.40, 0.395, 0.38), rough=1.12, bump=2.2, size=1.35)
+car.material("C_Trim", "plastic_fine", (0.40, 0.395, 0.38), rough=1.10, bump=1.4, size=2.4)
+car.material("C_Post", "lining_cloth", (0.40, 0.395, 0.38), bump=1.3)            # the pillars wear the headlining's thin cloth
 car.material("C_Carpet", "carpet", 0.034)
 car.material("C_Thread", "thread", (0.26, 0.26, 0.27))
 car.material("C_Belt", "cloth_a", 0.040, fuzz=0.1)
@@ -809,9 +810,16 @@ def pillar(s):
     top_ = np.array([[0.5], [1.0]])                                                     # and on up behind the headlining's corner
     a, b = np.vstack([a[0] + foot_, a, a[-1] + top_ * (-s * 0.014, -0.022, 0.013)]), np.vstack([b[0] + foot_, b, b[-1] + top_ * (-s * 0.010, -0.034, 0.013)])
     n, e = np.vstack([n[:1], n[:1], n, n[-1:], n[-1:]]), np.vstack([e[:1], e[:1], e, e[-1:], e[-1:]])
-    cage = within(np.stack([a + n * 0.001 - e * 0.02, a + n * 0.0140 + e * 0.05, a + n * 0.0185 + e * 0.52, a + n * 0.0040 + e * 0.70], 1), s, what="paint")
+    # The cloth goes on along the glass over most of the border printed on it (car_bands.py: 11 mm from the paint's edge, which stands 6 mm further in than these points), so that the driver sees cloth right
+    # up to the view and not a black band; from outside the print hides it. The glass turns away from the pillar's own slope there, so its height is looked up.
+    rim, t = a - (s * 0.015, 0, 0), np.linspace(-1, 1, len(a))
+    height = np.array([car.shell.glass_over(x, y) or np.nan for x, y, _ in rim])
+    know = ~np.isnan(height) & (np.abs(height - a[:, 2]) < 0.020)
+    rim[:, 2] = np.polyval(np.polyfit(t[know], height[know] - a[know, 2], 3), t.clip(t[know].min(), t[know].max())) + a[:, 2] - 0.0056
+    log(f"  pillar: the glass over its edge known at {know.sum()} of {len(a)} places")
+    cage = within(np.stack([rim, a + n * 0.0140 + e * 0.05, a + n * 0.0185 + e * 0.52, a + n * 0.0040 + e * 0.70], 1), s, what="paint")
     skin = loft(cage, [0, 0.009, 0.014, 0], 0.008, (0, -0.4, 0.35)).lifted(wave(0.0001, 0.16, 9))
-    car.add("Cabin_Roof", panel(skin, skin.whole(0.001, 0.002), (), 0.0008, 0.004, 0.010, mat="C_Trim"), 0.030)
+    car.add("Cabin_Roof", panel(skin, skin.whole(0.001, 0.002), (), 0.0008, 0.004, 0.010, mat="C_Post"), 0.030)
     rubber = bulb(within(b + n * 0.004 - e * 0.245, s, 0.012, "paint"), n, 0.0072, 0.003)
     cover = loft(within(np.stack([b + n * 0.000 - e * 0.36, b + n * 0.0060 - e * 0.20, b + n * 0.0065 + e * 0.015, b - n * 0.004 + e * 0.035], 1), s, what="paint"), [0, 0.003, 0.003, 0], 0.008, (0, -0.4, 0.35))
     cover = cover.sheet(0.012, "C_Rubber")
@@ -958,7 +966,7 @@ def roof():
         # The post behind the door: light above the belt line, black below; its belt.
         zs = np.array([0.660, 0.612, 0.520, 0.400, 0.300, 0.238])
         out = np.interp(-zs, [-0.66, -0.612, -0.555, -0.425, -0.30, -0.238], [0.540, 0.566, 0.606, 0.668, 0.720, 0.744])
-        for zz, oo, m in ((zs, out, "C_Trim"), (np.array([0.244, 0.120, 0.0, -0.150, -0.310]), np.full(5, 0.735), "C_Lower")):
+        for zz, oo, m in ((zs, out, "C_Post"), (np.array([0.244, 0.120, 0.0, -0.150, -0.310]), np.full(5, 0.735), "C_Lower")):
             cage = [[(s * (o_ + 0.006), -0.668, h_), (s * (o_ - 0.020), -0.676, h_), (s * (o_ - 0.026), -0.798, h_), (s * (o_ + 0.006), -0.806, h_)] for o_, h_ in zip(oo, zz)]
             post = loft(cage, [0, 0.008, 0.012, 0], 0.012, (0, -0.4, 0.2)).lifted(wave(0.0004, 0.12, 44))
             car.add("Cabin_Roof", panel(post, post.whole(0.001, 0.003), (), 0.001, 0.003, 0.026, mat=m), 0.062)
@@ -1137,7 +1145,7 @@ def foot_band():
         y = np.interp(xs, xs[ok], y[ok])
         y[1:-1] = 0.25 * y[:-2] + 0.5 * y[1:-1] + 0.25 * y[2:]
         rows.append(np.stack([xs, y - 0.007, np.full(len(xs), z)], 1))
-    skin = strip(rows, mat="C_Dark").tint(0.3)
+    skin = strip(rows, mat="C_Dark").tint(0.8)                                          # enamel, not a hole: at 0.3 it was the blackest thing in the picture
     car.add("Cabin_Dash", both(skin, (0, 0.002, 0)), 0.060)
 
 

@@ -27,7 +27,7 @@ ARMS = 0.026          # half the width of what may lie across a window without e
 BANDS = {
     "hothatch": {"rear": dict(wide=0.026, rubber=True), "front": dict(wide=0.018, rubber=True), "side": dict(wide=0.012, rubber=True)},
     "brz": {"rear": dict(wide=0.028, lap=0.008), "front": dict(wide=0.022)},
-    "turbohatch": {"rear": dict(wide=0.030, lap=0.008, bar=0.44), "front": dict(wide=0.022)},
+    "turbohatch": {"rear": dict(wide=0.030, lap=0.008, bar=0.44), "front": dict(wide=0.022, sides=0.011)},
     "458": {"rear": dict(wide=0.028, sides=0.060, on_top=True), "front": dict(wide=0.025)},
     "v8": {"front": dict(wide=0.025)},
 }

@@ -8,6 +8,8 @@ cars_join.py hangs on the car (the number plates come from car_plates.py, the ta
   valves     a rubber stem in the rim's lip
   gaps       black mesh behind openings through which the road shone
   nets       black mesh laid over the sheet that closes an opening, in place of wires thinner than a pixel, which flickered as white dashes
+  closed     a soot-black sheet in an opening: the Testarossa's tail, where 126,000 triangles of wire net let the sun in and the sky out, seen as white dots and as blue flecks on the bumper's edge
+  bars       the wide bars of a grille in a material of their own, so that paint.py can give them another finish than the rest of the black trim
   door gaps  a matt black ribbon over slits narrower than a pixel (car_gaps.py)
   shield     a black dish behind a steel wheel's holes, through which the day shone
   window     the upright pane behind the seats with the black rubber round it (car_window.py)
@@ -18,6 +20,7 @@ would turn soot into brown paint). All measures are taken from the models, so a 
 import json
 import math
 import os
+import re
 import sys
 
 from scipy.spatial import cKDTree
@@ -33,7 +36,7 @@ import car_rims as rims_made  # noqa: E402
 import car_trim  # noqa: E402
 import car_window  # noqa: E402
 import cars_join  # noqa: E402
-from car_plates import Car, File, Mesh, OUT, ndi, noise, np, step, unit  # noqa: E402
+from car_plates import Car, File, Mesh, OUT, ndi, noise, np, read_accessor, step, unit  # noqa: E402
 
 DUST = np.array((0.27, 0.225, 0.175), np.float32)
 
@@ -45,7 +48,9 @@ CARS = {
     # none that a wheel has (colour, metal, roughness: silver paint is metal in lacquer); valve: a stem in the rim's lip; rim: a new one (car_rims.py) for the material old;
     # grow: the rim made larger about its axle, where the model's is too small for the tyre's size (the BRZ's 215/45 R17: a 17 inch rim's edge stands 235 mm from the axle, its own stood at 204).
     "flat12": dict(tips=[((x, -0.3135, 2.030), 0.0355, 0.24, "steel", (0, -0.02, 1)) for x in (-0.5085, -0.4300, 0.4350, 0.5125)], belly=dict(node="^Object_53$", material="^tire$", low=(-0.95, -0.50, -2.40), high=(0.95, -0.20, 2.40)),   # the same part has the bulkheads and a plate behind the dashboard: looking up, that plate stood before the vents and the glovebox
-                   drop=[{"node": "^Object_22$", "material": "^metel$", "box": [[-0.57, -0.38, 1.70], [-0.35, -0.25, 2.10]]}, {"node": "^Object_22$", "material": "^metel$", "box": [[0.35, -0.38, 1.70], [0.57, -0.25, 2.10]]}],
+                   drop=[{"node": "^Object_22$", "material": "^metel$", "box": [[-0.57, -0.38, 1.70], [-0.35, -0.25, 2.10]]}, {"node": "^Object_22$", "material": "^metel$", "box": [[0.35, -0.38, 1.70], [0.57, -0.25, 2.10]]},
+                         {"node": "^Object_10[6-9]$", "material": "^black_blactec$"}],
+                   closed=[(-0.5245, 0.5245, -0.100, 0.128, 1.931)], bars=dict(node="^Object_51$", material="^black_blactec$", wide=1.7, name="TailSlats", base=(0.022, 0.022, 0.024), rough=0.40),
                    window={"node": "^Object_40$", "material": "^GLP_Glass$"},      # the model's own pane, which gives the new one its place and leaves the car
                    tyre={"material": "^tire$"}, disc=dict(x=(0.0705, 0.0615), inner=0.074, outer=0.1585), valve=True, finish={"weels": ((0.52, 0.525, 0.53), 1.0, 0.33)}),
     "v8": dict(throats=[((x, -0.300), 0.18, dict(node="^Object_128$")) for x in (0.62, -0.62)], belly=dict(node="^Object_102$", material=r"^floor\.black$")),
@@ -603,6 +608,33 @@ def belly(mesh, car, part, cell=0.04):
     return len(t)
 
 
+def bars(key, car, file, said):
+    """The pieces of a part (said: node and material) that are wider than wide become a material of their own, name; the rest of the part comes back as it was. Returns the rule that drops the old one."""
+    kinds = {True: Mesh(), False: Mesh()}
+    look = None
+    for i, m in car.worlds.items():
+        if not re.search(said["node"], car.doc["nodes"][i].get("name", "")) or "mesh" not in car.doc["nodes"][i]:
+            continue
+        for p in car.doc["meshes"][car.doc["nodes"][i]["mesh"]]["primitives"]:
+            own = car.doc["materials"][p["material"]]
+            if not re.search(said["material"], own["name"]):
+                continue
+            look = own
+            q = read_accessor(car.doc, car.blob, p["attributes"]["POSITION"]).astype(float) @ m[:3, :3].T + m[:3, 3]
+            n = unit(read_accessor(car.doc, car.blob, p["attributes"]["NORMAL"]).astype(float) @ np.linalg.inv(m[:3, :3]))
+            t = read_accessor(car.doc, car.blob, p["indices"]).astype(np.int64).reshape(-1, 3)
+            t = t[:, ::-1] if np.linalg.det(m[:3, :3]) < 0 else t
+            label = cars_join.pieces(q[t])
+            for one in np.unique(label):
+                mine = t[label == one]
+                used, back = np.unique(mine, return_inverse=True)
+                kinds[bool(np.ptp(q[used][:, 0]) > said["wide"])].add(q[used], n[used], np.zeros((len(used), 2)), back.reshape(-1, 3))
+    black = file.material(said["name"], None, base=said["base"], metal=0.0, rough=said["rough"])
+    file.node("Body_Bars", file.mesh("Body_Bars", [(kinds[True], black), (kinds[False], file.copied(look))]))
+    print(f"{key}: {len(kinds[True].t)} bars as {said['name']}, {len(kinds[False].t)} other pieces as they were")
+    return {"node": said["node"], "material": said["material"]}
+
+
 def body_parts(key, car, said):
     mesh = Mesh()
     join = lambda m: mesh.add(*[m.arrays()[i] for i in (0, 1, 2, 4, 3)])
@@ -620,6 +652,9 @@ def body_parts(key, car, said):
                 ax, bx = x0 + (x1 - x0) * i / nx, x0 + (x1 - x0) * (i + 1) / nx
                 ay, by = y0 + (y1 - y0) * j / ny, y0 + (y1 - y0) * (j + 1) / ny
                 mesh.add([(ax, ay, back), (bx, ay, back), (bx, by, back), (ax, by, back)], [(0, 0, 1.0)] * 4, [(u0 + 0.002, v1 - 0.002), (u1 - 0.002, v1 - 0.002), (u1 - 0.002, v0 + 0.002), (u0 + 0.002, v0 + 0.002)], [(0, 1, 2), (0, 2, 3)])
+    for x0, x1, y0, y1, z in said.get("closed", ()):
+        s = 1.0 if z > 0 else -1.0
+        mesh.add([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [(0, 0, s)] * 4, np.repeat(region("soot", 0.5, 0.6)[None], 4, 0), [(0, 1, 2), (0, 2, 3)] if z > 0 else [(0, 2, 1), (0, 3, 2)])
     for rear, box, part in said.get("nets", ()):
         print(f"{key}: black mesh over {part['node']} in {box}: {netting(mesh, car, rear, box, part)} triangles")
     glass = np.array(["/Wheel" in path or material.startswith(("GLP_Glass", "GLP_Lens")) for path, material in car.names])
@@ -686,6 +721,8 @@ def make(key, folder=OUT):
         drop += lamp[2]
     drop += headlamps.build(key, car, f)
     drop += car_trim.script(key, car, f)
+    if "bars" in said:
+        drop.append(bars(key, car, f, said["bars"]))
     if "tyre" in said or "disc" in said:
         wheels, rules = wheel_parts(key, car, said)
         drop += rules

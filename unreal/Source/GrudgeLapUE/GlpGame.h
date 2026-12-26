@@ -305,6 +305,9 @@ private:
 	UPROPERTY()
 	TObjectPtr<class UInstancedStaticMeshComponent> Skids;
 	TOptional<FVector> SkidLast[4];
+	float SkidStrength[4] = {};                    // how dark each wheel's mark is at its last contact, 0 to 1
+	float SkidRun[4] = {};                         // and how far it has marked, in metres: the streaks of one strip run on into the next
+	int32 SkidStrip[4] = { INDEX_NONE, INDEX_NONE, INDEX_NONE, INDEX_NONE };   // the strip it laid last
 	int32 SkidNext = 0;
 	void LaySkidMarks();
 	void ClearSkidMarks();
@@ -536,6 +539,7 @@ private:
 	// The hour (0.77, ApplyWeather): the player's choice, an automated run's, the credit's, and the level's own day kept.
 	int32 LightChoice = 0;   // the settings' light=: 0 day, 1 sunrise, 2 random, 3 night, 4 dusk (the Godot version's numbers)
 	int32 FixedLight = -1;   // -GlpLight= for automated runs
+	int32 SkyTurn = 0;       // which of an hour's photographed skies hangs over the game (0.96): the next one after every game driven; -GlpSky=0.. for automated runs
 	EGlpHour Hour = EGlpHour::Day;
 	TOptional<FRotator> DayRotation;   // the level's sun, Godot's SunDirection, which the day keeps bit for bit
 	TOptional<FLinearColor> SkyFactor; // the level's sky and aerial perspective luminance
@@ -554,10 +558,15 @@ private:
 	 * cent a frame, and a day is sixteen thousand times a night: the land glowed for fifteen seconds after the hour had changed (0.90).
 	 */
 	float LightHurry = 0.f;
+	/** Seconds left of the cut to another hour: black but for the last CutRise of them, in which the new picture comes up. */
+	float LightCut = 0.f;
+	static constexpr float CutRise = 0.35f;
+	float EvShown = 0.f;            // the exposure of the look shown last, EV100
 	float LeafLightTry = -1.f;  // -GlpLeafLight=<share>: tried in place of the hour's (GlpLook.h)
 	bool bPanelFace = false;    // the car's binnacle shows the instrument panel (GLP.Dials, FitOutCockpit)
 	bool bGearOnFace = false;   // a display of the cabin shows the gear
 	void HurryLight(float DeltaSeconds);
+	void ShowLightCut();
 
 	// -GlpCamera and -GlpOrbit (0.77): the Godot version's fixed views, for pictures shot alike in both versions.
 	TOptional<FGlpShot> FixedCamera;

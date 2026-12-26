@@ -548,17 +548,17 @@ def some(m, wanted):
 
 # ---- the buck fence --------------------------------------------------------------------------------------------------------
 
-# The five rails of a bay in their slots (rural_fences.SLOTS), three whole and two torn: the tones and shapes are those of the standing panels.
+# A rail for each slot of a bay (rural_fences.SLOTS), three whole and two torn: the tones and shapes are those of the standing panels. The last slot is empty in all of them: the game leaves its rail out.
 RAILS = {
-    "rail_1": (3101, 0, dict(tone=fences.PALE, r=(0.058, 0.045), bark=0.06)),
-    "rail_2": (3102, 1, dict(tone=fences.SILVER, r=(0.054, 0.043), sag=0.035)),
-    "rail_3": (3103, 3, dict(tone=fences.TAN, r=(0.056, 0.044), bark=0.18, sag=0.02)),
+    "rail_1": (3101, 0, dict(tone=fences.RAIL, r=(0.058, 0.045), bark=0.05)),
+    "rail_2": (3102, 1, dict(tone=fences.RAIL, r=(0.054, 0.043), sag=0.012)),
+    "rail_3": (3103, 3, dict(tone=fences.RAIL, r=(0.056, 0.044), bark=0.05, sag=0.010)),
 }
 TORN = {
-    ("rail_half_1", "rail_half_2"): (3111, 2, 1.62, dict(tone=fences.SILVER, r=(0.056, 0.045)), dict()),
-    ("rail_half_3", "rail_half_4"): (3112, 4, 1.98, dict(tone=fences.PALE, r=(0.060, 0.047), bark=0.12, sag=0.04), dict(long=0.07, slant=0.10, tilt=0.08, reach=0.24)),
+    ("rail_half_1", "rail_half_2"): (3111, 2, 1.62, dict(tone=fences.RAIL, r=(0.056, 0.045)), dict()),
+    ("rail_half_3", "rail_half_4"): (3112, 4, 1.98, dict(tone=fences.RAIL, r=(0.060, 0.047), bark=0.06, sag=0.04), dict(long=0.07, slant=0.10, tilt=0.08, reach=0.24)),
 }
-LEGS = {"buck_1": (3121, dict(tones=(fences.BROWN, fences.DARK), bark=(0.35, 0.2))), "buck_2": (3122, dict(tones=(fences.SILVER, fences.BROWN), bark=(0.1, 0.45), lean=0.03))}
+LEGS = {"buck_1": (3121, dict(tones=(fences.BROWN, fences.DARK), bark=(0.35, 0.2))), "buck_2": (3122, dict(tones=(fences.DARK, fences.BROWN), bark=(0.1, 0.45), lean=0.03))}
 # seed; length, width and depth in metres; kg
 SPLINTERS = {"splinter_1": (3131, 0.47, 0.036, 0.016, 0.24), "splinter_2": (3132, 0.31, 0.027, 0.013, 0.10), "splinter_3": (3133, 0.19, 0.020, 0.010, 0.03), "splinter_4": (3134, 0.115, 0.013, 0.007, 0.01)}
 
@@ -589,7 +589,7 @@ def buck_fence(wanted):
 def splinter(rng, length, wide, deep):
     """A sliver out of a rail's side: the weathered skin on one face, torn along the grain on the others, both ends running out to points."""
     m = Mesh()
-    fences.rail(m, rng, 1, tone=(fences.SILVER, fences.PALE)[int(rng.integers(2))], r=(0.056, 0.046), nails=False)
+    fences.rail(m, rng, 1, tone=np.array(fences.RAIL) * (0.92, 1.08)[int(rng.integers(2))], r=(0.056, 0.046), nails=False)
     at = rng.uniform(1.2, 2.2)
     stem = Stem(m.blocks[0], at)
     cells = bundles(stem, rng, across=0.24 * deep + 0.0010, along=0.16 * wide + 0.0012, step=0.0026)

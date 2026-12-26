@@ -438,19 +438,24 @@ void FGlpCrash::FindPlants(const FVector& From, const FVector& To)
 	Reach += FVector2D(From);
 	Reach += FVector2D(To);
 	Reach = Reach.ExpandBy(1300.0);
-	struct FRow { TWeakObjectPtr<UInstancedStaticMeshComponent> Rows; const TArray<FInstancedStaticMeshInstanceData>* Data; FTransform At; double High, Wide; };
+	struct FRow { TWeakObjectPtr<UInstancedStaticMeshComponent> Rows; const TArray<FInstancedStaticMeshInstanceData>* Data; FTransform At; double High, Wide; uint32 Kind; bool bHolds, bPatch; };
 	TArray<FRow> Search;
 	for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Rows : PlantRows)
 	{
 		if (const UInstancedStaticMeshComponent* Seen = Rows.Get(); Seen && Seen->GetStaticMesh())
 		{
 			const FBox Box = Seen->GetStaticMesh()->GetBoundingBox();
-			Search.Add({ Rows, &Seen->PerInstanceSMData, Seen->GetComponentTransform(), Box.Max.Z, 0.25 * (Box.GetSize().X + Box.GetSize().Y) });
+			const FString Path = Seen->GetStaticMesh()->GetPathName();
+			// Scripts/world/dress.py: the two rows of a plant are named alike but for the ending, and what is solid for a car has a tag.
+			Search.Add({ Rows, &Seen->PerInstanceSMData, Seen->GetComponentTransform(), Box.Max.Z, 0.25 * (Box.GetSize().X + Box.GetSize().Y), GetTypeHash(Path.Replace(TEXT("_leaf"), TEXT("")).Replace(TEXT("_wood"), TEXT(""))),
+				Seen->GetOwner() && Seen->GetOwner()->ActorHasTag(TEXT("GLP.Roadside.Tree")), Path.Contains(TEXT("/World/Cover/")) });
 		}
 	}
 	PlantTask = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Search = MoveTemp(Search), Reach]()
 	{
 		TArray<FPlant> Found;
+		TArray<TTuple<uint32, FIntVector>> Which;
+		TMap<TTuple<uint32, FIntVector>, FVector2f> Whole;
 		for (const FRow& Row : Search)
 		{
 			for (int32 i = 0; i < Row.Data->Num(); i++)
@@ -465,9 +470,19 @@ void FGlpCrash::FindPlants(const FVector& From, const FVector& To)
 				const double Tall = Row.High * Scale.Z;
 				if (Tall > LowPlant)
 				{
-					Found.Add({ Row.Rows, i, FTransform(Its), Foot, static_cast<float>(Tall), static_cast<float>(Row.Wide * Scale.X), false });
+					const FVector2f Size(static_cast<float>(Tall), static_cast<float>(Row.Wide * Scale.X));
+					Found.Add({ Row.Rows, i, FTransform(Its), Foot, Size.X, Size.Y, Size.X, Size.Y, Row.bHolds, Row.bPatch });
+					Which.Add(MakeTuple(Row.Kind, FIntVector(FMath::RoundToInt32(Foot.X), FMath::RoundToInt32(Foot.Y), FMath::RoundToInt32(Foot.Z))));
+					FVector2f& Largest = Whole.FindOrAdd(Which.Last(), FVector2f::ZeroVector);
+					Largest = FVector2f::Max(Largest, Size);
 				}
 			}
+		}
+		for (int32 i = 0; i < Found.Num(); i++)
+		{
+			const FVector2f& Size = Whole[Which[i]];
+			Found[i].Top = Size.X;
+			Found[i].Spread = Size.Y;
 		}
 		Found.Sort([](const FPlant& A, const FPlant& B) { return A.Tall > B.Tall; });
 		return Found;
@@ -481,6 +496,10 @@ void FGlpCrash::PressPlants()
 		Plants = MoveTemp(PlantTask.GetResult());
 		PlantTask = {};
 	}
+	if (bReplays && Stand && !bCleared && !Plants.IsEmpty())
+	{
+		ClearView();
+	}
 	if (Plants.IsEmpty() || Struck < 0.0 || !(bWrecked || (bReplays && Shown > Struck - 0.4)))
 	{
 		return;
@@ -489,7 +508,7 @@ void FGlpCrash::PressPlants()
 	const FBox3f Body = Metal.Body();
 	for (FPlant& Plant : Plants)
 	{
-		if (Plant.bPressed || Plant.Index < 0 || Plant.Tall > TreeTall)
+		if (Plant.bPressed || Plant.Index < 0 || Plant.bHolds || Plant.Top > TreeTall)
 		{
 			continue;
 		}
@@ -505,14 +524,87 @@ void FGlpCrash::PressPlants()
 			continue;
 		}
 		// As low as the car's floor, and spread; in its place, so that the engine need not sort the rows anew.
-		Plant.bPressed = true;
+		Plant.bPressed = Plant.bChanged = true;
 		FTransform Low = Plant.Rest;
 		Low.SetScale3D(Low.GetScale3D() * FVector(1.15, 1.15, 13.0 / Plant.Tall));
 		Rows->UpdateInstanceTransform(Plant.Index, Low, false, false, true);
 	}
 }
 
-/** How much of what stands at a place the plants keep from an eye: 0 nothing, 1 a bush before it, more for a tree's branches, much for a trunk. */
+/**
+ * Whoever photographs a wreck in the sagebrush treads down what stands in his way. The bushes between the replay's camera and the car, so far as they reach up into the line of sight, are gone in the frame
+ * of the cut to that camera, which has shown nothing of them yet, and stand again when the replay is over (RaisePlants). They are not pressed flat: a bush laid out before the lens is seen to be one.
+ * The meadow is patches four metres wide: one that was taken away left a bare square with sharp edges, up to the tyres. They are shorter instead, up to the line of sight.
+ */
+void FGlpCrash::ClearView()
+{
+	bCleared = true;
+	const FVector Eye = Stand.GetValue();
+	const FBox3f Body = Metal.Body();
+	const FVector2D From(Eye);
+	struct FSight { FVector2D Ends[3]; double Low = 0.0, Far = 1.0; };
+	TArray<FSight, TInlineAllocator<2>> Sights;
+	for (const double Moment : { SeesFrom, SeesTo })
+	{
+		FRecord Then;
+		if (!Body.IsValid || !At(Moment, Then))
+		{
+			continue;
+		}
+		const FTransform Car = PoseOf(Then.Position, Then.Turn);
+		// From an arm's length behind the car to what its nose has met.
+		const FVector Ahead = Car.TransformPosition(FVector(0.0, Body.Min.Y - 120.0, 0.0)), Back = Car.TransformPosition(FVector(0.0, Body.Max.Y + 40.0, 0.0));
+		const double Low = Floor(Car.GetLocation()) + 32.0;      // grass before the tyres is as it should be
+		Sights.Add({ { From, FVector2D(Ahead), FVector2D(Back) }, Low, FMath::Max(FMath::PointDistToSegment(FVector(From, 0.0), FVector(FVector2D(Ahead), 0.0), FVector(FVector2D(Back), 0.0)), 1.0) });
+	}
+	int32 Count = 0;
+	for (FPlant& Plant : Plants)
+	{
+		if (Plant.bPressed || Plant.Index < 0 || Plant.bHolds || Plant.Top > TreeTall || Plant.Spread < 12.f)
+		{
+			continue;
+		}
+		const FVector2D Foot(Plant.Foot);
+		double Free = UE_BIG_NUMBER;      // how tall it may be, cm
+		for (const FSight& Sight : Sights)
+		{
+			double Off = 1e9, Turns[3];
+			for (int32 i = 0; i < 3; i++)
+			{
+				const FVector2D& A = Sight.Ends[i];
+				const FVector2D& B = Sight.Ends[(i + 1) % 3];
+				Off = FMath::Min(Off, FMath::PointDistToSegment(FVector(Foot, 0.0), FVector(A, 0.0), FVector(B, 0.0)));
+				Turns[i] = (B - A) ^ (Foot - A);
+			}
+			const bool bWithin = (Turns[0] > 0.0) == (Turns[1] > 0.0) && (Turns[1] > 0.0) == (Turns[2] > 0.0);
+			if (bWithin || Off < 0.8 * Plant.Spread)
+			{
+				// The line of sight comes down towards the car: over a patch it is lowest at the far edge.
+				const double Out = FVector2D::Distance(From, Foot) + (Plant.bPatch ? 0.7 * Plant.Spread : 0.0);
+				Free = FMath::Min(Free, FMath::Lerp(Eye.Z, Sight.Low, FMath::Min(Out / Sight.Far, 1.0)) - Plant.Foot.Z);
+			}
+		}
+		UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
+		if (!Rows || 0.95 * Plant.Top < Free)
+		{
+			continue;
+		}
+		// Of no size, in its place in the rows (FGlpRoadside::Show): a plant that is moved has the engine sort its whole row anew, tens of thousands of them, in the frame of the cut.
+		FTransform Placed = Plant.Rest;
+		Placed.SetScale3D(Plant.bPatch ? Placed.GetScale3D() * FVector(1.0, 1.0, FMath::Clamp(Free / Plant.Tall, 0.12, 1.0)) : FVector::ZeroVector);
+		Plant.bPressed = !Plant.bPatch;
+		Plant.bChanged = true;
+		Rows->UpdateInstanceTransform(Plant.Index, Placed, false, false, true);
+		Count++;
+	}
+	FRecord Then;
+	At(SeesFrom - 0.1, Then);
+	const FVector Looks = Eye - GlpSpace::SimToUnreal(Then.Position), Went = GlpSpace::SimToUnreal(Then.Velocity, 1.0);
+	UE_LOG(LogGlpCrash, Log, TEXT("the replay is seen from %.1f m, %.0f degrees off the way it went, %.1f m over the ground; %d of %d plants are out of its way"), Looks.Size2D() * 0.01,
+		FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Looks.GetSafeNormal2D() | Went.GetSafeNormal2D(), -1.0, 1.0))), (Eye.Z - Floor(Eye)) * 0.01, Count, Plants.Num());
+}
+
+/** How much of what stands at a place the plants keep from an eye: 0 nothing, more for a tree's branches, much for a trunk. A bush costs next to nothing, it is taken away (ClearView); a stump stays. */
 double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen, const TArray<FGlpFence>& Fences) const
 {
 	const FVector2D From(Eye), Way = FVector2D(Seen) - From;
@@ -542,9 +634,26 @@ double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen, const TArray<F
 		}
 		const FVector2D To = FVector2D(Plant.Foot) - From;
 		const double Share = (To | Way) / Long;
+		const bool bTree = Plant.Top > TreeTall, bPost = Plant.Spread < 12.f;
 		if (To.Size() < 0.6 * Plant.Wide + 40.0 && Plant.Foot.Z + 0.8 * Plant.Tall > Eye.Z - 50.0)
 		{
-			Sum += 5.0;      // in the bush itself
+			Sum += bTree || bPost || Plant.bHolds ? 5.0 : 0.2;      // in the bush itself
+			continue;
+		}
+		if (bTree)
+		{
+			const double Full = FMath::Sqrt(Long), Aside = FMath::Abs(Way ^ To) / Full, Boughs = 0.45 * Plant.Wide;
+			Sum += Share > 0.0 && Share < 1.0 && Aside < 45.0 ? 15.0 : Share > 0.0 && Share < 0.8 && Aside < 0.7 * Plant.Wide ? 3.0 * (1.0 - Aside / (0.7 * Plant.Wide)) : 0.0;
+			// A car that has run into it stands under its boughs, whichever side of the car the foot is on from here: what counts is how much of the way goes through them. (Asked only for trees before the
+			// car, the search found the places best from where the struck one stood a hand's breadth behind it, and those are beside the car or at its tail.)
+			// Every tree is asked twice here: its leaves and its wood are two rows (leaf_wood.py).
+			const double Half = FMath::Sqrt(FMath::Max(Boughs * Boughs - Aside * Aside, 0.0));
+			Sum += 0.0011 * FMath::Max(FMath::Min(Share * Full + Half, Full) - FMath::Max(Share * Full - Half, 0.0), 0.0);
+			// Farther out they hang down to where cattle browse: one sees in under them only.
+			for (double Part = 0.1; Part < 0.95; Part += 0.2)
+			{
+				Sum += (To - Way * Part).Size() < 0.9 * Plant.Wide && FMath::Lerp(Eye.Z, Seen.Z, Part) > Plant.Foot.Z + 125.0 ? 0.5 : 0.0;
+			}
 			continue;
 		}
 		if (Share < 0.0 || Share > 1.0)
@@ -552,26 +661,14 @@ double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen, const TArray<F
 			continue;
 		}
 		const double Off = (To - Way * Share).Size();
-		if (Plant.Wide < 12.f)
+		if (bPost)
 		{
 			// A post hides nothing from afar; a metre before the lens it stood across a third of the picture.
 			const double Near = To.Size();
 			Sum += Near < 280.0 && Off < 0.6 * Near ? 1.0 + 4.0 * (1.0 - Near / 280.0) : 0.0;
 			continue;
 		}
-		if (Plant.Tall > TreeTall)
-		{
-			Sum += Off < 45.0 ? 15.0 : Off < 0.7 * Plant.Wide ? 3.0 * (1.0 - Off / (0.7 * Plant.Wide)) : 0.0;
-			// Its boughs hang down to where cattle browse: one sees in under them only.
-			for (double Part = 0.1; Part < 0.95; Part += 0.2)
-			{
-				Sum += (To - Way * Part).Size() < 0.9 * Plant.Wide && FMath::Lerp(Eye.Z, Seen.Z, Part) > Plant.Foot.Z + 125.0 ? 0.5 : 0.0;
-			}
-		}
-		else if (Off < 0.75 * Plant.Wide)
-		{
-			Sum += FMath::Clamp((Plant.Foot.Z + 0.9 * Plant.Tall - FMath::Lerp(Eye.Z, Seen.Z, Share)) / 35.0, 0.0, 1.0);
-		}
+		Sum += Off < 0.75 * Plant.Wide ? (Plant.bHolds ? 1.2 : 0.12) * FMath::Clamp((Plant.Foot.Z + 0.9 * Plant.Tall - FMath::Lerp(Eye.Z, Seen.Z, Share)) / 35.0, 0.0, 1.0) : 0.0;
 	}
 	return Sum;
 }
@@ -585,11 +682,11 @@ void FGlpCrash::RaisePlants(bool bForget)
 	}
 	for (FPlant& Plant : Plants)
 	{
-		if (UInstancedStaticMeshComponent* Rows = Plant.Rows.Get(); Rows && Plant.bPressed)
+		if (UInstancedStaticMeshComponent* Rows = Plant.Rows.Get(); Rows && Plant.bChanged)
 		{
 			Rows->UpdateInstanceTransform(Plant.Index, Plant.Rest, false, false, true);
 		}
-		Plant.bPressed = false;
+		Plant.bPressed = Plant.bChanged = false;
 	}
 	if (bForget)
 	{
@@ -3353,9 +3450,11 @@ void FGlpCrash::MoveClouds(float DeltaSeconds, const FGlpShot& Eye, bool bInside
 		// flames, seen past the bonnet's edge and through smoke, need more. And at night, when all of a flame is a hundred times white, it is held to where it still has a middle and an edge.
 		// Finer flames are dark between their tongues, and stand a good deal more light: the ball from the seat too.
 		const bool bFlames = Sheet.bFine && (Cloud.Sheet == Burst || Cloud.Sheet == Engine);
-		const float Stands = bFlames ? (!bInside ? 1.3f : Cloud.Sheet == Engine ? 1.95f : 1.1f) : !bInside ? 1.f : Cloud.Sheet == Engine ? 1.5f : 0.65f;
+		const float Daylight = FMath::Clamp((Light.Ev - 8.f) / 4.f, 0.f, 1.f);
+		const float Stands = bFlames ? (!bInside ? 1.3f : Cloud.Sheet == Engine ? 1.95f : 1.1f) * (1.f + 0.6f * Daylight) : !bInside ? 1.f : Cloud.Sheet == Engine ? 1.5f : 0.65f;
 		const float Burns = Cloud.Heat * (1.f + Cloud.Flash * FMath::Exp(-Cloud.Age / 0.13f)) * Stands;
-		const float Most = (!bInside ? 30.f : Cloud.Sheet == Engine ? 8.f : 3.5f) * FMath::Pow(2.f, Light.Ev) * 1.2f / FMath::Max(Sheet.Glow, 1.f);
+		// By day it stands before clouds as bright as itself, and what of it is dim there is only a dirty haze.
+		const float Most = (!bInside ? 30.f : Cloud.Sheet == Engine ? 8.f : 3.5f) * (1.f + 1.2f * Daylight) * FMath::Pow(2.f, Light.Ev) * 1.2f / FMath::Max(Sheet.Glow, 1.f);
 		Card->SetCustomPrimitiveDataVector4(0, FVector4(FMath::Fmod(Run, static_cast<float>(Sheet.Pictures)), Flip * (Sheet.bFine ? FMath::Max(Thick, 0.004f) : 1.f), Cloud.Opacity * (Sheet.bFine ? 1.f : Thick),
 			FMath::Min(Burns, Most)));
 		Card->SetCustomPrimitiveDataVector4(4, FVector4(Cloud.Tint.R, Cloud.Tint.G, Cloud.Tint.B, FMath::Clamp(Wide * 0.12f, 12.f, 60.f)));
@@ -3647,14 +3746,20 @@ FGlpShot FGlpCrash::Shot(const FGlpCameraRig& Rig, const glp_state& State)
 	}
 	if (!Stand)
 	{
-		Stand = bSlides ? ChooseStand(Struck, Struck + 0.5, false) : ChooseStand(Struck, Struck + WreckSeconds, false);
+		SeesFrom = Struck;
+		SeesTo = Struck + (bSlides ? 0.5 : WreckSeconds);
+		bCleared = false;
+		Stand = ChooseStand(SeesFrom, SeesTo, false);
 	}
 	else if (bSlides && !bSecond && Shown > Struck + SlowSeconds)
 	{
 		// It has gone out of that camera's sight: a cut to one where it ends.
 		bSecond = true;
 		bWatched = false;
-		Stand = ChooseStand(Struck + SlowSeconds + 0.8, Struck + After, true);
+		SeesFrom = Struck + SlowSeconds + 0.8;
+		SeesTo = Struck + After;
+		bCleared = false;
+		Stand = ChooseStand(SeesFrom, SeesTo, true);
 	}
 	FGlpShot Made;
 	Made.Location = Stand.GetValue();

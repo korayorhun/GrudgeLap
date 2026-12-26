@@ -40,8 +40,8 @@ namespace GlpLook
 	}
 
 	/**
-	 * Which photographed sky an hour shows under a weather (0.90): the dome tagged GLP.Sky.<this> (Scripts/world/dress.py SKIES). A grey dawn and a grey
-	 * dusk are the grey day's deck, dimmer (FGlpLook::SkyGain).
+	 * Which photographed sky an hour shows under a weather (0.90): the dome tagged GLP.Sky.<this> (Scripts/world/dress.py SKIES), or one of several, tagged
+	 * GLP.Sky.<this>, GLP.Sky.<this>.2 and so on (0.96, the clear day's: DAYS). A grey dawn and a grey dusk are the grey day's deck, dimmer (FGlpLook::SkyGain).
 	 */
 	inline const TCHAR* SkyName(EGlpHour Hour, int32 Weather)
 	{
@@ -315,9 +315,10 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		if (bOvercast)
 		{
 			// The deck itself is the night's photograph. Under an even deck land has about a tenth of the sky's light; with the photograph's own it had a thirtieth and lay black under a
-			// bright sky (0.93). Most of what is missing comes from this wide soft light without a mirror image (0.95): given by the sky's light alone, 2.5 times its own, the puddles and
-			// a white bonnet shone brighter than the sky they mirror.
-			Look.GroundLux = 1.6f;
+			// bright sky (0.93). What is missing comes from a wide soft light without a mirror image (0.95): given by the sky's light alone, 2.5 times its own, the puddles shone brighter
+			// than the sky they mirror. All of it from there, 1.6 lux, a white bonnet was three times as bright as the deck: now the deck is twice as bright and gives the most (0.96).
+			Look.SkyGain = 2.f;
+			Look.GroundLux = 0.65f;
 			Look.Colour = FLinearColor(0.60f, 0.71f, 0.95f);
 			Look.bDisc = false;
 			Look.SkyLightGain = 1.2f;

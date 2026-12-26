@@ -234,6 +234,11 @@ def spec_gloss_to_metal_rough(material):
 # How strongly black rubber mirrors, as the engine's Specular (0.5: plastic). With the sun low ahead of the car the flank is seen against the light, and a rough surface that mirrors like plastic then sends
 # back ten times what its own black does: the tyres stood on the road as white walls (0.94).
 RUBBER = 0.08
+# The Specular of a print that lies over its pane (car_bands.py, on_top). Black glass has 0.5, but the engine traces the sky in an opaque face and takes it from its blurred cache for a pane, so at dusk
+# the band was 1.2 to 1.9 times as light as the glass with the lit cabin behind it. From behind one sees it at 72 degrees, where 0.25 still mirrors nine tenths of what 0.5 does and this a little under half.
+BAND_MIRROR = 0.13
+# And of the plates beside it: they reach four centimetres under the pane, whose own mirror lies over them there. At the band's value that rim was a quarter lighter than the pane, a thin pale frame.
+EDGE_MIRROR = 0.04
 
 
 def mirrors(material, specular):
@@ -1118,6 +1123,7 @@ def main():
         if key == "458" and material.get("name") == "RearWindowEdges.000":
             # The plates beside the rear window (0.93): black glass in life, of one piece with the pane, so they get its band's look (car_bands.py) and a name on which paint.py lays no road dust.
             material["name"], material["pbrMetallicRoughness"] = "GLP_BandEdge", {"baseColorFactor": [0.0045, 0.0045, 0.0048, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.07}
+            mirrors(material, EDGE_MIRROR)
         if material.get("name") in MISSED_PAINT.get(key, ()):
             print(f"{car}: {material['name']} is the model's paint (MISSED_PAINT)")
             material["name"] = "GLP_Paint"
@@ -1183,7 +1189,7 @@ def main():
             bands, told = car_bands.rings(key, glass.panes, np.concatenate(solid_body))
             for look, (position, normal, triangles) in bands.items():
                 # A print is under the pane, which mirrors for it; one on top of it mirrors by itself (car_bands.py).
-                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1], {"rubber": 2 * RUBBER, "print": 0.0}.get(look)) - offsets["materials"], position, normal, triangles)
+                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1], {"rubber": 2 * RUBBER, "print": 0.0, "top": BAND_MIRROR}.get(look)) - offsets["materials"], position, normal, triangles)
             for line in told:
                 print(f"{car}: {line}")
         nodes = []

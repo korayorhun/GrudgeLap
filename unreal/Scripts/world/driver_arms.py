@@ -769,8 +769,8 @@ def simulated(key, sleeves):
 
 
 def sleeve(figure, cut, laid, posed, moves, weights, s, sign):
-    """One sleeve as cloth() laid it, divided once more: with its seam down the forearm's inside, two rows of stitches along it, and the stripe; its parts, its points and their shares of the bones. All of
-    it with the elbow opened, as it was simulated: its folds get their shade so too; give_bones() brings it to the wheel."""
+    """One sleeve as cloth() laid it, divided once more: with its seam down the forearm's inside and two rows of stitches along it; its parts, its points and their shares of the bones. All of it with
+    the elbow opened, as it was simulated: its folds get their shade so too; give_bones() brings it to the wheel."""
     n, m = cut.n, cut.m
     net = d.Refined(cut.F, n * m, 1)
     F, P, rest = net.faces, net.apply(d.smoothed(laid["P"], cut.F, 1, 0.25)), net.apply(cut.rest, linear=True)
@@ -835,14 +835,13 @@ def sleeve(figure, cut, laid, posed, moves, weights, s, sign):
         pick, uv = faces.ravel()[pick], uv.reshape(-1, 2)[pick]
         parts.append(d.quad_geo(P[pick], inverse.reshape(faces.shape), "C_DriverSuit", uv).tint(shade[pick]).aged(0.7, 0.8))
     pattern = d.Pattern(Net(rest, F), P)
-    # The seam's lap and its stitches, and the stripe with its own.
+    # The seam's lap and its stitches. No stripe, which the figure seen from outside wears (driver.py): it runs down the outside of a hanging arm, and with the elbow bent to the wheel that line is the
+    # sleeve's outline for the driver's eye. There it stood as a burnt-out white edge of even width, as if the arm were cut out with scissors.
     ring = np.arange(m) * 2 * np.pi / m
     column = np.mod(turned, 2 * np.pi)
     line = np.array([[np.interp(column, ring, row[:, k], period=2 * np.pi) for k in range(3)] for row in cut.rest.reshape(n, m, 3)])[4:]
     lap = pattern.band(line, 0.0100, 0.0008, "C_DriverSuit", 4, (0.96,) * 3, step=0.0028)
     parts.append(lap.like(UV=lap.UV * WEAVE))
-    band = d.stripe(figure, pattern, s, sign)
-    parts.append(pattern.band(band, 0.026, 0.0016, "C_DriverBand", 8, step=0.003))
     parts += [sewn(pattern, line, 0.0008, away) for away in (0.0030, -0.0030)]
     return parts, P, W
 
@@ -979,11 +978,10 @@ def make(key):
         hands.append((P, w))
     both = lambda pairs: tuple(np.vstack(x) for x in zip(*pairs))
     suits, knit, hands = (*both(suits), {**ready["L"][2], **ready["R"][2]}), (*both(knit), None), (*both(hands), None)
-    clouds = {"C_DriverSuit": suits, "C_DriverBand": suits, "C_DriverKnit": knit, "C_DriverGlove": hands, "C_DriverSewing": suits, "C_DriverThread": hands, "C_DriverStud": hands}
+    clouds = {"C_DriverSuit": suits, "C_DriverKnit": knit, "C_DriverGlove": hands, "C_DriverSewing": suits, "C_DriverThread": hands, "C_DriverStud": hands}
     done = Shaded(car, rim=True)
     done.key, done.clouds = f"arms_{key}", clouds
     done.material("C_DriverSuit", "cloth_a", look["suit"], fuzz=0.45, bump=1.0)
-    done.material("C_DriverBand", "lining_cloth", look["band"], fuzz=0.35)
     done.material("C_DriverKnit", "lining_cloth", np.maximum(np.asarray(look["suit"]) * 0.8, 0.030), fuzz=0.5)
     # Black leather stays near black in the sun, with small glints on its creases: as shiny as the brown pair it stood there silver grey, twice as light as the black lid beside it. Its body keeps to
     # itself what a dull skin's does (cabin_lib.py, DULL), but it mirrors a little more sharply, or the creases go flat.

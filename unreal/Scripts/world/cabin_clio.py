@@ -51,7 +51,7 @@ car.material("C_Mask", "plastic_fine", (0.105, 0.107, 0.111), rough=0.98, bump=0
 car.material("C_Strip", "metal_satin", (0.36, 0.365, 0.37), rough=1.0, metal=0)
 car.material("C_Light", "plastic_coarse", (0.285, 0.283, 0.270), rough=1.02)
 car.material("C_LightFine", "plastic_fine", (0.330, 0.328, 0.315), rough=1.06, bump=0.6)
-car.material("C_Post", "plastic_coarse", (0.165, 0.164, 0.157), rough=1.06, bump=2.4, size=1.35)     # the pillars: in photographs a middle grey between the light lining and the dark dash, their moulded grain plain to see
+car.material("C_Post", "plastic_fine", (0.165, 0.164, 0.157), rough=1.06, bump=1.2, size=1.9)     # the pillars: in photographs a middle grey between the light lining and the dark dash, with an even moulded grain
 car.material("C_Wheel", "leather_wheel", (0.034, 0.035, 0.037), rough=1.0)
 car.material("C_Pad", "plastic_coarse", (0.0345, 0.035, 0.0357), rough=1.03, bump=0.8)
 car.material("C_Cloth", "cloth_a", (0.205, 0.212, 0.222))

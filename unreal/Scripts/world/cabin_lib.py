@@ -2214,12 +2214,12 @@ class Cabin:
         return said["out"]
 
     # --- what the new cabin is made of ----------------------------------------------------------------------------------------------------------------------------------
-    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None, sheen=None, size=None):
+    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None, sheen=None, size=None, panes=None):
         """Defines a material C_<What>: a row of surfaces.json, its albedo (one number or linear r, g, b: the colour it shall have; walnut, carbon and pictures: 1), and factors on the tile's
         roughness and relief. metal: 1 for the metal_* and chrome tiles (set by itself). lit: night glow (share of white, times the colour). specular: the sheen's strength as the engine counts it
         (0.5: any glossy plastic). A dark skin takes DULL's roughness, sheen and grain by itself, times the factors given here; one that gives its own specular is left as it is. lean: the share of its
         colour a black skin's body keeps from the sun (DULL's by itself). sheen: how strongly it mirrors the sky where it is seen flat (cars.py, CABIN_FILL_HLSL; DULL's by itself). size: how much larger
-        than its own the tile is laid (a pixel of the seat's picture covers a millimetre of a pillar: its grain has to be 2 to 3 of them, or the trim looks airbrushed)."""
+        than its own the tile is laid (a pixel of the seat's picture covers a millimetre of a pillar: its grain has to be 2 to 3 of them, or the trim looks airbrushed). panes: how far a satin metal shows the windows it mirrors in place of an even daylight (0 to 1; cars.py, CABIN_FILL_HLSL)."""
         if not name.startswith("C_"):
             raise ValueError("materials are named C_<What>")
         if surface not in self.table:
@@ -2235,7 +2235,7 @@ class Cabin:
             extras["specular"] = float(specular)
         if fuzz is not None:
             extras["fuzz"] = float(fuzz)
-        for word, value in (("lean", lean), ("sheen", sheen), ("size", size)):
+        for word, value in (("lean", lean), ("sheen", sheen), ("size", size), ("panes", panes)):
             if value is not None:
                 extras[word] = float(value)
         if bump is not None:

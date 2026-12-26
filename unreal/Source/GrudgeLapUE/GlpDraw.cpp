@@ -274,7 +274,7 @@ void FGlpPainter::Text(const FString& Text, float X, float Y, EAlign Align, floa
 		{
 			float Sine, Cosine;
 			FMath::SinCos(&Sine, &Cosine, i * UE_PI / 4.f);
-			FCanvasTextItem Edge(FVector2D(Left + Cosine * Reach, Top + (Sine + 0.4f) * Reach), FText::FromString(Text), Info, FLinearColor(0.f, 0.f, 0.f, 0.16f * Colour.A));
+			FCanvasTextItem Edge(FVector2D(Left + Cosine * Reach, Top + (Sine + 0.4f) * Reach), FText::FromString(Text), Info, FLinearColor(0.f, 0.f, 0.f, 0.25f * Colour.A));
 			Edge.BlendMode = SE_BLEND_Translucent;
 			Canvas->DrawItem(Edge);
 		}

@@ -2362,29 +2362,51 @@ def puff_material():
     return m
 
 
+SKID_HLSL = """// A sliding tyre presses with the two edges of its tread and leaves rubber on the tops of the stones, drawn out into streaks: dark lines at both sides, a paler middle.
+// Mark: the mark's strength where this strip begins and where it ends; Run: how far, in metres, the wheel had marked the road there. So one strip runs on into the next.
+struct FRubber
+{
+    float Hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+    float Noise(float2 p)
+    {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return lerp(lerp(Hash(i), Hash(i + float2(1.0, 0.0)), f.x), lerp(Hash(i + float2(0.0, 1.0)), Hash(i + 1.0), f.x), f.y);
+    }
+} Rubber;
+float2 off = abs(UV - 0.5) * 2.0;
+float strength = saturate(lerp(Mark.x, Mark.y, UV.x)), run = lerp(Run.x, Run.y, UV.x), across = UV.y * 26.0;
+float seen = 1.0;
+#if !RAYHITGROUPSHADER
+seen = saturate(1.5 - fwidth(across));     // from afar a streak is thinner than a pixel: there its mean stands for it
+#endif
+float ribs = 0.5 + (0.65 * Rubber.Noise(float2(across, run * 0.35)) + 0.35 * Rubber.Noise(float2(across * 0.37 + 9.0, run * 0.8 + 3.0)) - 0.5) * seen;
+float edge = (off.y - 0.74) / 0.20;
+float press = 0.50 + 0.62 * exp(-edge * edge);
+float strip = 1.0 - 0.58 * (1.0 - smoothstep(0.82, 1.0, off.y)) * saturate(strength * press * (0.45 + 1.10 * ribs));
+float under = (1.0 - smoothstep(0.62, 1.0, off.x)) * (1.0 - smoothstep(0.82, 1.0, off.y));
+float v = lerp(strip, 1.0 - 0.76 * under, Patch);
+return float3(v, v, v);"""
+
+
 def skid_material():
-    """The tyre marks' strips (0.76): a modulating material, so a strip darkens the road beneath it whatever the light, to
-    0.45 of its shade in the middle and fading to nothing at its sides (UV.y across the strip), unlit, both faces. With the
-    mesh's number 0 at 1 the dark under a car for the mirror's picture (0.93, AGlpGame::NewSession), fading on all four sides."""
-    m = asset_tools.create_asset("M_SkidMark", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    """The tyre marks' strips (0.76): a modulating material, so a strip darkens the road beneath it whatever the light, unlit, both faces: U runs along the strip from the older end to the newer, V across
+    it (SKID_HLSL). What each strip carries (its custom data, AGlpGame::LaySkidMarks): the mark's strength at its two ends, then the metres marked. With the mesh's number 0 at 1 the dark under a car
+    for the mirror's picture (0.93, AGlpGame::NewSession), fading on all four sides. Made again in place by world/paint.py."""
+    m = blank_material("M_SkidMark")
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MODULATE)
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     m.set_editor_property("two_sided", True)
-    custom = mel.create_material_expression(m, unreal.MaterialExpressionCustom, -400, 0)
-    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    custom.set_editor_property("description", "GrudgeLap tyre mark")
-    custom.set_editor_property("code", "float2 off = abs(UV - 0.5) * 2.0; float strip = lerp(0.45, 1.0, smoothstep(0.55, 1.0, off.y)); "
-                               "float under = (1.0 - smoothstep(0.62, 1.0, off.x)) * (1.0 - smoothstep(0.82, 1.0, off.y)); float v = lerp(strip, 1.0 - 0.76 * under, Patch); return float3(v, v, v);")
-    entries = []
-    for name in ("UV", "Patch"):
-        entry = unreal.CustomInput()
-        entry.set_editor_property("input_name", name)
-        entries.append(entry)
-    custom.set_editor_property("inputs", entries)
-    uv = mel.create_material_expression(m, unreal.MaterialExpressionTextureCoordinate, -700, 0)
-    mel.connect_material_expressions(uv, "", custom, "UV")
-    mel.connect_material_expressions(primitive_scalar(m, "Patch", 0, 0.0, -700, 150), "", custom, "Patch")
+    def pair(first, default, y):
+        both = node(m, unreal.MaterialExpressionAppendVector, -700, y)
+        for k, end in enumerate(("A", "B")):
+            mel.connect_material_expressions(node(m, unreal.MaterialExpressionPerInstanceCustomData, -950, y + 80 * k, data_index=first + k, const_default_value=default), "", both, end)
+        return both
+
+    custom = custom_node(m, SKID_HLSL, [("UV", node(m, unreal.MaterialExpressionTextureCoordinate, -700, 0)), ("Mark", pair(0, 1.0, 250)), ("Run", pair(2, 0.0, 450)), ("Patch", primitive_scalar(m, "Patch", 0, 0.0, -700, 150))],
+                         -400, 0, description="GrudgeLap tyre mark")
     mel.connect_material_property(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.set_material_usage(m, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
     return m
@@ -2641,6 +2663,9 @@ if (Side == 0.0)
 // ran on through the paint (0.93).
 float3 Seen = Flank.rgb / max(Flank.a, 0.02);
 float3 Body = lerp(1.0, Paint, saturate(Seen.r)) * Seen.g * 0.65 * Air.rgb;
+// Over the land stands the low sky, pale, and the flatter the paint is seen the more of it lies on it: along the side's upper edge, hardly near by. A haunch that faces straight up was one flat red
+// sticker. Squared, for with the share as it is the whole side was pink and milky.
+Body = lerp(Body, float3(0.24, 0.27, 0.31) * Air.rgb, 0.85 * Seen.b * Seen.b);
 return Keeps * lerp(Behind, lerp(Body, Land * 0.6, min(Seen.b, 0.25)), Flank.a);"""
 
 
@@ -3360,6 +3385,20 @@ GRATING_HLSL = '''struct FGlpBars
         fw = max(fw, 1e-5);
         return 0.25 * (Box(x - 0.375 * fw, p, w, fw) + Box(x - 0.125 * fw, p, w, fw) + Box(x + 0.125 * fw, p, w, fw) + Box(x + 0.375 * fw, p, w, fw));
     }
+    // Without a sine: of a number as large as these the cards of different makers give different ones.
+    float Chance(float2 c)
+    {
+        float3 p = frac(c.xyx * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return frac((p.x + p.y) * p.z);
+    }
+    // What one sees of meshes that are none quite like the next, -1 to 1: near by each for itself, from afar (s, doublings) the mean of as many as run together, weaker by the root of their number.
+    float Unlike(float2 at, float2 cell, float s)
+    {
+        float i = floor(s);
+        float2 a = floor(at / (cell * exp2(i)) + 0.5), b = floor(at / (cell * exp2(i + 1.0)) + 0.5);
+        return (2.0 * lerp(Chance(a + float2(31.0 * i, 0.0)), Chance(b + float2(31.0 * i + 31.0, 0.0)), s - i) - 1.0) * exp2(-0.5 * s);
+    }
 };
 FGlpBars B;
 float2 pitch = float2(0.060, 0.102);
@@ -3370,7 +3409,13 @@ float3 up = normalize(Up);
 float foot = smoothstep(0.55, 0.85, up.z);
 float2 depth = float2(0.076, lerp(0.010, 0.040, foot));
 float3 across = normalize(Across);
-float3 along = normalize(cross(up, across));
+// The panels, two metres by one, each lie a little askew, by a degree and a half at most: one closes a little sooner than the next. Any more than that, or panels of clearly different greys, and the deck is a
+// wall of tiles.
+float2 cell = float2(floor(UV.x), floor(UV.y * 0.5));
+float3 chance = frac(sin(float3(dot(cell, float2(12.99, 78.23)), dot(cell, float2(39.35, 11.14)), dot(cell, float2(73.16, 52.24)))) * 43758.5);
+up = normalize(up + across * (0.052 * chance.x - 0.026) + cross(across, up) * (0.052 * chance.y - 0.026));
+across = normalize(across - up * dot(across, up));
+float3 along = normalize(cross(across, up));     // the way UV.y grows
 float3 ray = -normalize(ToEye);
 float rn = dot(ray, up);
 float inv = 1.0 / max(abs(rn), 1e-3);
@@ -3387,15 +3432,33 @@ if (picture)
     over = over < 0.0 ? min(over, -1e-3) : max(over, 1e-3);
     float3 rightward = ResolvedView.ViewRight - d * (dot(ResolvedView.ViewRight, up) / over);
     float3 upward = ResolvedView.ViewUp - d * (dot(ResolvedView.ViewUp, up) / over);
-    fw = 1.4 * 0.02 * ahead / (ResolvedView.ViewToClip[1][1] * ResolvedView.ViewSizeAndInvSize.y)
+    // One pixel and no more: that filter takes out whole what repeats with every pixel, which would lie on the deck as slow waves, and leaves what repeats with every second one, which is the mesh.
+    fw = 0.02 * ahead / (ResolvedView.ViewToClip[1][1] * ResolvedView.ViewSizeAndInvSize.y)
         * float2(length(float2(dot(rightward, across), dot(upward, across))), length(float2(dot(rightward, along), dot(upward, along))));
+}
+else if (GetShadowReplaceState())
+{
+    // The sun's disc is half a degree wide: beyond six metres a gap of five centimetres makes no spot of its own any more, and the loop's other side is ten to thirty metres off. So the shadow maps get the deck as an
+    // even screen of the bars' share, dithered. The gaps themselves are finer than the maps' cells and would fall into patches, all light or all dark, which lie on the dash like spilt paint.
+    fw = 2.0 * pitch;
 }
 else
 {
     fw = fwidth(UV);
 }
+// Forty metres off the bars stand two pixels apart, and there the filter and the upscaler make one smooth grey of them: tinted glass. The same bars rendered one by one still show their mesh there, a fifth lighter and
+// darker by turns. What brings it back without a line that could crawl is what sets one real bar and one real mesh apart from the next, a lean of a degree and forty years of weather: a grain that hangs on the deck.
+float blur = max(fw.x / pitch.x, fw.y / pitch.y);
+float unlike = 0.0;
+if (picture)
+{
+    float s = max(log2(1.5 * blur), 0.0);
+    unlike = (0.14 * B.Unlike(float2(UV.x, UV.y - 1.0), float2(pitch.x, 2.0), s) + 0.20 * B.Unlike(UV, pitch, s)) * lerp(0.35, 1.0, smoothstep(0.05, 0.5, blur));
+    // The closed foot shows no gaps between its spots: at full strength they would make a mosaic of it.
+    unlike *= lerp(1.0, 0.6, foot);
+}
 float2 top = float2(B.Cover(UV.x, pitch.x, bar.x, fw.x), B.Cover(UV.y, pitch.y, bar.y, fw.y));
-float2 band = min(pitch, bar + 2.0 * abs(halfWalk));
+float2 band = min(pitch, bar + 2.0 * abs(halfWalk) + float2(0.012 * unlike, 0.0));
 float2 blocked = float2(B.Cover(UV.x + halfWalk.x, pitch.x, band.x, fw.x), B.Cover(UV.y + halfWalk.y, pitch.y, band.y, fw.y));
 float topCover = 1.0 - (1.0 - top.x) * (1.0 - top.y);
 float solid = 1.0 - (1.0 - blocked.x) * (1.0 - blocked.y);
@@ -3412,17 +3475,18 @@ float2 eyeWay = float2(dot(ray, across), dot(ray, along));
 float2 lit = min((pitch - bar) * abs(dot(sun, up)) / max(abs(sunWay), 1e-3), depth);
 float2 seen = min((pitch - bar) * abs(rn) / max(abs(eyeWay), 1e-3), depth);
 float2 flank = rn * dot(sun, up) > 0.0 ? saturate((lit + seen - depth) / max(seen, 1e-4)) * abs(sunWay) * step(sunWay * eyeWay, 0.0) : 0.0;
-// A flank turned from the sun has the next bar's sunlit one before it, a hand's breadth away: it gets some fifth of that light back. Looking towards the sun this is all the light there is on the bars but the sky's.
-flank = max(flank, 0.2 * lit / depth * abs(sunWay));
+// A flank turned from the sun has the next bar's sunlit one before it, a hand's breadth away, and more of them behind that one: four tenths of the light come back to it, as the same bars rendered one by one
+// show. Looking towards the sun this is all the light there is on the bars but the sky's.
+flank = max(flank, 0.4 * lit / depth * abs(sunWay));
 float through = dot(flank, max(blocked - top, 0.0)) / max(solid, 1e-3);
-float far = smoothstep(0.3, 1.0, max(fw.x / pitch.x, fw.y / pitch.y));
+float far = smoothstep(0.3, 1.0, 1.4 * blur);
 Roughness = max(lerp(0.45, 0.22, Wet), lerp(0.0, 0.6, far));
-// From afar some sky comes through where one looks at the deck squarely: the bars' sides are bright zinc, not a wall. Seen flat, as
+// Where the bars close nothing comes through: a cloud is so much brighter than their shaded side that a few parts in a hundred of it stand there as sharp as behind dark glass. Seen flat, as
 // the driver sees the foot of the loop, the bars close it and it is a floor (0.92; until then it dissolved right where the road runs into it). The grating begins where the deck
 // already leans sixteen degrees: from the road its foot is seen at a third of the square look and more, so the bars close from there on (0.93).
-float share = lerp(min(solid, lerp(1.0, 0.86, far)), 1.0, foot * smoothstep(0.75, 0.45, abs(rn)));
-// The panels, two metres by one, have a flat bar round their edge: a net of thin lines that shows against the sky where the bars themselves run together.
-float2 seam = float2(B.Cover(UV.x, 1.0, 0.030, fw.x), B.Cover(UV.y, 2.0, 0.045, fw.y));
+float share = lerp(solid, 1.0, foot * smoothstep(0.75, 0.45, abs(rn)));
+// The panels have a flat bar at either end, as deep as the others; beside one another they only touch, and a wider line there would make window panes of them.
+float2 seam = float2(B.Cover(UV.x, 1.0, 0.014, fw.x), B.Cover(UV.y, 2.0, 0.040, fw.y));
 share = 1.0 - (1.0 - share) * (1.0 - seam.x) * (1.0 - seam.y);
 float steel = smoothstep(0.965, 0.998, share);     // what is certainly steel; the rest a pixel sees through
 float open = lerp(1.0, smoothstep(0.35, 0.45, abs(rn)), foot);      // 0 on the floor the bars have closed to, some way inside its edge
@@ -3431,9 +3495,9 @@ Coverage = COVERAGE;
 // Measured against each other by the way a face looks (up 1, down -1), this shade brings the two to one tone; without it a line ran over the deck where the bars close.
 // But for the foot, where that line would run, the bars get what their openings let in from both sides, and more than half of all round is opening or a lit neighbour (0.95). That much only where a pixel holds bars
 // and gaps together: inside the loop, where they stand apart, the pale bars closed the floor again to the eye.
-Shade = lerp(lerp(0.36, 0.62, far * (1.0 - foot)), 0.95, rn < 0.0 ? smoothstep(-1.0, 0.6, face.z) : smoothstep(0.0, 0.8, face.z));
-// It is laid in panels of two metres, each a little lighter or darker than the next, with a dark joint between them: closed at the foot it was one blank plate (0.93).
-float panel = lerp(0.86, 1.06, frac(sin(floor(UV.y / 2.0) * 12.99) * 43758.5)) * (1.0 - 0.55 * seam.y) * (1.0 - 0.3 * seam.x);
+Shade = lerp(lerp(0.36, 0.95, far * (1.0 - foot)), 0.95, rn < 0.0 ? smoothstep(-1.0, 0.6, face.z) : smoothstep(0.0, 0.8, face.z));
+// No two panels are equally light, and a dark joint parts them, or the closed foot would be one blank plate.
+float panel = lerp(0.94, 1.07, chance.z) * (1.0 + unlike) * (1.0 - 0.55 * seam.y) * (1.0 - 0.3 * seam.x);
 // Weathered zinc: a third of the light and less. The Godot shader's (0.342, 0.354, 0.367) stood white in full sun beside the asphalt (0.95).
 float3 zinc = float3(0.245, 0.254, 0.266) * panel * lerp(1.0, 0.72, Wet);
 // Six tenths of the sun: the beams under the deck and the loop's other side keep the rest off, which only the traced shadows know.
@@ -4321,7 +4385,7 @@ def light_and_look():
                         # The photographic finish (0.13): a little grain, a trace of the lens's colour fringing and
                         # flare, a touch more bloom. Each is what a camera adds to a real scene; none hides it.
                         ("override_film_grain_intensity", True), ("film_grain_intensity", 0.28),
-                        ("override_scene_fringe_intensity", True), ("scene_fringe_intensity", 0.45),
+                        ("override_scene_fringe_intensity", True), ("scene_fringe_intensity", 0.0),
                         ("override_lens_flare_intensity", True), ("lens_flare_intensity", 0.12),
                         ("override_bloom_intensity", True), ("bloom_intensity", 0.5),
                         ("override_auto_exposure_min_brightness", True), ("auto_exposure_min_brightness", EXPOSURE_EV100),

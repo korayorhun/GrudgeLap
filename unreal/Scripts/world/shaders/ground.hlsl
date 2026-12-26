@@ -2,7 +2,7 @@
 // scans' own heights, and from afar the colour of the plants that stand on it. Everything is read from the world position in metres (x east, y south).
 //
 // Inputs: Position (cm), Up (the vertex normal), Distance (cm from the eye), PlanA (wet, sage, bare, shade), PlanB (ploughed, stubble, ruts and yards,
-// creek margin), PlanC (what the road's shoulder has spilled over the soil), PlanFar and PlanOuter (colour from afar, on the plan and over the hills), Noise (four independent tiling noises), Colours (five scans,
+// creek margin), PlanC (G: metres from the asphalt, over 6), Stones, StonesSurface and RoadNoise (the shoulder's, for road_shaders.py's FGlpVerge, which stands before this code), PlanFar and PlanOuter (colour from afar, on the plan and over the hills), Noise (four independent tiling noises), Colours (five scans,
 // alpha height), Surfaces (their normal xy, roughness, occlusion), Wetness.
 // Outputs: base colour; WorldNormal, Roughness, Occlusion.
 struct FGlpGround
@@ -59,6 +59,10 @@ float4 a = lerp(float4(0.36, 0.5, 0.12, outer.a), PlanA.SampleGrad(PlanASampler,
 float4 b = PlanB.SampleGrad(PlanBSampler, plan, pdx, pdy) * inside;
 float4 afar = lerp(float4(outer.rgb, 1.0), PlanFar.SampleGrad(PlanFarSampler, plan, pdx, pdy), inside);
 
+// Metres from the asphalt, at this very point and not at the bent one: beside the strip the ground is what the strip is there.
+float beside = 6.0 * PlanC.SampleGrad(PlanCSampler, (m + 1100.5) / 2201.0, pdx, pdy).g;
+float spill = 1.0 - smoothstep(2.6, 5.0, beside);
+
 float3 far = afar.rgb * (1.0 + 0.55 * (broad.g - 0.5) + 0.5 * (mid.a - 0.5) + 0.35 * (fine.b - 0.5) * saturate(1.0 - metres / 400.0));
 float near = 1.0 - smoothstep(70.0, 330.0, metres);
 
@@ -66,7 +70,8 @@ float3 colour = far;
 float3 bump = float3(0.0, 0.0, 0.0);
 float roughness = 0.95;
 float occlusion = 1.0;
-[branch] if (near > 0.002)
+float high = 0.5;
+[branch] if (near > 0.002 && beside > 2.3)      // nearer to the asphalt the shoulder's soil (below) covers all of it
 {
     float dry = 1.0 - smoothstep(0.30, 0.55, a.r + 0.5 * (fine.b - 0.5));
     float weights[5];
@@ -74,10 +79,7 @@ float occlusion = 1.0;
     weights[1] = 0.95 * dry + 0.55 * saturate(a.b) + 0.5 * b.a;
     weights[2] = 1.7 * smoothstep(0.12, 0.65, a.a + 0.4 * (fine.g - 0.5));
     weights[3] = 2.6 * b.r;
-    // Beside the road the strip's gravel lies in the soil, less of it with every step.
-    float spill = PlanC.SampleGrad(PlanCSampler, plan, pdx, pdy).r * inside;
-    spill = smoothstep(0.16, 0.86, spill + 0.65 * (fine.a - 0.5) + 0.35 * (mid.a - 0.5)) * smoothstep(0.0, 0.10, spill);
-    weights[4] = max(2.4 * smoothstep(0.22, 0.80, b.b + 0.3 * (fine.a - 0.5)), 2.2 * spill);
+    weights[4] = 2.4 * smoothstep(0.22, 0.80, b.b + 0.3 * (fine.a - 0.5));
     int first = 0;
     int second = 1;
     if (weights[1] > weights[0]) { first = 1; second = 0; }
@@ -105,8 +107,8 @@ float occlusion = 1.0;
     // Close by the soil is soil; its plants' colour belongs to it only where they cannot be told apart from it.
     float3 tint = lerp(float3(1.0, 1.0, 1.0), far / max(dot(far, float3(0.33, 0.34, 0.33)), 0.01) * 0.98, lerp(0.10, 0.40, smoothstep(15.0, 140.0, metres)));
     float3 soil = c.rgb * patches * tint;
-    // The strip's burnt orange, dusted over the greyer soil and thinning out: in the strip's own colour and shade, or the line where the terrain comes through the strip shows as a knife's edge (0.93).
-    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(0.90, 0.28, 0.05) * patches, 0.97 * spill);
+    // The finest of the shoulder's dust reaches further than its stones and warms the soil at the grasses' feet.
+    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(1.42, 0.86, 0.48) * patches, 0.60 * (1.0 - smoothstep(3.6, 5.9, beside + 1.2 * (fine.a - 0.5))));
     // Under standing grass and brush little light reaches the soil between the stems.
     float cover = afar.a * (1.0 - saturate(b.b)) * (1.0 - spill) * inside;
     soil *= lerp(1.0, 0.72, cover);
@@ -117,6 +119,7 @@ float occlusion = 1.0;
     roughness = lerp(0.95, lerp(max(s.b, 0.62), 0.5, 0.5 * b.a), near);
     occlusion = lerp(1.0, s.a, near);
     colour *= lerp(1.0, s.a, 0.5 * near);
+    high = c.a;
 }
 
 float wet = Wetness * (0.6 + 0.4 * saturate(1.0 - fine.b));
@@ -125,6 +128,27 @@ colour *= lerp(1.0, 0.42, wet);
 roughness = lerp(roughness, 0.75, wet * 0.8);
 
 float3 up = normalize(Up);
+// The shoulder's cinder runs out over the soil. Up to three metres from the asphalt this is all there is, with the strip's own answer to rain and low sun, for there the two surfaces cross.
+[branch] if (beside < 5.6)
+{
+    FGlpVerge V;
+    V.Stones = Stones; V.StonesSampler = StonesSampler;
+    V.StonesSurface = StonesSurface; V.StonesSurfaceSampler = StonesSurfaceSampler;
+    V.Noise = RoadNoise; V.NoiseSampler = RoadNoiseSampler;
+    float3 b;
+    float2 slope;
+    float q, o, h, edge;
+    V.Outside(m, dx, dy, beside, b, q, slope, o, h, edge);
+    float want = V.Even(5.0, 3.0, beside + 0.45 * edge);
+    float k = V.Even(-0.2, 0.2, (want - 0.5) * 1.8 + 0.5 * (h - high));
+    b = pow(max(b, 0.0001), 1.0 + 0.22 * Wetness) * lerp(1.0, 0.82, Wetness);
+    colour = lerp(colour, b, k);
+    roughness = lerp(roughness, lerp(q, max(q, 0.72), Wetness), k);
+    occlusion = lerp(occlusion, o, k);
+    float low = 1.0 - smoothstep(0.12, 0.50, abs(View.AtmosphereLightDirection[0].z));
+    bump = lerp(bump, -float3(slope, 0.0) * ((1.0 - 0.3 * Wetness) * lerp(1.0, 0.70, low)), k);
+    up = normalize(lerp(up, float3(0.0, 0.0, 1.0), 0.7 * V.Even(3.4, 2.4, beside) * V.Even(0.985, 0.998, up.z)));
+}
 WorldNormal = normalize(up + bump - up * dot(bump, up));
 Roughness = roughness;
 Occlusion = occlusion;

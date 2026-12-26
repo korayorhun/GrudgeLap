@@ -4,7 +4,7 @@ Usage: python ground_maps.py <Import/World/Plan> <Import/PolyHaven> <Import/Worl
 
 plan_a.png  (linear) R wet, G sagebrush, B bare soil, A shade and litter under trees
 plan_b.png  (linear) R ploughed, G crop or hay stubble, B wheel ruts and yards (gravel), A the creek's wet margin
-plan_c.png  (linear) R what the road's shoulder has thrown over the soil beside it: 1 at the strip's edge, gone three metres out
+plan_c.png  (linear) G metres from the asphalt of a road with a shoulder, over 6: the shaders thin the shoulder's cinder out by it; R, B nothing
 plan_far.png (sRGB)  what the ground and its plants look like together from afar, alpha: the share the plants cover
 plan_outer.png (sRGB) the same for the hills round the plan, over the whole ground (6144 m), alpha: woods
 noise.png (linear)   four independent tiling noises, features of an eighth of the tile and finer, mean 0.5
@@ -102,8 +102,8 @@ def main():
     save(os.path.join(out, "plan_a.png"), [wet, sage, bare, shade])
     save(os.path.join(out, "plan_b.png"), [fit(p["plough"]), np.maximum(fit(p["crop"]), fit(p["hay"])), np.maximum(fit(p["track"]), smooth(0.35, 0.9, fit(p["yard"]))), margin])
 
-    spill = smooth(5.6, 2.5, fit(np.maximum(np.maximum(p["road"], on_the_ground(data, p["road"].shape)), 0.0)))
-    save(os.path.join(out, "plan_c.png"), [spill, spill * 0.0, spill * 0.0])
+    beside = np.clip(fit(np.minimum(np.maximum(np.maximum(p["road"], on_the_ground(data, p["road"].shape)), 0.0), 12.0)) / 6.0, 0.0, 1.0)      # held at 12 first, or a mean with the 400 of the places without a road tells of none
+    save(os.path.join(out, "plan_c.png"), [beside * 0.0, beside, beside * 0.0])
 
     rng = np.random.default_rng(5)
     n1, n2 = noise(wet.shape, 22, rng, 4), noise(wet.shape, 7, rng, 3)

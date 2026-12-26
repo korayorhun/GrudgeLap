@@ -298,7 +298,11 @@ private:
 		FTransform Rest;                           // its own, in the rows' frame
 		FVector Foot = FVector::ZeroVector;        // world, cm
 		float Tall = 0.f, Wide = 0.f;              // cm; half its width
-		bool bPressed = false;
+		float Top = 0.f, Spread = 0.f;             // the same of the whole plant: a young tree is two rows, its leaves and its wood
+		bool bHolds = false;                       // a trunk or a stump, solid for the car
+		bool bPatch = false;                       // a patch of the meadow, metres wide
+		bool bPressed = false;                     // flat under the wreck, or taken out of the view
+		bool bChanged = false;                     // not as it grew: to be put right again
 	};
 
 	/**
@@ -340,9 +344,13 @@ private:
 	void FindRows();
 	void FindPlants(const FVector& From, const FVector& To);
 	void PressPlants();
+	void ClearView();
 	void RaisePlants(bool bForget);
 	double Hidden(const FVector& Eye, const FVector& Seen, const TArray<struct FGlpFence>& Fences) const;
 	FVector ChooseStand(double First, double Final, bool bEnd) const;
+	/** What the replay's camera by the road is there to see: from one moment of the recording to another. The bushes before that are out of the picture (ClearView). */
+	double SeesFrom = 0.0, SeesTo = 0.0;
+	bool bCleared = false;
 	void Record(const glp_state& State, float DeltaSeconds);
 	void GoOn();
 	const FRecord* At(double Time, FRecord& Between) const;

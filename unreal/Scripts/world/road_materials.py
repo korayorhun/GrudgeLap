@@ -33,6 +33,15 @@ def picture(name, kind, limit=0, flip_green=False, stay=False):
     return ue.texture("Road", name, os.path.join(FOLDER, f"{name}.png"), kind, address=unreal.TextureAddress.TA_WRAP, limit=limit, flip_green=flip_green, stay=stay)
 
 
+def cinder():
+    """The shoulder's stones and the noise they lie by. The road's materials read them, and the ground's beside the strip (dress.py ground_material)."""
+    return {
+        "Stones": (ue.texture_array("Road", "T_Road_Stones", [picture(f"T_Road_Stones{k}_Color", "colour", STONE_SIZE) for k in range(LAYERS)], "colour", STONE_SIZE), "colour"),
+        "StonesSurface": (ue.texture_array("Road", "T_Road_StonesSurface", [picture(f"T_Road_Stones{k}_Surface", "linear", STONE_SIZE) for k in range(LAYERS)], "linear", STONE_SIZE), "linear"),
+        "Noise": (picture("T_Road_Noise", "linear"), "linear"),
+    }
+
+
 def textures():
     """Every map as an asset; the sections and the stones' layers as arrays, one sampler each."""
     made = {
@@ -40,9 +49,7 @@ def textures():
         "Data": (ue.texture_array("Road", "T_Road_SectionsData", [picture(f"T_Road_Section{k}_Data", "linear") for k in range(SECTIONS)], "linear"), "linear"),
         "Grain": (picture("T_Road_Grain_Color", "linear", GRAIN_SIZE, stay=True), "linear"),
         "GrainSurface": (picture("T_Road_Grain_Surface", "linear", GRAIN_SIZE, stay=True), "linear"),
-        "Stones": (ue.texture_array("Road", "T_Road_Stones", [picture(f"T_Road_Stones{k}_Color", "colour", STONE_SIZE) for k in range(LAYERS)], "colour", STONE_SIZE), "colour"),
-        "StonesSurface": (ue.texture_array("Road", "T_Road_StonesSurface", [picture(f"T_Road_Stones{k}_Surface", "linear", STONE_SIZE) for k in range(LAYERS)], "linear", STONE_SIZE), "linear"),
-        "Noise": (picture("T_Road_Noise", "linear"), "linear"),
+        **cinder(),
     }
     puddles = eal.load_asset("/Game/GrudgeLap/Textures/Decals/puddles")                    # build_scene.weather_assets, TC_MASKS
     made["Puddles"] = (puddles, "mask") if puddles is not None else made["Noise"]
@@ -97,9 +104,9 @@ def lamplight(m, base, coefficient=0.003):
         "On": night("LampOn", 1400), "Gain": night("RetroGain", 1500), "Wetness": ue.weather(m, "Wetness", -1400, 1600), "Base": base}, {}, x=200, y=900, description="Lamplight")
 
 
-def lit(m, look, **outputs):
-    """finish()'s outputs with the lamps' light sent back."""
-    glow = lamplight(m, (look, "return"))
+def lit(m, look, sent="return", **outputs):
+    """finish()'s outputs with the lamps' light sent back. sent: the look's output that says how much of each colour the lamps find."""
+    glow = lamplight(m, (look, sent))
     if glow is not None:
         outputs["emissive"] = (glow, "return") if glow.get_editor_property("additional_outputs") else glow
     return outputs
@@ -107,7 +114,7 @@ def lit(m, look, **outputs):
 
 def road_material(maps):
     m = ue.new_material("Road", "M_Road", tangent_space_normal=False)
-    inputs = {**surface_inputs(m, maps), "Raining": ue.weather(m, "Rain", -900, 1700)}
+    inputs = {**surface_inputs(m, maps), "Raining": ue.weather(m, "Rain", -900, 1700), "Vertex": scene.linear_vertex_colour(m, -900, 1800)}
     look = ue.custom(m, road_shaders.ROAD_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Shine": 1}, description="Road")
     return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=(look, "Shine")))
 
@@ -115,9 +122,9 @@ def road_material(maps):
 def shoulder_material(maps):
     m = ue.new_material("Road", "M_RoadShoulder", tangent_space_normal=False)
     inputs = {**surface_inputs(m, maps), "Width": ue.scalar(m, "Width", 2.6, -900, 1700)}
-    look = ue.custom(m, road_shaders.SHOULDER_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1}, description="Shoulder")
+    look = ue.custom(m, road_shaders.SHOULDER_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Sent": 3}, description="Shoulder")
     # The sky's blue in a stone's sheen turned the orange pink (build_scene.shoulder_material): a low specular keeps it orange. At 0.2 a low sun's sheen still made beach sand of it (0.92).
-    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.05))
+    return ue.finish(m, usages=("nanite",), **lit(m, look, sent="Sent", base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.05))
 
 
 def pad_material(maps, centre):
@@ -153,7 +160,7 @@ def beads(m, tint, whole):
 
 def paint_material(maps):
     m = ue.new_material("Road", "M_RoadPaint", tangent_space_normal=False)
-    inputs = {**surface_inputs(m, maps), "Edge": ue.scalar(m, "Edge", 0.0, -900, 1700), "Vertex": scene.linear_vertex_colour(m, -900, 1800)}
+    inputs = {**surface_inputs(m, maps), "Edge": ue.scalar(m, "Edge", 0.0, -900, 1700), "Raining": ue.weather(m, "Rain", -900, 1900), "Vertex": scene.linear_vertex_colour(m, -900, 1800)}
     look = ue.custom(m, road_shaders.PAINT_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Whole": 1}, description="Road paint")
     outputs = dict(base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.25)
     glow = beads(m, (look, "return"), (look, "Whole"))

@@ -141,19 +141,25 @@ WATER, OIL = swing(60, 120, -SWAY, SWAY), swing(0, 10, -SWAY, SWAY)
 def dials():
     """All four faces in one picture; returns their Geo in the plate's frame and the scales."""
     d = Picture(car, "dials", 0.320, 0.125, 4096, FACE, 0.20, 0.004)
+
+    def figures(x, values, scale, size, squeeze):
+        """Each figure as far out as its width lets it stand clear of its mark: on one circle the three-digit ones at the side ran into theirs."""
+        for v in values:
+            a, wide = math.radians(float(scale(v))), size * squeeze * (0.87 * len(str(v)) - 0.08)
+            d.figures(x, 0, 0.0400 - 0.5 * (abs(math.sin(a)) * wide + abs(math.cos(a)) * size), (v,), scale, size, ORANGE, "digital", squeeze=squeeze)
     x, R = -APART, 0.0530
     d.ticks(x, 0, 0.0418, R, SPEED(np.arange(0, 321, 20)), 0.00130, ORANGE, 0.9)
     d.ticks(x, 0, 0.0452, R, SPEED(np.arange(10, 311, 20)), 0.00070, "#d8683a", 0.9)
-    d.figures(x, 0, 0.0366, range(0, 321, 20), SPEED, 0.0047, ORANGE, "digital", squeeze=0.76)
-    d.ticks(x, 0, 0.0268, 0.0284, SPEED(np.arange(20, 201, 20) * 1.609344), 0.0005, PALE)
-    d.figures(x, 0, 0.0240, [v * 1.609344 for v in range(20, 201, 20)], SPEED, 0.0019, PALE, "arialbd", by=1 / 1.609344, form="{:.0f}")
-    d.words("km/h", x, -0.0125, 0.0024, ORANGE, "arialbd").words("mph", x, 0.0125, 0.0017, PALE, "arialbd")
+    # In the car every long mark has its figure and a ring of miles lies inside them. Seen from the seat such figures are ten pixels high and the miles four: on the move they ran together and fell to
+    # crumbs. So every second one, larger, and no miles.
+    figures(x, range(0, 321, 40), SPEED, 0.0066, 0.86)
+    d.words("km/h", x, -0.0135, 0.0032, ORANGE, "arialbd")
     x = APART
     d.arc(x, 0, 0.0512, REVS(69), REVS(100) + 0.6, 0.0036, RED)
     d.ticks(x, 0, 0.0418, R, REVS(np.arange(0, 101, 10)), 0.00130, ORANGE, 0.9)
     d.ticks(x, 0, 0.0452, R, REVS(np.arange(5, 100, 10)), 0.00070, "#d8683a", 0.9)
-    d.figures(x, 0, 0.0352, range(0, 101, 10), REVS, 0.0056, ORANGE, "digital", squeeze=0.9)
-    d.words("x100", x, -0.0125, 0.0022, ORANGE, "arialbd").words("r/min", x, -0.0162, 0.0022, ORANGE, "arialbd")
+    figures(x, range(0, 101, 10), REVS, 0.0061, 0.9)
+    d.words("x100", x, -0.0125, 0.0028, ORANGE, "arialbd").words("r/min", x, -0.0168, 0.0028, ORANGE, "arialbd")
     for y, scale, marks, between, sign, unit_ in ((0.0008 + 0.0285, OIL, (0, 5, 10), (2.5, 7.5), "oil", "bar"), (0.0008 - 0.0285, WATER, (60, 90, 120), (75, 105), "temp", "\u00b0C")):
         c = y - 0.0085                                          # the spindle
         d.ticks(0, c, 0.0205, 0.0252, scale(np.array(marks)), 0.0010, ORANGE).ticks(0, c, 0.0218, 0.0252, scale(np.array(between)), 0.0006, ORANGE)

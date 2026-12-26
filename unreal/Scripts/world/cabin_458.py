@@ -20,9 +20,9 @@ car.material("C_Nap", "alcantara", 0.080, fuzz=0.55)                            
 car.material("C_Wheel", "leather_wheel", 0.030)
 car.material("C_Spoke", "carbon", 0.62, rough=0.85)
 car.material("C_Thread", "thread", (0.52, 0.36, 0.20))
-car.material("C_Satin", "metal_satin", (0.250, 0.244, 0.234), rough=1.05, metal=0.85)   # the pods: a metallic paint, satin, darker than the wheel's plate
-car.material("C_Alu", "metal_satin", (0.30, 0.295, 0.29), rough=1.15)         # the wheel's plate and the paddles
-car.material("C_Silver", "metal_satin", (0.55, 0.56, 0.58), rough=0.95)
+car.material("C_Satin", "metal_flake", (0.185, 0.181, 0.176), rough=0.95, metal=0.85, panes=1.0)       # the pods: a dark metallic paint, satin, with a flake one sees
+car.material("C_Alu", "metal_satin", (0.30, 0.295, 0.29), rough=1.15, panes=0.6)       # the wheel's plate and the paddles
+car.material("C_Silver", "metal_satin", (0.55, 0.56, 0.58), rough=0.95, panes=0.8)
 car.material("C_Vent", "plastic_fine", 0.030, rough=0.95, bump=0.35)
 car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Frit", "gloss_black", 0.030, rough=1.6)
@@ -212,7 +212,8 @@ def dash():
     end = keep(on(SKIN, [(0.546, 1.150, 0.142), (0.546, 1.08, 0.146), (0.545, 0.93, 0.158), (0.544, 0.790, 0.146), (0.543, 0.745, 0.100), (0.543, 0.742, 0.074), (0.543, 0.770, 0.056)]))
     seams = [along, end]
     hide = SKIN.lifted(pad(main, 0.0016, 0.012), wave(0.0006, 0.17, 1), *[groove(c, 0.0017, 0.0026) for c in seams])
-    skin_ = panel(hide, main, (), 0.0022, 0.010, 0.022, mat="C_Hide")
+    # A net of a centimetre, not two: between the seam and the edge under it the wide one had room for a single row of tall triangles, which stood there in the light, dark and pale by turns.
+    skin_ = panel(hide, main, (), 0.0022, 0.010, 0.010, mat="C_Hide")
     car.add("Cabin_Dash", carve(skin_, DUCTS), 0.024)
     for i, c in enumerate(seams):
         car.add("Cabin_Dash", carve(sewn(skin_, hide, c, 0.0050, 0.0036, 0.00064, 0.0085, seed=i), DUCTS, 1.0))
@@ -221,6 +222,25 @@ def dash():
     # The demister's slots, seen four degrees over the strip: 12 mm wide they were six tenths of a rendered pixel high, and on the move a row of black dashes.
     slots = [Hole(rect(a, top + 0.028, b, top + 0.054, 0.004), 0.014, 0.0010, "C_Dark") for a, b in ((U * 0.10, U * 0.36), (U * 0.375, U * 0.625), (U * 0.64, U * 0.90))]
     car.add("Cabin_Dash", panel(SKIN.lifted(wave(0.0004, 0.2, 5)), strip_, slots, 0.0015, 0.010, 0.014, mat="C_Trim"), 0.025)
+
+
+def even_shade(bake=car._bake):
+    """The shade under the pad evened along it, a hand's breadth to either side: worked out from a few rays a point it jumped from one to the next."""
+    def evened(made, *how):
+        bake(made, *how)
+        m = made.get("Cabin_Dash")
+        if m is None or "C_Hide" not in m["names"]:
+            return
+        of = np.zeros(len(m["P"]), int)
+        of[m["T"].ravel()] = np.repeat(m["M"], 3)
+        P = m["P"]
+        mine = np.flatnonzero((of == m["names"].index("C_Hide")) & (P[:, 2] > 0.040) & (P[:, 2] < 0.100) & (P[:, 1] < 0.80))
+        q, shade = P[mine] / (0.035, 0.0025, 0.0025), m["O"][mine].copy()
+        for some in np.array_split(np.arange(len(mine)), max(1, len(mine) // 400)):
+            w = np.exp(-((q[some, None] - q) ** 2).sum(-1))
+            m["O"][mine[some]] = w @ shade / w.sum(1)[:, None]
+        log(f"  the pad's lower edge: the shade of {len(mine)} points evened")
+    return evened
 
 
 def band():
@@ -239,13 +259,13 @@ def band():
 
 
 # --- vents, pods --------------------------------------------------------------------------------------------------------------------------------------------------------------
-def cut_vent(outline, vanes=6, angle=0.0, depth=0.046, ring=0.0042, tab=None, uprights=4, tiltv=-14.0, seed=0):
+def cut_vent(outline, vanes=6, angle=0.0, depth=0.046, ring=0.0025, tab=None, uprights=4, tiltv=-14.0, seed=0):
     """An air vent of any (convex) outline, in face coordinates: a bright rim, thin vanes lying at `angle` to the level, upright ones behind, a thumb tab with a bright line, dark behind."""
     rng = np.random.default_rng(seed)
     o = evenly(turnd(outline), 0.004, True)
     inner = offset(o, -ring)
     rim_ = np.c_[evenly(offset(o, -ring * 0.45), 0.004, True), np.zeros(len(evenly(offset(o, -ring * 0.45), 0.004, True)))]
-    parts = [sweep(rim_, box2(ring, 0.0056, 0.0016, 3), up=(0, 0, 1), closed=True, mat="C_Silver")]
+    parts = [sweep(rim_, box2(ring, 0.0056, 0.0010, 3), up=(0, 0, 1), closed=True, mat="C_Silver")]
     z = np.linspace(0.0, -depth, 6)
     parts.append(strip(np.stack([np.c_[inner, np.full(len(inner), k)] for k in z])[:, ::-1], True, mat="C_Dark") + sheet2(inner, mat="C_Dark", z=-depth))
     around = offset(o, -ring * 0.80)                                          # the same wall from outside: what stands in the narrow gap round the rim
@@ -305,15 +325,15 @@ def knurled(r, h, mat="C_Silver", ribs=None):
 
 def middle_pod():
     P_ = MIDDLE
-    o = np.array([(-0.1470, 0.1060), (-0.1390, 0.1210), (-0.0830, 0.1210), (-0.0700, 0.0960), (-0.0480, 0.0360), (-0.0150, 0.0080), (0.0600, 0.0060), (0.1230, 0.0250), (0.1760, -0.0040), (0.1680, -0.0560), (0.1200, -0.1060), (0.0700, -0.1260), (0.0080, -0.1270), (-0.0240, -0.1060), (-0.0540, -0.0760), (-0.1000, -0.0680), (-0.1540, -0.0660), (-0.1560, -0.0380), (-0.1510, 0.0200)])
-    o = turnd(rounded(turnd(o), 0.026))
+    o = np.array([(-0.1470, 0.1060), (-0.1390, 0.1210), (-0.0830, 0.1210), (-0.0700, 0.0960), (-0.0480, 0.0360), (-0.0150, 0.0080), (0.0600, 0.0045), (0.1330, 0.0185), (0.1705, -0.0200), (0.1190, -0.1040), (0.0700, -0.1260), (0.0080, -0.1270), (-0.0240, -0.1060), (-0.0540, -0.0760), (-0.1000, -0.0680), (-0.1540, -0.0660), (-0.1560, -0.0380), (-0.1510, 0.0200)])
+    o = turnd(rounded(turnd(o), [0.026] * 8 + [0.018] * 3 + [0.026] * 7))     # its right end is the small vent with a finger's breadth of trim round it
     v1, v2 = tall(-0.0930, 0.0400), SLANT
     p_ = turnd(rounded(turnd(np.array([(-0.0230, -0.0370), (0.0800, -0.0370), (0.0850, -0.0560), (0.0660, -0.1090), (-0.0030, -0.1110), (-0.0230, -0.0700)])), 0.0100))
     slot = box2(0.0420, 0.0078, 0.0038) + (0.0220, -0.0150)
-    body = slab(o, -0.060, 0.0, 0.0095)
+    body = slab(o, -0.060, 0.0, 0.0060)
     for q, r, deep in ((v1, 0.0035, 0.10), (v2, 0.0035, 0.10), (p_, 0.0012, 0.0022), (slot, 0.0009, 0.010)):
         body = body.cut(slab(q, -deep, 0.05, 0.0002), r)
-    g = body.mesh(0.0034, "C_Satin")
+    g = body.mesh(0.0028, "C_Satin")
     parts = [g, cut_vent(offset(v1, -0.0006), 7, 0.0, tab=2, seed=1).move(-0.0, 0, -0.0016), cut_vent(offset(v2, -0.0006), 6, 27.0, tab=3, uprights=3, seed=2).move(0, 0, -0.0016)]
     parts.append(sheet2(offset(p_, -0.0004), mat="C_Vent", z=-0.0020).split(0.012))
     parts.append(sheet2(offset(slot, 0.0006), mat="C_Dark", z=-0.0088) + lip(p_) + lip(offset(slot, 0.0002), 0.0, 0.0014, 0.0007))
@@ -332,7 +352,7 @@ def middle_pod():
     parts.append(knurled(0.0098, 0.0120).move(0.0600, -0.0790, -0.0020) + text("VOL", 0.0024, "arial", "C_White").move(0.0560, -0.0955, -0.0018))
     for q in ((0.0135, -0.0572 - 0.0012), (0.0390, -0.0835), (0.0135, -0.1085)):
         parts.append(sheet2(circle(0.0010, 3, *q), mat="C_White", z=-0.0018))
-    bend = lambda P: P - np.stack([0 * P[:, 0], 0 * P[:, 0], 1.9 * np.clip(P[:, 0] - 0.055, 0, 1) ** 2 + 1.2 * np.clip(-P[:, 1] - 0.055, 0, 1) ** 2 + 0.9 * np.clip(P[:, 1] - 0.045, 0, 1) ** 2], 1)
+    bend = lambda P: P - np.stack([0 * P[:, 0], 0 * P[:, 0], 1.0 * np.clip(P[:, 0] - 0.055, 0, 1) ** 2 + 1.2 * np.clip(-P[:, 1] - 0.055, 0, 1) ** 2 + 0.9 * np.clip(P[:, 1] - 0.045, 0, 1) ** 2], 1)
     car.add("Cabin_Console", Geo.join(parts).map(bend).at(P_))
 
 
@@ -343,7 +363,7 @@ def left_pod():
     o = turnd(rounded(turnd(o), 0.026))
     v1 = tall(0.0930, 0.0400, -1)
     p_ = turnd(rounded(turnd(np.array([(-0.0220, -0.0480), (0.0580, -0.0480), (0.0640, -0.0660), (0.0560, -0.1050), (0.0060, -0.1100), (-0.0240, -0.0840)])), 0.0100))
-    body = slab(o, -0.060, 0.0, 0.0095).cut(slab(v1, -0.10, 0.05, 0.0002), 0.0035).cut(slab(p_, -0.0022, 0.05, 0.0002), 0.0012)
+    body = slab(o, -0.060, 0.0, 0.0060).cut(slab(v1, -0.10, 0.05, 0.0002), 0.0035).cut(slab(p_, -0.0022, 0.05, 0.0002), 0.0012)
     parts = [body.mesh(0.0039, "C_Satin"), cut_vent(offset(v1, -0.0006), 7, 0.0, tab=2, seed=5).move(0, 0, -0.0016), sheet2(offset(p_, -0.0004), mat="C_Vent", z=-0.0020).split(0.012), lip(p_)]
     row = turnd(rounded(turnd(np.array([(-0.0190, -0.0510), (0.0550, -0.0510), (0.0590, -0.0650), (-0.0190, -0.0650)])), 0.0036))
     for x0, x1, a in ((-0.0300, 0.0177, "MAIN"), (0.0187, 0.0700, "VDA")):
@@ -365,7 +385,7 @@ def right_pod():
     P_ = RIGHT
     o = turnd(rounded(turnd(np.array([(-0.0220, 0.0850), (0.0480, 0.0830), (0.0600, 0.0560), (0.0600, -0.0740), (0.0420, -0.0900), (-0.0600, -0.0900), (-0.0720, -0.0700), (-0.0520, 0.0000), (-0.0340, 0.0600)])), 0.0200))
     v1 = tall(0.0, 0.0, -1)
-    body = slab(o, -0.085, 0.0, 0.0095).cut(slab(v1, -0.10, 0.05, 0.0002), 0.0035)
+    body = slab(o, -0.085, 0.0, 0.0060).cut(slab(v1, -0.10, 0.05, 0.0002), 0.0035)
     parts = [body.mesh(0.0039, "C_Satin"), cut_vent(offset(v1, -0.0006), 7, 0.0, tab=2, seed=6).move(0, 0, -0.0016)]
     parts.append(sheet2(circle(0.0014, 18, -0.0300, -0.0790), mat="C_White", z=0.0001) + ribbon(circle(0.0014, 18, 0.0240, -0.0790), 0.0005, True, mat="C_White").move(0, 0, 0.0001) + block(0.0300, 0.0060, 0.0020, 0.0016, 0.0008, mat="C_Vent").move(-0.003, -0.0790, 0))
     bend = lambda P: P - np.stack([0 * P[:, 0], 0 * P[:, 0], 0.9 * np.clip(P[:, 1] - 0.025, 0, 1) ** 2 + 1.0 * np.clip(-P[:, 1] - 0.05, 0, 1) ** 2], 1)
@@ -885,6 +905,7 @@ if only is None or want("look"):
     car.slice(x=0.0, name="new_0", low=(0.35, -0.35), high=(1.45, 0.55))
     car.slice(x=0.30, name="new_p", low=(0.35, -0.35), high=(1.45, 0.55))
     car.slice(y=0.40, name="new_y", low=(-1.0, -0.50), high=(0.1, 0.60))
+car._bake = even_shade()
 keep_in(car)
 clear_of_arch(car)
 tuck(car)                                                                 # the doors as well: the mirrors' corner plates came through the paint and lay on it as light lines

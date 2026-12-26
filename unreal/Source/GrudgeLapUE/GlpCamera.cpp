@@ -6,6 +6,7 @@ void FGlpCameraRig::Reset()
 {
 	Head = FVector3f::ZeroVector;
 	bChaseSet = false;
+	ChaseSway = 0.f;
 	bFilmSet = false;
 	JoltOffset = JoltVelocity = FVector3f::ZeroVector;
 }
@@ -74,20 +75,34 @@ FGlpShot FGlpCameraRig::Follow(const FTransform& Car, const FVector& Velocity, f
 	// straight back along the car's axis it sat inside the deck for the whole climb).
 	const FVector CarUp = Car.GetUnitAxis(EAxis::Z);
 	const float Tilt = 1.f - FMath::Max(static_cast<float>(CarUp.Z), -1.f);
-	const FVector Target = Local(FVector3f(0.f, 1.62f - CgHeight + 2.2f * Tilt, 6.6f));
+	// Nailed to the car with a lens of 54 degrees at every speed, 130 km/h looked like 50 (0.96). With speed the lens now opens by ten degrees and the eye moves in so that the car keeps its size:
+	// the road's edges run faster past. It falls back a little when the car pulls and closes up when it brakes, and it is aimed into the bend, so that the car drifts to the outside of the picture
+	// and shows the road it turns into. All of that ends where the car leans over in the loop.
+	const float Level = FMath::Clamp(1.f - 2.f * Tilt, 0.f, 1.f);
+	// By the speed over the ground, whichever way the nose points, and with a time of its own: a trunk takes the car's speed in one step, and the picture jumped by a tenth in that frame.
+	const float Wide = FMath::SmoothStep(0.f, 1.f, FMath::Min(static_cast<float>(Velocity.Size()) / 6000.f, 1.f));
+	ChaseOpen = bChaseSet ? ChaseOpen + (Wide - ChaseOpen) * FMath::Clamp(DeltaSeconds * 3.f, 0.f, 1.f) : Wide;
+	const float Open = ChaseOpen;
+	const float Pull = FMath::Clamp(Acceleration.Y * 0.05f, -0.5f, 0.3f) * Level;
+	ChaseSway += (FMath::Clamp(Acceleration.X * 0.085f, -0.95f, 0.95f) * Level - ChaseSway) * FMath::Clamp(DeltaSeconds * 2.6f, 0.f, 1.f);
+	const FVector Target = Local(FVector3f(0.f, 1.62f - CgHeight + 2.2f * Tilt, 6.6f - 0.95f * Open * Level + Pull));
 	// Carried along with nine tenths of the car's speed first (three quarters until 0.92), as the film view's eye is: left to the spring alone it hung back a sixth of a second of travel, 5 m more at
 	// 118 km/h and 9 m at 200, and the faster one drove, the smaller the car was (0.91). The tenth that is left still lets it pull away a little.
 	ChaseEye = bChaseSet ? FMath::Lerp(ChaseEye + Velocity * (0.9 * DeltaSeconds), Target, FMath::Clamp(DeltaSeconds * 6.f, 0.f, 1.f)) : Target;
 	bChaseSet = true;
-	const FVector Focus = Local(FVector3f(0.f, 0.7f - CgHeight, -2.f));
+	const FVector Focus = Local(FVector3f(ChaseSway, 0.7f - CgHeight, -2.f));
+	// The road's roughness comes through to a camera that is carried after a car: a centimetre at speed, as smooth noise of some eight swings a second, more on grass.
+	VibrationTime += DeltaSeconds;
+	const float Tremble = (0.9f * SpeedFactor + 3.5f * Roughness * FMath::Clamp(SpeedMps / 15.f, 0.f, 1.f)) * Level;   // cm
+	const FVector Shaken = Car.TransformVector(FVector(FMath::PerlinNoise1D(VibrationTime * 8.f), 0.0, 1.4 * FMath::PerlinNoise1D(VibrationTime * 8.f + 57.f)) * Tremble);
 	// A knock jolts the chase eye too, two and a half times as far. Over a crest the eye stays 0.9 m over the ground
 	// (CameraRig's rule), where it used to dip into the hill behind the car.
-	const FVector Chase = OverGround(ChaseEye + Car.TransformVector(GlpSpace::GodotLocalToUnreal(JoltOffset.X * 2.5, JoltOffset.Y * 2.5, JoltOffset.Z * 2.5)), 90.0);
+	const FVector Chase = OverGround(ChaseEye + Shaken + Car.TransformVector(GlpSpace::GodotLocalToUnreal(JoltOffset.X * 2.5, JoltOffset.Y * 2.5, JoltOffset.Z * 2.5)), 90.0);
 	// The car's own up is the view's up once the road tilts past 50 degrees (the loop).
 	const FVector ViewUp = CarUp.Z < 0.64 ? CarUp : FVector::UpVector;
 	Shot.Location = Chase;
 	Shot.Rotation = FRotationMatrix::MakeFromXZ(Focus - Chase, ViewUp).ToQuat();
-	Shot.HorizontalFov = GlpSpace::HorizontalFov(54.f);
+	Shot.HorizontalFov = GlpSpace::HorizontalFov(54.f + 10.f * Open * Level);
 	return Shot;
 }
 

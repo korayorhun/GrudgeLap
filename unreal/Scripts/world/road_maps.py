@@ -38,7 +38,7 @@ LANE = 2.72
 # Linear albedos.
 ASPHALT = np.array([0.206, 0.189, 0.166], np.float32)          # sun-bleached, a little warm
 BITUMEN = np.array([0.030, 0.028, 0.026], np.float32)          # what a fresh break or a deep crack shows
-TAR = np.array([0.046, 0.044, 0.042], np.float32)              # old crack sealant under road dust
+TAR = np.array([0.122, 0.115, 0.105], np.float32)              # old crack sealant, greyed by dust and wheels: about two thirds of the road's own tone, as in photographs of the valley's roads. Asphalt() in road_shaders.py mixes the same tone close to the eye
 DUST = srgb(158, 134, 110)                                       # what blows off the shoulder and the land
 SOIL = srgb(104, 82, 62)
 VERGE = np.array([0.150, 0.070, 0.036], np.float32)             # the shoulder's packed cinder next to the asphalt, dust and all
@@ -136,6 +136,7 @@ class Section:
         # The mended places and the broken lip have a generator each, for the same reason.
         self.mends = np.random.default_rng((1989_00 + k, 95))
         self.lip = np.random.default_rng((1989_00 + k, 96))
+        self.wand = np.random.default_rng((1989_00 + k, 97))                             # where the sealing hand skipped a stretch
         self.scan = scan
         self.grain, self.tone, self.warm = ground(rng, scan)
         self.resist = np.clip(self.grain, 0.4, 1.8) + 0.25 * noise(rng, (H, W), 2.2)       # bright stones hold, the dark mortar gives
@@ -175,7 +176,8 @@ class Section:
 
     def pour(self, ys, xs, width_m, wobble=0.004, skip=0.0, blobs=True, hold=None, onto=None):
         """Sealant over a crack: a hand follows it, smoother than it runs, 3 to 8 cm wide, with a blob where the wand
-        stopped and now and then a stretch missed. hold: rows' share of the crack that is sealed whatever chance says.
+        stopped and now and then a stretch of some metres missed. Between two gaps the band keeps its width and it stops blunt: thinning out to a point it was a brush stroke, and gaps
+        a pace apart left loose dabs. hold: rows' share of the crack that is sealed whatever chance says.
         onto: the fields it is laid on, the tar unless told otherwise."""
         rng, n = self.rng, len(ys)
         if n < 8:
@@ -183,27 +185,32 @@ class Section:
         hand = metres(0.07)
         sy, sx = smooth_line(ys, hand) + metres(wobble) * noise1(rng, n, metres(0.6), 2), smooth_line(xs, hand) + metres(wobble) * noise1(rng, n, metres(0.6), 2)
         half = 0.5 * width_m * np.exp(0.17 * noise1(rng, n, metres(0.5), 3)) + 0.0022 * noise1(rng, n, metres(0.03), 3, 0.8)
-        gate = np.ones(n, np.float32)
+        gate = once = np.ones(n, np.float32)
+        fields = (self.tar,) if onto is None else onto
         if skip > 0.0:
             hole = noise1(rng, n, metres(1.6), 2)
-            gate = smoothstep(0.0, 0.10, np.quantile(hole, 1.0 - skip) - hole)
+            missed = noise1(self.wand, n, metres(6.0), 2)
+            once, gate = smoothstep(0.0, 0.10, np.quantile(hole, 1.0 - skip) - hole), smoothstep(0.0, 0.02, np.quantile(missed, 1.0 - skip) - missed)
             if hold is not None:
-                gate = np.maximum(gate, hold)
-        half = half * gate
-        keep = half > 0.006
-        fields = (self.tar,) if onto is None else onto
+                once, gate = np.maximum(once, hold), np.maximum(gate, hold)
+        if blobs:
+            # Lays nothing. The first generator once drew here for both ends of every gap it had chosen itself, and all that is laid after this hangs on its order.
+            for _ in range(int(np.count_nonzero(np.diff(np.concatenate(([0], (half * once > 0.006).astype(np.int8), [0])))))):
+                if rng.random() < 0.6:
+                    rng.uniform(1.05, 1.5, len(fields))
+        keep = (gate > 0.02) & (half > 0.006)
+        half = half * (0.75 + 0.25 * gate)
         for field in fields:
             stamp_max(field, sy[keep], sx[keep], half[keep], PX, floor=-TAR_REACH)
         if blobs:
             for i in np.flatnonzero(np.diff(np.concatenate(([0], keep.astype(np.int8), [0]))) != 0):
                 i = min(max(int(i), 0), n - 1)
-                if rng.random() < 0.6:
-                    for field in fields:
-                        stamp_max(field, sy[i:i + 1], sx[i:i + 1], np.array([0.5 * width_m * rng.uniform(1.05, 1.5)]), PX, floor=-TAR_REACH)
+                for field in fields if self.wand.random() < 0.6 else ():
+                    stamp_max(field, sy[i:i + 1], sx[i:i + 1], np.array([0.5 * width_m * self.wand.uniform(1.0, 1.25)]), PX, floor=-TAR_REACH)
 
     def seal_joint(self, ys, xs, hold):
-        """The centre joint's sealant, poured before the lines were painted: a matt, dark grey band of 40 to 60 mm in runs of some ten metres, broken off now and then. It does not end in a blob but
-        thins out over a metre or two into the open joint. hold: 1 at the section's ends, where every section has the same band."""
+        """The centre joint's sealant, poured before the lines were painted: a matt, dark grey band of 40 to 60 mm in runs of some ten metres, broken off now and then, blunt, into the open
+        joint. hold: 1 at the section's ends, where every section has the same band."""
         rng, n = self.own, len(ys)
         free = 1.0 - hold
         hand = metres(0.10)
@@ -211,8 +218,9 @@ class Section:
         half = 0.0245 * np.exp(free * (0.17 * noise1(rng, n, metres(1.1), 3) + 0.10 * noise1(rng, n, metres(0.12), 3))) + 0.0030 * noise1(rng, n, metres(0.03), 3, 0.8)
         lost = noise1(rng, n, metres(9.0), 2)
         bare = float(rng.uniform(0.12, 0.34))
-        half = half * np.maximum(smoothstep(0.0, 0.45, np.quantile(lost, 1.0 - bare) - lost), hold)
-        keep = half > 0.004
+        gate = np.maximum(smoothstep(0.0, 0.03, np.quantile(lost, 1.0 - bare) - lost), hold)
+        half = half * (0.7 + 0.3 * gate)
+        keep = (gate > 0.02) & (half > 0.004)
         for field in (self.tar, self.old_tar):
             stamp_max(field, sy[keep], sx[keep], half[keep], PX, floor=-TAR_REACH)
 
@@ -358,8 +366,8 @@ class Section:
 
     def patch(self, x, v, across, along, tone, cut):
         """A place mended with another asphalt. cut: a field sawn out and filled, its rim ragged by two or three centimetres, its joint a smear of sealant and a hairline that come and go; otherwise
-        a hole shovelled full and rolled by the traffic, a lump without a straight side. Nothing may stand there as a drawn frame, and a flat, even tone reads as a shadow with nothing to cast it: the
-        filling is dark in one part and polished in another, and where the wheels run they have worn it towards the road's own tone."""
+        a hole shovelled full and rolled by the traffic, a lump without a straight side. Nothing may stand there as a drawn frame. What tells it from a shadow is its edge, dark with binder nearly
+        all the way round, and another, finer stone in one tone inside: with a tone that drifted and a rim here and there it was a cloud on the road (0.95)."""
         rng = self.mends
         turn = math.radians(rng.normal(0, 2.0) if cut else rng.uniform(-30, 30))
         r0, r1 = int(max(metres(v - along / 2 - 0.6), 0)), int(min(metres(v + along / 2 + 0.6), H))
@@ -381,16 +389,16 @@ class Section:
             field[view] = lerp(field[view], np.float32(rest), inside)
         # its own stones: evener than the road's in a rolled field, coarser and more open in what was shovelled in
         grain, _, warm, _ = self.scan.lay(rng, *shape)
-        self.grain[view] = lerp(self.grain[view], np.clip(1.0 + (0.8 if cut else 1.6) * (grain - 1.0), 0.2, 3.0), inside)
+        self.grain[view] = lerp(self.grain[view], np.clip(1.0 + (0.5 if cut else 1.3) * (grain - 1.0), 0.2, 3.0), inside)
         self.warm[view] = lerp(self.warm[view], 1.0 + 0.5 * (warm - 1.0) + rng.uniform(0.0, 0.10), inside)            # a trace browner than the bleached road, never bluer: dark and blue is a shadow
         broad, close = np.clip(fbm(rng, shape, metres(0.9), 2), -2.0, 2.0), np.clip(fbm(rng, shape, metres(0.085), 3, 0.8), -2.0, 2.0)
-        filling = tone * (1.0 + 0.055 * broad + (0.07 if cut else 0.12) * close)
+        filling = tone * (1.0 + 0.020 * broad + (0.05 if cut else 0.09) * close)
         wheel = np.clip(sum(np.exp(-((np.abs(x_m[c0:c1]) - w) / 0.27) ** 2) for w in WHEELS), 0, 1)[None, :]
-        polish = 0.60 * wheel * smoothstep(-1.4, 0.6, noise(rng, shape, (metres(1.8), metres(0.35))) + 0.5 * close)
+        polish = 0.25 * wheel * smoothstep(-1.4, 0.6, noise(rng, shape, (metres(1.8), metres(0.35))) + 0.5 * close)
         filling = lerp(filling, 1.02 + 0.05 * close, polish)
         self.shade[view] = lerp(self.shade[view], filling, inside)
-        # the binder that ran over the rim, here and there
-        self.shade[view] *= 1.0 - 0.24 * np.exp(-((d - 0.012) / 0.045) ** 2) * smoothstep(0.0, 1.2, noise(rng, shape, metres(0.7)))
+        # the binder that ran over the rim, nearly all the way round
+        self.shade[view] *= 1.0 - 0.26 * np.exp(-((d - 0.006) / 0.030) ** 2) * smoothstep(-1.2, 0.2, noise(rng, shape, metres(0.7)))
         self.new[view] = np.maximum(self.new[view], inside)
         self.level[view] = lerp(self.level[view], 3.0 * smoothstep(0.0, 0.10, d) - 1.0 + 1.0 * noise(rng, shape, metres(0.8)), inside)
         if cut:
@@ -467,6 +475,7 @@ class Section:
         rng = self.rng
         # the joint between the two lanes' paving, nearly straight beside the line: open a finger's breadth, most of its length sealed
         ys, xs = self.along(rng.choice((-1, 1)) * 0.10, 0, 88, wander=0.03, cell=9.0, to=0.0)
+        xs = lerp(xs, smooth_line(xs, metres(2.2)), 0.72)                                 # the edge of a paver's mat: it does not wind from stone to stone as a crack does
         self.joint = (xs * PX - HALF).astype(np.float32)
         hold = 1.0 - ends(1.5)[:, 0][ys.astype(int)]
         self.draw(ys, xs, 8.0, (False, False))
@@ -513,6 +522,7 @@ class Section:
             v0 = rng.uniform(4, 70)
             v1 = min(v0 + rng.uniform(3, 16), 84)
             ys, xs = self.along(side * (wheel + rng.normal(0, 0.25)), v0, v1, 0.07)
+            xs = lerp(xs, smooth_line(xs, metres(1.2)), 0.55)                              # a wheel's crack runs with the wheel; its bends of a pace or two were the line of a pen
             self.draw(ys, xs, rng.uniform(2, 5))
             if rng.random() < 0.45:
                 self.pour(ys, xs, rng.uniform(0.035, 0.06), skip=0.15)
@@ -672,7 +682,7 @@ class Section:
             base = lerp(base, (BITUMEN * 2.2 + 0.25 * SOIL) * np.clip(grain, 0.5, 2.0)[..., None], (bare * 0.85)[..., None])
             dusty = np.clip(0.28 + 0.16 * here["dusty_a"] + 0.30 * np.clip(wheel, 0, 1) + 0.10 * here["dusty_b"], 0.0, 0.8)
             tar = TAR[None, None, :] * (0.92 + 0.10 * here["tar"])[..., None]
-            tar = lerp(tar, base * 0.62, (dusty * 0.45)[..., None]) + DUST[None, None, :] * (0.05 * dusty)[..., None]
+            tar = lerp(tar * np.clip(grain, 0.6, 1.6)[..., None] ** 0.22, base * 0.62, (dusty * 0.45)[..., None]) + DUST[None, None, :] * (0.05 * dusty)[..., None]      # thin: the stones' tops stand through it
             base = lerp(base, tar, cover_tar[..., None])
             loose = DUST[None, None, :] * (np.clip(grain, 0.45, 1.9) ** 0.8)[..., None]
             broken = lerp(VERGE, SOIL, 0.35 * smoothstep(-0.2, 1.0, here["soil"])[..., None]) * np.clip(grain, 0.4, 2.0)[..., None]

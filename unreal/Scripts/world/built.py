@@ -103,7 +103,9 @@ def master(kind):
             outputs["specular"] = ue.custom(m, f"return {how['specular']} * lerp(0.1, 1.0, smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z)));", {}, {}, x=-400, y=700, size=1,
                                             description="Film")
         if how.get("glow"):
-            outputs["emissive"] = ue.vector(m, "Glow", (0.0, 0.0, 0.0, 0.0), -400, 900)
+            # Its own light by day; at night, when the picture is a thousand times as open, no more than one and a half times white: a signal's lens was a burnt ball of light wider than its housing (0.96).
+            outputs["emissive"] = ue.custom(m, "float X = dot(Glow, float3(0.2126, 0.7152, 0.0722)) * Exposure;\nreturn Glow * 1.5 / (1.5 + X);", {
+                "Glow": ue.vector(m, "Glow", (0.0, 0.0, 0.0, 0.0), -900, 900), "Exposure": scene.node(m, unreal.MaterialExpressionEyeAdaptation, -900, 1050)}, {}, x=-400, y=900, description="Glow")
         if how.get("wire"):
             m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
             m.set_editor_property("opacity_mask_clip_value", 0.5)
@@ -125,7 +127,8 @@ return 0.5 + 2.0 * Radius / pixel - lerp(1.3, 1.9, InterleavedGradientNoise(Para
 
 def line():
     """A power line's conductor: drawn a pixel wide where it is thinner, and as much paler by its opacity (0.93). With holes in its mask it stood before the sky as a beaded rope and before the woods
-    as a pale one, six to twenty times too strong: no opaque line is right before both."""
+    as a pale one, six to twenty times too strong: no opaque line is right before both. Old aluminium is dark (0.96): as pale as new metal three wires were one strip of tape before the hills and
+    gone before the sky, the reverse of every photograph."""
     if "line" not in _masters:
         # Out of the front layer of the translucent things, which gets traced reflections of its own: one line in the picture would set off that whole pass.
         # It writes its motion and depth, down to the faintest pixel (the clip value): without them the upscaler took the wires' past from where the sky behind them had been, and in every bend each wire broke up into
@@ -139,7 +142,7 @@ def line():
         share = ue.custom(m, "float o = dot(normalize(Away), Outward.xyz); return Share * (o > 0.0 ? 0.78 * saturate((o - 0.45) / 0.55) : 1.0);", {
             "Away": scene.node(m, unreal.MaterialExpressionWorldPosition, -900, 2800, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS),
             "Outward": outward, "Share": (wide(m, 2400), "Share")}, {}, x=-200, y=2400, size=1, description="Behind the grating")
-        _masters["line"] = ue.finish(m, usages=("instances",), base=ue.vector(m, "Tint", (0.30, 0.305, 0.31, 1.0), -400, 0), roughness=0.6, specular=0.3,
+        _masters["line"] = ue.finish(m, usages=("instances",), base=ue.vector(m, "Tint", (0.095, 0.095, 0.10, 1.0), -400, 0), roughness=0.6, specular=0.3,
                                      offset=(wide(m, 2000), "return"), opacity=share)
     return _masters["line"]
 

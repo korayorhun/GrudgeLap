@@ -16,7 +16,7 @@ lap races you on every lap after. The track follows the original's plan: the sta
 fork on its crest, a speed route that sweeps round the east side and passes under the open drawbridge, a stunt route
 that jumps the speed route on that drawbridge, runs the loop and the banked 180 and crosses over itself. The scenery
 is the one you remember, and since 0.90 it stands in the real Jackson Hole: the Teton range at its true distance and
-height, from elevation models and the colours a satellite measured, a photographed sky for every hour and weather, and
+height, from elevation models and the colours a satellite measured, photographed skies for every hour and weather, and
 a valley of three quarters of a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
 signs that tip over when you clip them, ranch fences, gates and letter boxes that break when you drive through them, and a level crossing where a train really does come through; by day, at
 sunrise, at dusk or at night, dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials

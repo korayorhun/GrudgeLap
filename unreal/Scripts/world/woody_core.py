@@ -18,13 +18,13 @@ except ImportError:
 
 # Growth parameters: name -> place in the vector the compiled code gets.
 NAMES = ("L0 alpha lam0 lam1 nlead nlat ang angv phyl xi eta0 eta1 noise0 noise1 hmax hpow kext h shed grace pbud acro sag "
-         "leafarea gexp r0 pdie keep vigsd latfirst sky_low south widthlim shedexp minq angup etalow zlow leanx leany spurs capdecay lump lumpk stand standp lumpz oval").split()
+         "leafarea gexp r0 pdie keep vigsd latfirst sky_low south widthlim shedexp minq angup etalow zlow leanx leany spurs capdecay lump lumpk stand standp lumpz oval free").split()
 IX = {n: i for i, n in enumerate(NAMES)}
 (L0, ALPHA, LAM0, LAM1, NLEAD, NLAT, ANG, ANGV, PHYL, XI, ETA0, ETA1, NOISE0, NOISE1, HMAX, HPOW, KEXT, HV, SHED, GRACE, PBUD, ACRO, SAG,
- LEAFAREA, GEXP, R0, PDIE, KEEP, VIGSD, LATFIRST, SKYLOW, SOUTH, WIDTHLIM, SHEDEXP, MINQ, ANGUP, ETALOW, ZLOW, LEANX, LEANY, SPURS, CAPDECAY, LUMP, LUMPK, STAND, STANDP, LUMPZ, OVAL) = range(len(NAMES))
+ LEAFAREA, GEXP, R0, PDIE, KEEP, VIGSD, LATFIRST, SKYLOW, SOUTH, WIDTHLIM, SHEDEXP, MINQ, ANGUP, ETALOW, ZLOW, LEANX, LEANY, SPURS, CAPDECAY, LUMP, LUMPK, STAND, STANDP, LUMPZ, OVAL, FREE) = range(len(NAMES))
 DEFAULTS = dict(L0=0.1, alpha=4.0, lam0=0.6, lam1=0.5, nlead=6, nlat=5, ang=55, angv=10, phyl=137.5, xi=0.25, eta0=0.25, eta1=0.05, noise0=0.06, noise1=0.12,
                 hmax=14, hpow=4, kext=0.6, h=0.4, shed=0.12, grace=3, pbud=0.85, acro=1.0, sag=0.0, leafarea=0.008, gexp=2.3, r0=0.0015, pdie=0.15, keep=5, vigsd=0.15,
-                latfirst=1.0, sky_low=1.0, south=0.25, widthlim=1e9, shedexp=1.0, minq=0.0, angup=0.0, etalow=0.0, zlow=0.0, leanx=0.0, leany=0.0, spurs=6, capdecay=0.0, lump=0.0, lumpk=1.0, stand=0.0, standp=1.5, lumpz=0.0, oval=0.0)
+                latfirst=1.0, sky_low=1.0, south=0.25, widthlim=1e9, shedexp=1.0, minq=0.0, angup=0.0, etalow=0.0, zlow=0.0, leanx=0.0, leany=0.0, spurs=6, capdecay=0.0, lump=0.0, lumpk=1.0, stand=0.0, standp=1.5, lumpz=0.0, oval=0.0, free=0.0)
 
 
 def params(**k):
@@ -65,7 +65,8 @@ def _rot(vx, vy, vz, ax, ay, az, ang):
 def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events, lobes):
     """nbr: neighbours' crowns (x, y, crown radius, final height, crown base share, leaf density, growth time).
     events: (year, share of the crown lost, 1 = keep the dead part).
-    lobes: the masses a crown rounds itself into (centre x, y, z, half width, half height); where there are any, they together are its outline, in place of hmax, widthlim and lumps."""
+    lobes: the masses a crown rounds itself into (centre x, y, z, half width, half height); where there are any, they together are its outline, in place of hmax, widthlim and lumps;
+    with FREE the stem itself keeps to hmax, passes through the room between them and does not bend."""
     np.random.seed(seed)
     pos = np.zeros((cap, 3)); di = np.zeros((cap, 3)); uu = np.zeros((cap, 3)); ln = np.zeros(cap)
     par = np.full(cap, -1, np.int32); cont = np.full(cap, -1, np.int32); lat = np.full(cap, -1, np.int32)
@@ -156,9 +157,11 @@ def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events, lobes
                 up = 1 - min(1.0, max(0.0, pos[i, 2] / (P[HMAX] * lu))) ** P[HPOW]
                 an = math.atan2(pos[i, 1], pos[i, 0]); zz = min(1.0, max(0.0, pos[i, 2] / P[HMAX])); wl = 1 + 0.7 * P[LUMP] * (math.sin(3 * an + lp[4]) + 0.5 * math.sin(5 * an + lp[5])) + P[LUMPZ] * (math.sin(k1 * pos[i, 2] / 1.5 + 2 * an + lp[0]) + 0.6 * math.sin(k1 * pos[i, 2] / 0.8 - 3 * an + lp[1])); rr = math.sqrt(pos[i, 0] ** 2 + pos[i, 1] ** 2) / (P[WIDTHLIM] * max(0.3, wl) * (1 - P[OVAL] * (1 - math.sin(math.pi * zz ** 0.85))))
                 if rr > 1: up *= math.exp(-6 * (rr - 1))
-                if lobes.shape[0] > 0:
-                    e2 = 1.0
+                if lobes.shape[0] > 0 and P[FREE] > 0 and order[i] + side == 0: up = 1 - min(1.0, max(0.0, pos[i, 2] / P[HMAX])) ** P[HPOW]
+                elif lobes.shape[0] > 0:
+                    e2 = 1.0 if P[FREE] == 0 else 9.0
                     for k in range(lobes.shape[0]): e2 = min(e2, ((pos[i, 0] - lobes[k, 0]) ** 2 + (pos[i, 1] - lobes[k, 1]) ** 2) / lobes[k, 3] ** 2 + ((pos[i, 2] - lobes[k, 2]) / lobes[k, 4]) ** 2)
+                    if P[FREE] > 0: e2 /= max(0.3, wl) ** 2      # the masses' own borders are ragged
                     up = 1 - e2 ** (0.5 * P[HPOW])
                     if order[i] + side > 0: up *= min(1.0, max(0.0, (pos[i, 2] - 0.3) / 0.6))      # a low branch turns aside before the ground
                 g *= max(up, 0.0)
@@ -249,7 +252,7 @@ def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events, lobes
                 if p < 0: q4[i, 0] = 1; q4[i, 1] = 0; q4[i, 2] = 0; q4[i, 3] = 0; continue
                 w = q4[p, 0]; x = q4[p, 1]; y = q4[p, 2]; z = q4[p, 3]
                 lx = com[i, 0] / mass[i] - pos[p, 0]; ly = com[i, 1] / mass[i] - pos[p, 1]; arm = math.sqrt(lx * lx + ly * ly)
-                if arm > 1e-6:
+                if arm > 1e-6 and not (P[FREE] > 0 and order[i] == 0):      # a stem that has not branched yet is thin as a whip and would lie down
                     a = min(0.04, P[SAG] * 1e-9 * mass[i] * arm * ln[i] / rad[i] ** 4)
                     # turn from horizontal lever towards down: axis = lever x down
                     ax = -ly / arm; ay = lx / arm; s = math.sin(a / 2); cw = math.cos(a / 2); bx = ax * s; by = ay * s
@@ -564,6 +567,8 @@ SHAPES = {
     "wedge4": (((0, 0), (0.55, -0.55), (0.55, 0.55), (0.93, -1), (0.93, 1), (1.0, 0.0)), ((0, 2, 1), (1, 2, 4), (1, 4, 3), (3, 4, 5))),
     "lance": (((0, 0), (0.28, -0.92), (0.28, 0.92), (0.66, -0.72), (0.66, 0.72), (1, 0)), ((0, 5, 1), (1, 5, 3), (0, 2, 5), (2, 4, 5))),
     "lance2": (((0, 0), (0.38, -1), (0.38, 1), (1, 0)), ((0, 3, 1), (0, 2, 3))),
+    "lance3": (((0, 0), (0.30, -1), (0.37, 0.95), (0.71, -0.56), (1, 0)), ((0, 4, 1), (1, 4, 3), (0, 2, 4))),
+    "disc": (((0, 0), (0.30, -0.92), (0.30, 0.92), (0.80, -0.72), (0.84, 0.66), (1, 0)), ((0, 5, 1), (1, 5, 3), (0, 2, 5), (2, 4, 5))),
     "round": (((0, 0), (0.10, -0.62), (0.10, 0.62), (0.42, -1), (0.42, 1), (0.78, -0.62), (0.78, 0.62), (1, 0)), ((0, 7, 1), (1, 7, 3), (3, 7, 5), (0, 2, 7), (2, 4, 7), (4, 6, 7))),
     "needle": (((0, -1), (0, 1), (0.6, 1), (1, 0)), ((0, 1, 2), (0, 2, 3))),
     "linear": (((0, -0.55), (0, 0.55), (0.5, -1), (0.5, 1), (1, 0)), ((0, 1, 3), (0, 3, 2), (2, 3, 4))),

@@ -94,7 +94,8 @@ float whole = Alpha * saturate((Behind - Depth) / Soft) * saturate((Depth - 45.0
 whole *= Fine.z > 0.0 ? smoothstep(0.0, 0.08, from_foot.y - 0.07 * (1.0 - torn)) : 1.0;
 Cover = saturate(left * whole);
 // Film before a flame: it gives way first (by night the light is a thousand times too strong), then its layers fill up one after the other, the red one first: that is why a flame's middle is
-// yellow on a photograph and its edges red, where the engine's own curve would bleach both to peach. Each layer sees a little of its neighbour's light. Sun.a: the picture's white.
+// yellow on a photograph and its edges red, where the engine's own curve would bleach both to peach. Each layer sees a little of its neighbour's light, more of it in a picture taken by the sun
+// (Sun is next to nothing at night): there a petrol fire is yellow-orange, its green four tenths of its red. Sun.a: the picture's white.
 // A flame thinner than the daylight behind it is not seen at all: without that step every rim laid a violet veil over the blue sky and a pink one over the clouds.
 float3 seen = glow / Sun.a;
 float most = max(seen.r, max(seen.g, seen.b)), faint = most * most;
@@ -104,8 +105,10 @@ most = max(seen.r, max(seen.g, seen.b));
 seen *= pow(max(most, 1e-4), 0.3 * Fine.z);
 most = max(seen.r, max(seen.g, seen.b));
 seen *= most > 1e-3 ? log(1.0 + most) / most : 1.0;
-seen = float3(seen.r, seen.g + 0.02 * seen.r, seen.b + 0.05 * seen.g);
+seen = float3(seen.r, seen.g + (0.02 + 0.09 * saturate(Sun.r / Sun.a)) * seen.r, seen.b + 0.05 * seen.g);
 glow = 1.3 * Sun.a * (1.0 - exp(-seen / 1.3));
+// Hot soot shines, it is not lit: with the sun and the sky on it as well the petrol's orange was salmon by day. The dark places between the tongues keep that light, or they are a leopard's spots.
+light *= Fine.z > 0.0 ? 1.0 - 0.92 * saturate(3.5 * most) : 1.0;
 return (light + glow) * whole;"""
 
 HURT_HLSL = """// What a blow leaves of the paint (GlpDamage writes the car's vertex colours: red how sharply the sheet is creased, green whether something scraped it, blue soot, alpha how far the

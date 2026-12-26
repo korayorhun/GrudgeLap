@@ -19,7 +19,9 @@ float wet = Wetness * (1.0 - snow);
 // The satellite looks down on lit crowns and into sunlit brush. From the valley the slopes' plants stand one behind the other, hide the pale ground between them and show their shade: in
 // photographs the flanks under the rock are one dark mass. So a slope is wood where its surroundings are green, not texel by texel, which left pale blotches in it.
 float2 green = float2(Near.g, Wide.g) - 0.5 * float2(Near.r + Near.b, Wide.r + Wide.b);
-float2 plants = saturate(GREEN * green / max(float2(Near.g, Wide.g), 0.001));
+// The Tetons stand to the game's +x. The hills across the valley are half wood, half open sage and pasture: by day only what is wood is dark there (0.96: all of it had become navy cloth).
+float dense = max(smoothstep(1000.0, 5000.0, Position.x * 0.01), 1.0 - day);
+float2 plants = saturate(lerp(GREEN_HILLS, GREEN, dense) * green / max(float2(Near.g, Wide.g), 0.001));
 float wood = max(Vertex.g, max(plants.x, plants.y));
 // The air before the range and the film's shoulder take more than half of the rock's contrast: at its true albedo it stood there as pale marble. A camera shows grey granite split by nearly
 // black cracks. The picture's own detail is therefore raised, what is darker than its surroundings more than what is lighter; its broad patches are raised less in the rock and evened out in the woods.
@@ -28,14 +30,22 @@ float3 grey = max(float3(dot(Colour, LIGHT), dot(Near, LIGHT), dot(Wide, LIGHT))
 float fine = log2(grey.x / grey.y);
 float broad = log2(grey.y / grey.z);
 float crack = fine > 0.0 ? FINE_LIGHT * fine : fine;
-float detail = lerp(FINE_ROCK * crack + BROAD_ROCK * (broad > 0.0 ? FINE_LIGHT * broad : broad), FINE_WOOD * crack - BROAD_WOOD * broad, wood);
+// The picture was taken from above: on a slope its blots are squeezed into level strokes, and no wood has those. A wood on a slope is upright: crowns 60 m high and a four-hundredth of the
+// distance wide, 25 m at ten kilometres. By the bearing alone: times the distance, the pattern ran along that too, and on slopes seen flat, on every side but due east, it was level strokes again.
+float2 stand = float2(atan2(Position.y, Position.x) * 400.0, Position.z * 0.01 / 60.0);
+float2 cell = floor(stand);
+float2 into = stand - cell;
+into = into * into * (3.0 - 2.0 * into);
+#define TREES(at) frac(sin(dot(at, float2(127.1, 311.7))) * 43758.5453)
+float trees = lerp(lerp(TREES(cell), TREES(cell + float2(1.0, 0.0)), into.x), lerp(TREES(cell + float2(0.0, 1.0)), TREES(cell + float2(1.0, 1.0)), into.x), into.y) - 0.5;
+float detail = UPRIGHT * day * trees * wood + lerp(FINE_ROCK * crack + BROAD_ROCK * (broad > 0.0 ? FINE_LIGHT * broad : broad), FINE_WOOD * crack - BROAD_WOOD * broad, wood);
 // A cleft lies in its own shade at noon, and that shade is finer than the mesh: what sees little of the sky is darker.
 float cleft = pow(min(Vertex.r / 0.5, 1.3), lerp(CLEFT_ROCK, CLEFT_WOOD, wood));
 // Nothing of this for the snow and for the flats below, which keep their colour.
 float high = smoothstep(30.0, 140.0, Position.z * 0.01);
 float slope = high * (1.0 - snow);
 // The satellite's red of a wood is the dry ground between the trees; the trees seen from the side have less of it.
-float3 seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(float3(ROCK, ROCK, ROCK), WOOD * float3(WOOD_RED, 1.0, 1.0), wood);
+float3 seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(float3(ROCK, ROCK, ROCK), lerp(WOOD_HILLS, WOOD, dense) * float3(WOOD_RED, 1.0, 1.0), wood);
 Occlusion = Vertex.r;
 Roughness = lerp(lerp(0.92, 0.62, snow), 0.55, wet * 0.6);
 // A wood keeps light between its trees; its crowns have no sheen.
@@ -44,8 +54,9 @@ return Colour * lerp(float3(1.0, 1.0, 1.0), seen, slope) * lerp(1.0, HAZE, high)
 # How strongly, worked out on the processor against photographs from the valley (Grand Teton at the same size in both): the rock's contrast over one, two, four and eight pixels, its darkest
 # fiftieth, the woods' colour. A pair: at the other hours, on the clear day. By day dress.py's thin air lets so much more contrast through that the rock's broad folds and clefts, raised as they
 # must be at dusk, would make crumpled foil of it. HAZE: at the other hours the fog stands for the air (GlpLook.h), and what the thin air no longer takes from the range is taken here.
-RANGE_DETAIL = {"GREEN": 5.0, "FINE_ROCK": 1.9, "BROAD_ROCK": (1.0, -0.2), "FINE_WOOD": (2.2, 3.0), "BROAD_WOOD": 0.3, "FINE_LIGHT": (0.7, 0.8), "CLEFT_ROCK": (1.2, 0.4), "CLEFT_WOOD": 0.25,
-                "ROCK": 0.88, "WOOD": (0.45, 0.28), "WOOD_RED": (1.0, 0.75), "HAZE": (0.92, 1.0)}
+# (0.96) Raised to 1.9 and 3.0 on the clear day, the fine detail was one size of fleck everywhere, at every distance: crumpled foil. The folds carry the form again.
+RANGE_DETAIL = {"GREEN": 5.0, "GREEN_HILLS": 2.0, "FINE_ROCK": (1.9, 0.8), "BROAD_ROCK": (1.0, 0.6), "FINE_WOOD": (2.2, 1.3), "BROAD_WOOD": (0.3, 0.0), "FINE_LIGHT": (0.7, 0.8), "CLEFT_ROCK": (1.2, 1.0),
+                "CLEFT_WOOD": 0.25, "UPRIGHT": 0.7, "ROCK": 0.88, "WOOD": (0.45, 0.28), "WOOD_HILLS": 0.55, "WOOD_RED": (1.0, 0.75), "HAZE": (0.92, 1.0)}
 RANGE_LEVELS = {"Near": 2, "Wide": 5}      # levels of detail above the card's own choice
 
 

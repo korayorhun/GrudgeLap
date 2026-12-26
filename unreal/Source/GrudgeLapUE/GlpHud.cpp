@@ -559,14 +559,14 @@ void AGlpHud::DrawHUD()
 	{
 		if (!bFilm)
 		{
-			// The two corners where the readouts stand are a little darker, fading out to all sides (0.95): a band across the whole sky was either seen itself (0.90, 30 %) or too little for white type on a
-			// white cloud (12 %).
+			// The two corners where the readouts stand are a shade darker, fading out to all sides (0.95): a band across the whole sky was seen itself (0.90, 30 %). Hardly more than a breath since 0.96: at
+			// 22 % white clouds turned storm grey there; the type reads by its own dark edge (GlpDraw.cpp).
 			for (const bool bRight : { false, true })
 			{
 				P.Shade(bRight ? Size.X - 430.f : 0.f, 0.f, 430.f, 150.f, 16, 10, [bRight](float Across, float Down)
 				{
 					const float Off = bRight ? 1.f - Across : Across;
-					return FLinearColor(0.f, 0.f, 0.f, 0.22f * FMath::SmoothStep(0.f, 1.f, 1.f - Down) * (1.f - FMath::SmoothStep(0.45f, 1.f, Off)));
+					return FLinearColor(0.f, 0.f, 0.f, 0.07f * FMath::SmoothStep(0.f, 1.f, 1.f - Down) * (1.f - FMath::SmoothStep(0.45f, 1.f, Off)));
 				});
 			}
 		}

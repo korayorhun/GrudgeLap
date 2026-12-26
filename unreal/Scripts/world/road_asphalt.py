@@ -8,7 +8,11 @@ The simulation gives the road a wave a few millimetres high for the suspension t
 rain, near the horizon, the asphalt is a mirror, and there a twentieth of a degree decides between sky and hillside: the level spots lay across the road like the rungs of a
 ladder. The points stay the export's, for the wheels stand on them; only the normals follow the road's own course, smoothed along it, wherever the two are within a fraction of
 a degree of each other (a crest, a ramp's lip and the loop keep theirs).
+
+The asphalt's points say in their colours how much of the shoulder's cinder wheels drag onto it: red at the right edge, green at the left, the same all across; an edge line's blue is its own
+side's (dragged(); road_shaders.py Dusted). For the farms' drives it reads World/Plan/drives.json beside the folder it writes into; without that file only the bends count.
 """
+import json
 import os
 import sys
 
@@ -16,7 +20,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from glb import Writer
-from road_fork import Track, grid, tangents, unit
+from road_fork import Track, even, grid, tangents, unit
 
 ALONG = 14.0                      # metres, the smoothing's standard deviation: a wave of 24 m is gone, one of 100 m stays
 CLOSE, FAR = 0.25, 0.7            # degrees between the two courses: up to the first the smoothed one counts, from the second on the export's
@@ -37,8 +41,29 @@ def course(points, at):
     return ahead, unit(np.stack([np.convolve(padded[:, k], weight / weight.sum(), "valid") for k in range(3)], 1))
 
 
-def strip(track, name, made):
-    """One path's asphalt: the export's rows with the calmer normals, and near a junction the rows of road_fork.py instead."""
+def dragged(s, drives):
+    """The colours of a path's rows, red and green 0 to 1: the cinder that comes onto the asphalt at the inside of a bend, where cars cut the corner (all of it from a radius of 90 m down, nothing
+    from 400 m up), and where a farm's drive comes out, there farther the way the traffic takes it."""
+    reach = lambda metres: metres / s.step
+    turn = np.gradient(np.unwrap(np.arctan2(s.ahead[:, 1], s.ahead[:, 0])), s.along)                    # to the right positive: x runs east, z south
+    turn[s.normal[:, s.columns // 2, 1] < 0.93] = 0.0                                                     # in the loop the plan runs back over itself
+    turn = even(np.clip(turn, -0.05, 0.05), reach(6.0))
+    out = [np.clip((way - 1 / 400) / (1 / 90 - 1 / 400), 0.0, 1.0) for way in (turn, -turn)]
+    for drive in drives:
+        q = np.array(drive["road"][:2])
+        away = np.hypot(*(s.middle - q).T)
+        row = int(np.argmin(away))
+        if away[row] > 3.0:
+            continue
+        right = float((np.array(drive["path"][0]) - q) @ s.side[row]) > 0.0
+        on = (s.along - s.along[row]) * (1.0 if right else -1.0)
+        side = 0 if right else 1
+        out[side] = np.maximum(out[side], np.exp(-(on / np.where(on > 0.0, 10.0, 4.0)) ** 2))
+    return np.stack([even(out[0], reach(2.0)).clip(0.0, 1.0), even(out[1], reach(2.0)).clip(0.0, 1.0), np.zeros(s.count), np.ones(s.count)], 1)
+
+
+def strip(track, name, made, told):
+    """One path's asphalt: the export's rows with the calmer normals, and near a junction the rows of road_fork.py instead. told: dragged()'s colours."""
     s, side = track.strips[name], track.side(name)
     plain = np.ones(s.count, bool)
     parts = []
@@ -50,7 +75,7 @@ def strip(track, name, made):
             columns = p["points"].shape[0] // len(near)
             p["points"][:, 1] += track.step(name, p["points"][:, [0, 2]], s.along[p["row"]])
             ahead = np.stack([s.ahead[p["row"], 0], np.zeros(len(p["row"])), s.ahead[p["row"], 1]], 1)
-            parts.append(dict(position=p["points"], normal=p["normal"], tangent=tangents(p["normal"], ahead), colour=np.ones((len(p["row"]), 4)),
+            parts.append(dict(position=p["points"], normal=p["normal"], tangent=tangents(p["normal"], ahead), colour=told[p["row"]],
                               uv0=np.stack([p["u"], s.along[p["row"]]], 1), index=grid(len(near), columns, p["points"])))
     # The rest as the export has it, its triangles too: they leave out the drawbridge's gap and turn over in the loop.
     points, normal, had = s.points.reshape(-1, 3).copy(), made.reshape(-1, 3), s.export
@@ -60,11 +85,11 @@ def strip(track, name, made):
     kept = np.repeat(plain, s.columns)
     number = np.cumsum(kept) - 1
     index = number[had["index"][kept[had["index"]].all(1)]]
-    parts.append(dict(position=points[kept], normal=normal[kept], tangent=tangent[kept], colour=had["colour"][kept], uv0=had["uv0"][kept], index=index))
+    parts.append(dict(position=points[kept], normal=normal[kept], tangent=tangent[kept], colour=np.repeat(told, s.columns, 0)[kept], uv0=had["uv0"][kept], index=index))
     return parts
 
 
-def lines(track, writer):
+def lines(track, writer, told):
     """The painted lines on the drawn road: the export's, lifted where the road is, and the inner edge lines from the point where the two branches' meet."""
     for node in track.doc["nodes"]:
         kind, _, name = node.get("name", "").partition("-")
@@ -87,13 +112,17 @@ def lines(track, writer):
                     x, _ = s.place(middle[here], j.search(side))
                     inner = here[x * -side > 0.0]
                     keep[inner] = False
-                    shade = read["colour"].reshape(-1, 4).mean(0)
+                    shade = read["colour"].reshape(-1, 4).mean(0) * (1.0, 1.0, 0.0, 1.0)
                     for p in filter(None, (j.line(side), j.missing_line(side))):
                         row = s.ahead[np.repeat(p["rows"], 2)]
                         ahead = np.stack([row[:, 0], np.zeros(len(row)), row[:, 1]], 1)
                         more.append(dict(position=p["points"], normal=p["normal"], tangent=tangents(p["normal"], ahead), colour=np.tile(shade, (len(p["points"]), 1)),
                                          uv0=np.stack([p["u"], p["along"]], 1), index=grid(len(p["rows"]), 2, p["points"])))
         flat = {key: v[keep].reshape(-1, v.shape[-1]) for key, v in read.items()}
+        if kind == "EdgeLines":
+            row = np.clip(np.rint((flat["uv0"][:, 1] - s.along[0]) / s.step).astype(int), 0, s.count - 1)
+            right = ((flat["position"][:, [0, 2]] - s.middle[row]) * s.side[row]).sum(1) > 0.0
+            flat["colour"] = np.concatenate([flat["colour"][:, :2], told[name][row, np.where(right, 0, 1)][:, None], flat["colour"][:, 3:]], 1)
         flat["position"][:, 1] += track.lift(name, flat["position"][:, [0, 2]], flat["uv0"][:, 1])
         writer.mesh(node["name"], [dict(q, material="W_Road_Paint") for q in [dict(flat, index=np.arange(len(flat["position"])).reshape(-1, 3))] + more])
         print(f"{node['name']}: {int(keep.sum())} pieces" + (f", {sum(len(q['index']) // 2 for q in more)} new ones beside the seam" if more else ""))
@@ -103,6 +132,9 @@ def main():
     source, terrain, out = sys.argv[1:4]
     track = Track(source, terrain)
     writer = Writer()
+    plan = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(out))), "Plan", "drives.json")
+    drives = json.load(open(plan))["drives"] if os.path.exists(plan) else []
+    told = {name: dragged(s, drives) for name, s in track.strips.items()}
     for name, s in track.strips.items():
         own, calm = course(s.points[:, s.columns // 2], s.along)
         apart = np.degrees(np.arccos(np.clip((own * calm).sum(1), -1.0, 1.0)))
@@ -112,11 +144,11 @@ def main():
         first = np.cross(axis, s.normal)
         made = unit(s.normal + first + np.cross(axis, first) / (1.0 + cosine))                         # turned as the course is: the bank and the crown stay
         turned = np.degrees(np.arccos(np.clip((made * s.normal).sum(-1), -1.0, 1.0)))
-        parts = strip(track, name, made)
+        parts = strip(track, name, made, told[name])
         writer.mesh(f"Road-{name}", [dict(p, material="W_Road_Asphalt") for p in parts])
         print(f"Road-{name}: {s.count} rows of {s.columns}, {sum(len(p['index']) for p in parts)} triangles; normals turned by {turned.mean():.3f} degrees on average, {turned.max():.2f} at most; "
-              f"{100.0 * (share > 0.5).mean():.0f} % of the way on the calm course")
-    lines(track, writer)
+              f"{100.0 * (share > 0.5).mean():.0f} % of the way on the calm course; cinder dragged onto {100.0 * (told[name][:, 0] > 0.3).mean():.0f} % of its right edge, {100.0 * (told[name][:, 1] > 0.3).mean():.0f} % of its left")
+    lines(track, writer, told)
     writer.save(out)
 
 

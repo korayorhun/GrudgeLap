@@ -129,6 +129,7 @@ GPU ran flat out and its driver timed out. Runs with `-RenderOffScreen` (the scr
 For automated checks, `-GlpAudioDump=<file.wav>` records the sound mix and `-GlpMute` keeps the speakers silent;
 `-GlpHold` keeps the simulation from stepping (with `-GlpTitleShots` the shots' clock runs anyway), so two shots differ by
 what the renderer moves alone (the wind, the clouds, the rain). `-GlpLight=day|sunrise|dusk|night|random` fixes the hour
+(and its first photographed sky; `-GlpSky=<n>` picks another: the clear day has four, sunrise and dusk two each)
 and `-GlpWeather=0..3` the weather; `-GlpCamera=x,y,z,tx,ty,tz[,fov]` (simulation metres, a vertical field of view) and
 `-GlpOrbit=yaw,pitch,distance` (on the car: 0 from behind, 90 from its right) hold the camera as the Godot version's
 `--camera=` and `--orbit=` do, so the two versions can be shot alike; `-GlpNoMegaLights` keeps the night's lamps on the

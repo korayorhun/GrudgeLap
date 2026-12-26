@@ -4771,6 +4771,85 @@ between two of them; what jumps are left reach the wheel over a tenth of a secon
 
 **The converter** of the automatic gearbox (the BRZ's) ran away to infinity in a slide at 200 km/h that dropped into a low gear, one wild slide in a hundred, and the game stood still. Past 1500 rad/s its torque grows no more.
 
+### Eight skies, a road that wears, a camera that is carried, and a sixth round against photographs (0.96.0)
+
+**A blind test first.** Twenty-eight pictures of one size, fourteen photographs of Wyoming roads and fourteen frames of 0.95.0 chosen where the game looks best, were shown to a critic who did not know which was which. All were told rightly. What gave the frames away, in
+the order it was named: the orange verge (one tint, a hard end, a clean road beside it) in eleven of fourteen, the trees (leaf balls on bare branches, rows of one height) in six, the same clouds in every picture, asphalt without a spot, mountains like crumpled foil,
+near grass like cut paper. What the photographs had and the frames did not: air, disorder, wear with a cause, faults of a camera, more of the finest detail. Five further critics looked at 0.95.0 on whole laps, one judge looked at everything again, dropped what did not
+hold and ranked the rest; this version answers his list from the top.
+
+**The skies.** The clear day had one photograph since 0.90. It has four now, the sunrise and the dusk two each (`dress.py`, DAYS and SKIES; tags GLP.Sky.day.2 and so on). A start draws one by lot and every game after it takes the next (`SkyTurn`); a run that is told its hour
+keeps to the first, so that pictures of two versions can be laid side by side, and `-GlpSky=<n>` picks one. `sky_clouds.py` splits a photograph of the day into the clouds' own light and what they let through of the engine's sky; two things had to be learned for the new ones.
+Near the sun the clear air of a photograph is nearly as bright as its clouds and the engine's own sky far darker: with the air taken away as "sky" the clouds' soft edges stood before the blue as if cut out with scissors, white with navy holes. Within eighty degrees of the
+sun the picture goes towards the photograph's own light now (`-glow`). And a dense cloud's dark middle beside the sun gives less light than the glare next to it: there its colour tells that it is a cloud, not its light. Each sky lays its own shadows on the land
+(`sky_shadows.py`, three fields: cumuli, a few small ones, flakes). Held in the card's memory all together the twelve pictures took 335 MB, where 0.95's seven took 223: only the one that is shown is held whole now (`HoldSky`), so it is sharp from the first
+half second, and the others give theirs back.
+
+**The Tetons and the hills.** 0.95 had raised the fine detail of the rock threefold for the clear day; it was one size of fleck everywhere and made foil of the faces and hatching of the woods. The folds carry the form again, the finest contrast of the faces is 0.136 against
+0.107 in the photograph, and the blots of the aerial picture, squeezed into level strokes on a slope, are broken up by a noise that stands upright, as crowns do. The hills across the valley are half open sage: only what is wood is dark there.
+
+**What a lens leaves and what it does not.** The engine laid a colour fringe on after the upscaler, one hard gold pixel along every post and window frame; six photographs have none, and it is off. Against the photographs of the line-up the frames held a third less of the finest
+detail (9.7 against a median of 15.6, the mean step between neighbouring pixels of the lower half): a camera's own sharpening (0.5) brings back what the upscaler softens. The shade behind the numbers in the picture's corners is a third of what it was.
+
+**Trees and grass in the light.** A crown's shade was counted three times: stored in the mesh, as occlusion, and by the traced light. Against the sun spruces and cottonwoods had three quarters of their crowns under a hundredth of white, in photographs it is under a twentieth.
+Two fifths of the stored shade are left to the traced light now (`lift`).
+
+**A camera that is carried.** The chase view was nailed to the car with one lens at every speed, and 130 km/h looked like 50. With speed its lens opens from 54 to 64 degrees and the eye moves in, so that the car keeps its size and the road's edges run faster past; it falls back
+when the car pulls and closes up when it brakes; it is aimed into the bend, so that the car drifts to the outside of the picture; and a centimetre of the road's roughness comes through as smooth noise. All of that ends in the loop. The dials beneath the car no longer swim: the
+1989 cabinet's sliding dashboard, at six times what is left of it now, moved them 150 pixels. And the driver of the title's drive no longer winds the wheel while the car still stands: his steering comes in over the first seven seconds.
+
+**Dust and spray** behind the car were two balls of cotton at the rear wheels. Most of it comes up between the wheels now, thinner, lower and longer-lived, as a sheet that hangs behind the car.
+
+**Night.** The green signal is a lens in its housing and no longer a ball of light wider than the housing: at night its light is held at one and a half times white. In the rain the land is lit by the deck one sees, which is twice as bright and gives the most of it: a white bonnet
+had been three times as bright as the sky above it. And a closed, light cabin kept the hour before: six seconds after sunrise had become night the Testarossa's seat still stood in broad daylight, because its surfaces hand one another the light that Lumen has cached on
+them. With another hour those cached surfaces are thrown away and taken anew (`r.LumenScene.SurfaceCache.Reset`). The land still needs some frames for it, and in an exposure twelve stops longer they were a white flash of half a second: another hour is a cut now, black for a quarter of a second and longer the
+darker the new hour is, and then its picture comes up (`ShowLightCut`). A stroke's side branches add their light to the cloud and can no longer darken it.
+
+**The first seconds.** The plans that tell the ground's shader where road, gravel and grass lie were streamed in: for some seconds after a start the soil beside the orange strip was green with a knife's edge. They stay in the card's memory now, as do the noise and the clouds' shadows.
+
+**The road.** The scan that gives the asphalt its stones repeats every 2.35 metres. Once a pixel covers some centimetres of the road it holds the scan's mean and nothing else, and from ten metres on the road was smooth clay; the critic suspected the upscaler, but the same
+upscaler keeps the grain when there is one. The same scan is read again at two, four, eight times its size, each fading in where the finer one ends, chosen by the breadth of what a pixel covers on the road (taken from the shorter derivative instead, the banked bend, which lies
+askew in the picture, was paved with cobbles) and fainter where one looks at the road less flat: on the move neighbouring pixels differ by 3.3 to 5.3 % across and 5.0 to 8.4 % along the road (0.95: 1.7 to 2.8 and 2.1
+to 3.3; a photograph out of a driving car 3.7 to 5.7 and 7.1 to 7.3). Tar in the cracks is a third darker than the road and not three quarters, with blunt ends, gaps and stones that show through; a mended place is closed at its rim and even within, not a cloud. And the
+road has a past: stretches laid in another year with a sealed joint between them, a slow drift of tone, oil between the wheel paths, and the shoulder's orange dust carried over the edge line at the inside of bends and at the farm drives. It costs 0.16 ms.
+
+**The road in the rain.** The engine sends no reflection ray above a roughness of 0.4, and beside the wheel tracks the wet lane stood at 0.41: only the tracks mirrored, two chalk lines on a matt plate. The whole lane is a blurred mirror now (0.33, in the tracks and in soft
+patches of water between them 0.21), in which posts and tail lights stand as long smears; under the crest it gives back 0.37 of the sky, a photograph half, 0.95 0.28. One sheen for the whole lane had been the pale sheet of 0.92. The pools have soft rims in place of torn
+paper. At the picture's lower edge, where one looks down steeply and water mirrors a few hundredths, only the pools keep their rays. It costs 0.4 ms while it rains.
+
+**The shoulder** stays the owner's dark burnt orange, but it is no longer one tint with a ruled end. The strip and the terrain were two materials that met in a line; the terrain reads its distance to the asphalt from the plan now (`plan_c.png`) and draws the same soil and the
+same stones where the two cross. The tint wanders from rust to burnt orange to paler where soil has washed in, and the soil under the grass is stained as far as six metres out. The bank of the banked bend showed stacked slices, which was not stretched texture: Nanite keeps a
+texture coordinate with fourteen bits, so beyond 1024 metres along the road it is good to a sixteenth of a metre, and the bank's rows lay 55 millimetres apart. The rows lie on sixteenths now, and the slices are gone. Whoever lays a mesh along the road has to know that.
+
+**Grass, sage and dead wood.** A meadow of even tufts five centimetres apart is felt as soon as it is small in the picture. The tufts differ in height, tone and lean now, with dark holes between them, last year's straw lies grey and brown under the green, and the shade between the
+blades comes from the openness that is stored in the mesh: a tuft's foot is dark and its tips keep their light, where one factor for every blade had made hay of it all. The sagebrush grows in mats and lines with gaps between them, seedlings in the gaps and old plants with one
+bleached, leafless side among the others; colonies of tall weeds and last year's stalks stand in the meadow, limbs and stumps lie under the trees.
+
+**Trees.** The aspens were downy clubs, one leaf thick everywhere. Their boughs carry the leaves in masses of their own with gaps between them, and the crowns begin at a fifth to a third of the height. The conifers were 1219 solitary spires, never nearer than 3.4 metres to
+one another, the tall ones all one model; 516 sisters and 1955 young stand at their feet now, and kind, height, width and age differ, so that a wood has a closed, uneven edge. The cottonwoods' leaves are smaller and rounder within reach of the replay's camera, where a
+diamond as big as a hand used to hang before the lens.
+
+**The cars from outside.** The Testarossa's tail had two blue-white flecks in twenty-five of thirty-one lap pictures: the painted ledge under its slats mirrored the sky through the empty engine bay, the cabin and the side window. A black sheet closes the bay. In the car's own
+shade the slats were one black slab, because no bounced light finds them; they carry a little of the sky's light of their own. The black print round the 458's rear window no longer shines paler than the pane at dusk. The Mercedes' tyres wear the tyres' own material. A tyre mark
+comes in and thins out with the slip and is drawn out into streaks, where it began and ended with a square cut (four numbers for every strip, `LaySkidMarks`).
+
+**From the seat.** The overall's white stripe lay, with the elbow bent to the wheel, exactly on the sleeve's outline and looked like a cord hung in the cabin: it is gone from the arms. The 458's pods are dark metallic paint with a flake that mirrors the windows, not soap. The
+Testarossa's speedometer has a figure every 40 km/h, half as large again, and no ring of miles, whose figures were four pixels high. The windscreen pillars of BRZ, Clio and Golf wore creased hide, a leather scan at the wrong size; the Golf's black band beside the screen is a
+quarter as wide. The car's own flank in the door mirrors takes the sky's light along its edge and no longer sits there like a sticker.
+
+**The wreck.** A bonnet that met a trunk swelled into a rubber dome. It folds along four to six lines now, flat faces between hard creases, with its peak off the middle and a broken ridge (`Crumple`). By day a petrol fire was salmon: the sun and the sky lit the soot on top of the
+glow; hot soot shines, it is not lit. And the replay looks for its stand again: it had not counted a tree that stood beside the wreck at all and one before it too heavily. The brush between the lens and the wreck lies down in the frame of the cut.
+
+**The loop's floor** was measured against the same bars rendered one by one. Where the bars run together the filter made one smooth grey of them, tinted glass with panes; the filter is one pixel wide now, no two meshes and no two panels are quite alike, and the mesh stays to be
+seen. The sun's disc is half a degree wide, so beyond six metres a gap of five centimetres makes no spot of its own: the sun comes through the loop's other side as an even half-light and no longer as white piano keys on the dash. The buck fence reads as four long pale lines
+over dark crossed legs, one tone for all the rails of a fence: with six tones by turns it had been a plait.
+
+**The code was read before it was packed**, by four readers who each had a quarter of the changes, and four more who tried to refute what they found; thirteen faults stood, all of them new in this version. The chase lens had no time of its own: a trunk takes the
+car's speed in one step, and the picture grew by a tenth in that frame; it follows the speed over the ground in a third of a second now. A stroke of lightning lent the land what the night's wide light had given before that light was made weaker. The skies that
+are not shown had all been forced into the card's memory with the one that is, by an end time of "now", which still holds for the frame it is asked in. The replay judged a young tree's leaves and its wood one by one and left bare sticks or hanging crowns,
+took whole patches of meadow away and the very stump the car had struck; a plant it takes away keeps its place in its row, or the engine sorts tens of thousands of them anew in the frame of the cut. Two of the day's skies drifted away from the sun whose
+glow they carry. The far woods' upright crowns were upright only to the east.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

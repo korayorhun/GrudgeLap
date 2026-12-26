@@ -1,6 +1,7 @@
 """The day's clouds out of a photographed sky: Import/World/Sky/clouds_day.png (rgb: the clouds' own light, a: how much of the blue behind them comes through).
 
-Usage: python sky_clouds.py <the .hdr of a clear or partly cloudy sky, upper half used> <out folder> [preview.jpg]
+Usage: python sky_clouds.py <the .hdr of a clear or partly cloudy sky, upper half used> <out folder> [preview.jpg] [-name day2] [-star 24]
+-name: another photograph of the clear day: clouds_<name>.png and sky_<name>.json. -star: a cloudless sky in which the lens drew rays round the sun: nothing within so many degrees is a cloud.
 Also writes dome.glb, the sphere it is painted on (u once round from +x towards +z, v from the zenith to the horizon and no further), and sky.json (where the
 photograph's sun stands).
 
@@ -73,6 +74,26 @@ def clear_sky(small, sun):
     return coefficients, clear
 
 
+def glare_of(small, fitted, el, gamma):
+    """How much more light than the fitted clear sky the air round the sun gives, a ring of a degree at a time (n x 3, from 0 degrees): what the darkest seventh of a ring has too much
+    is the air's, not a cloud's; taken for a cloud it lay on the engine's blue as white rags."""
+    over = np.log(np.maximum(small, 1e-6) / np.maximum(fitted, 1e-6))
+    deg = np.degrees(gamma)
+    rings = np.zeros((61, 3))
+    for ring in range(60, -1, -1):                         # inwards: a ring too small to ask keeps the light of the one outside it
+        here = (np.abs(deg - ring) < 1.0) & (el > np.radians(3.0))
+        rings[ring] = np.maximum(np.percentile(over[here], 15, axis=0), 0.0) if here.sum() > 40 else rings[min(ring + 1, 60)]
+    fade = np.clip((58.0 - np.arange(61)) / 18.0, 0, 1)[:, None]
+    return ndimage.gaussian_filter1d(np.minimum.accumulate(rings, 0), 1.5, axis=0, mode="nearest") * fade
+
+
+def with_glare(sky, gamma, rings):
+    at = np.clip(np.degrees(gamma), 0, 59.999)
+    i = at.astype(int)
+    s = (at - i)[..., None]
+    return sky * np.exp(rings[i] * (1 - s) + rings[i + 1] * s)
+
+
 def split(rgb, sky, white):
     """The cloud's light (in units of its white) and what comes through, by the red and the blue channel; green keeps the cloud's own tint."""
     r, b = rgb[..., 0], rgb[..., 2]
@@ -98,7 +119,15 @@ def dome(path, radius=90000.0, around=256):
 
 
 def main():
-    source, out = sys.argv[1:3]
+    words = sys.argv[1:]
+    told = {}
+    for key in ("-name", "-star", "-glow"):
+        if key in words:
+            at = words.index(key)
+            told[key] = words[at + 1]
+            del words[at:at + 2]
+    source, out = words[:2]
+    name, star, glow = told.get("-name", "day"), float(told.get("-star", 0.0)), float(told.get("-glow", 0.0))
     os.makedirs(out, exist_ok=True)
     dome(os.path.join(out, "dome.glb"))
     photo = hdr.read(source)
@@ -110,16 +139,24 @@ def main():
     y, x = np.unravel_index(np.argmax(ndimage.gaussian_filter(light, 1.0, mode=("nearest", "wrap"))), light.shape)
     sun = ((0.5 - (y + 0.5) / (2 * small.shape[0])) * np.pi, (x + 0.5) / small.shape[1] * 2 * np.pi)
     print(f"sun: {np.degrees(sun[0]):.1f} degrees up, at {(x + 0.5) / small.shape[1]:.4f} of the width")
-    json.dump({"picture": "clouds_day.png", "sun_u": round((x + 0.5) / small.shape[1], 5), "sun_up": round(float(np.degrees(sun[0])), 2), "scale": K}, open(os.path.join(out, "sky.json"), "w"), indent=1)
+    json.dump({"picture": f"clouds_{name}.png", "sun_u": round((x + 0.5) / small.shape[1], 5), "sun_up": round(float(np.degrees(sun[0])), 2), "scale": K}, open(os.path.join(out, "sky.json" if name == "day" else f"sky_{name}.json"), "w"), indent=1)
     coefficients, clear = clear_sky(small, sun)
+    el, gamma = angles(*small.shape[:2], sun)
+    rings = glare_of(small, np.exp(features(el, gamma) @ coefficients), el, gamma)
 
     # The clouds' white: the brightest tenth of what is certainly cloud, away from the sun and the horizon.
-    el, gamma = angles(*small.shape[:2], sun)
     ratio = small[..., 0] / small[..., 2]
     cloud = (el > np.radians(8)) & (gamma > np.radians(25)) & (ratio > 0.76)
-    bright = cloud & (light > np.percentile(light[cloud], 80))
-    white = np.median(small[bright] / light[bright][:, None], 0)
-    print("the clouds' white", white.round(3), "their light", np.percentile(light[cloud], (10, 50, 90)).round(3))
+    if cloud.sum() > 2000:
+        bright = cloud & (light > np.percentile(light[cloud], 80))
+        white = np.median(small[bright] / light[bright][:, None], 0)
+        print("the clouds' white", white.round(3), "their light", np.percentile(light[cloud], (10, 50, 90)).round(3))
+    else:
+        white = np.array([1.01, 0.995, 0.975])             # a handful of small clouds: a sunlit cloud's white
+    # Over the sun itself the photograph is burnt out: thin cloud with the light of the ring round it, for the engine's own disc to shine through.
+    p, t = split(small, with_glare(np.exp(features(el, gamma) @ coefficients), gamma, rings), white)
+    beside = (gamma > np.radians(4.5)) & (gamma < np.radians(7.5))
+    ring_light, ring_through = float(np.median(np.maximum(p[beside], 0))), float(np.median(np.clip(t[beside], 0, 1)))
 
     result = np.empty((h, w, 4), np.uint8)
     rows = 256
@@ -137,6 +174,7 @@ def main():
         s = (at - i)[None, :, None]
         sky = coarse[:, i] * (1 - s) + coarse[:, i + 1] * s
         gam = g[:, i] * (1 - s[..., 0]) + g[:, i + 1] * s[..., 0]
+        sky = with_glare(sky, gam, rings)
         p, t = split(part, sky, white)
         # A cloud's own light is grey within a few percent; what the two channels leave over in green goes to it.
         green = (part[..., 1] - np.clip(t, 0, 1) * sky[..., 1]) / np.maximum(p * white[1], 1e-4)
@@ -145,12 +183,25 @@ def main():
         # It is asked of a hand's breadth of pixels at once: the grain of the photograph is no cloud either.
         around = ndimage.gaussian_filter(p, w / 8192.0, mode=("nearest", "wrap"))
         solid = np.clip((around / np.maximum(sky[..., 2], 1e-5) - 0.045) / 0.10, 0, 1)
+        # Near the sun a cloud's dark middle gives less light than the air's glare beside it; there the colour tells: what lets little of the blue through is a cloud.
+        dense = np.clip((0.62 - ndimage.gaussian_filter(np.clip(t, 0, 1), w / 8192.0, mode=("nearest", "wrap"))) / 0.30, 0, 1)
+        solid = np.maximum(solid, dense)
         solid = solid * solid * (3 - 2 * solid)
+        if star:
+            solid = solid * np.clip((np.degrees(gam) - star) / 8.0, 0, 1)
         t = 1.0 - (1.0 - np.clip(t, 0, 1)) * solid
         p = np.maximum(p, 0) * solid
         # Round the sun the photograph is glare: its clouds there keep the light of the ones beside them.
         glare = np.clip((np.degrees(gam) - 4.0) / 14.0, 0, 1)
         p = np.minimum(p, 2.2 + 6.0 * glare)
+        disc = np.clip((4.5 - np.degrees(gam)) / 2.0, 0, 1) * (0.0 if star else 1.0)
+        p, t = p + (min(ring_light, 2.2) - p) * disc, t + (max(ring_through, 0.5) - t) * disc
+        # Round the sun the photograph's air is nearly as bright as its clouds, the engine's own is far darker: there the picture goes towards the photograph's light, or the clouds' soft edges stand before
+        # the blue as if cut out with scissors, white with navy holes (0.96).
+        if glow:
+            near = np.clip((80.0 - np.degrees(gam)) / 50.0, 0, 1)
+            engine = 0.125 + 0.32 * np.exp(-np.maximum(e, 0) / 0.16)[:, None]
+            p = p + glow * near * near * (3 - 2 * near) * np.clip((part / white) @ np.array([0.2126, 0.7152, 0.0722]) - p - t * engine, 0, 1.2)
         # The last degrees over the horizon are the engine's haze.
         keep = np.clip((np.degrees(e) - 1.2) / 3.2, 0, 1)[:, None]
         p, t = p * keep, 1.0 - (1.0 - t) * keep
@@ -158,8 +209,8 @@ def main():
         q = np.where(q <= 0.0031308, q * 12.92, 1.055 * q ** (1 / 2.4) - 0.055)
         result[top:top + rows, :, :3] = np.clip(q * 255 + rng.random(q.shape), 0, 255).astype(np.uint8)
         result[top:top + rows, :, 3] = np.clip(t * 255 + rng.random(t.shape), 0, 255).astype(np.uint8)
-    Image.fromarray(result).save(os.path.join(out, "clouds_day.png"), compress_level=3)
-    if len(sys.argv) > 3:
+    Image.fromarray(result).save(os.path.join(out, f"clouds_{name}.png"), compress_level=3)
+    if len(words) > 2:
         k = max(1, w // 4096)
         r = result[::k, ::k].astype(np.float32) / 255
         q = np.where(r[..., :3] <= 0.04045, r[..., :3] / 12.92, ((r[..., :3] + 0.055) / 1.055) ** 2.4)
@@ -169,7 +220,7 @@ def main():
         over = p + r[..., 3:] * blue
         original = photo[::k, ::k] / white
         show = lambda v: (np.clip(1 - np.exp(-v * 1.6), 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
-        Image.fromarray(np.concatenate([show(original), show(over), np.repeat((r[..., 3:] * 255).astype(np.uint8), 3, -1)])).save(sys.argv[3], quality=88)
+        Image.fromarray(np.concatenate([show(original), show(over), np.repeat((r[..., 3:] * 255).astype(np.uint8), 3, -1)])).save(words[2], quality=88)
 
 
 if __name__ == "__main__":

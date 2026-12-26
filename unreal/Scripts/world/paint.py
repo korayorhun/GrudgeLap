@@ -35,6 +35,10 @@ Roughness = clamp(lerp(Rough * lerp(0.84, 1.18, film.x), 0.88, lies), 0.05, 1.0)
 Specular = 0.5 * lerp(1.0, 0.12, low_sun * smoothstep(0.45, 0.70, Rough) * (1.0 - Metal) * (1.0 - Wet));
 // Under rain plastic and rubber drink the light and shine.
 Roughness = lerp(Roughness, min(Roughness, 0.24 + 0.10 * film.x), 0.9 * Wet);
+// A bar two fingers thick before a dark bay (SKY): the engine's bounced light does not find it, in the car's own shade it had a fifteenth of what a path tracer gives it. What it sends back of the sky, its
+// upper edge most, comes from the air's light (MPC_Weather, cd/m2): on a clear day a sixth of that is the sky's, under a deck of cloud more, though with 0.60 of it they were grey wires (Leaf: LeafLight, 1 in a midday sun).
+float clouded = max(Wet, (1.0 - low_sun) * (1.0 - smoothstep(0.4, 0.9, Leaf)));
+Glow = Sky * Air.rgb * lerp(0.17, 0.28, clouded) * lerp(float3(0.92, 1.0, 1.10), float3(1.0, 1.0, 1.0), clouded) * lerp(0.4, 1.0, saturate(Normal.z));
 return lerp(own, float3(0.17, 0.155, 0.135), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
 
 TYRE_HLSL = """// A tyre with pictures of its own (car_outside.py's CarTyre, the McLaren's tire-low). With the sun low it hardly mirrors (TRIM_HLSL); by day it does as any plastic, for in the car's shade that is half of the
@@ -43,10 +47,14 @@ float low_sun = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDir
 Roughness = lerp(Orm.g, min(Orm.g, 0.34), 0.9 * Wet);
 Specular = lerp(0.5, 0.08, low_sun * (1.0 - Wet));
 Occlusion = Orm.r;
-// Cooler and a fifth darker under such a sun, as every black (TRIM_HLSL): a parked car's tyres at sunrise looked like wooden barrels.
-return Base * lerp(1.0, 0.75, Wet) * lerp(float3(1.0, 1.0, 1.0), 0.80 * float3(0.80, 1.05, 1.62), low_sun);"""
+// Cooler and a fifth darker under such a sun, as every black (TRIM_HLSL): a parked car's tyres at sunrise looked like wooden barrels. And a step
+// cooler than those: with their factors a tyre was still plainly redder than the white plate between the two.
+return Base * Gain * lerp(1.0, 0.75, Wet) * lerp(float3(1.0, 1.0, 1.0), 0.80 * float3(0.68, 1.07, 1.95), low_sun);"""
 
 TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
+# A model's own tyre pictures, by the start of the material's name: how much lighter they must be. The Mercedes' rubber sends back 1.0 % of the light, that of car_outside.py's tyres 3; with the importer's
+# material, which hardly mirrors, its wheels stood in black holes.
+TYRE_GAIN = {"mat_tires": 2.7}
 # Finishes a model has wrong, by the car's stem and the start of the material's name: colour, metallic, roughness, dust. The McLaren's tail and the BRZ's lower bumper are satin black, which
 # mirrors a pale sheen of the sky along its edges; at the models' 0.80 to 0.88 the sun lay on them as one even grey, and the tail that fills the chase picture was brown clay.
 # A material named here is dressed even if it has a picture (the McLaren's is one even grey).
@@ -55,7 +63,13 @@ FINISH = {("v8", "plastic_black"): ((0.020, 0.020, 0.022), 0.0, 0.36, 0.20), ("v
           ("brz", "metal"): ((1.25, 1.25, 1.30), 1.0, 0.34, 0.18),       # its rims, black holes in the wheels until 0.92; times the 0.36 that their mesh has as its vertex colour
           # The Testarossa's chin, grilles, louvres and sills: at the model's 0.035 the louvres before the engine were mid-grey wires in the sun. And its silencer, which shone through them like chain
           # mail: a rusty thing in the dark behind black slats (the plates behind the brake discs have the same name and go dark with it).
+          # The slats across its tail (car_outside.py, bars) are only a little less dull than the rest: as satin (0.40) they were silver wires in a glancing sun. What they have in the car's own shade is SKY's.
+          ("flat12", "tailslats"): ((0.018, 0.018, 0.019), 0.0, 0.62, 0.12),
           ("flat12", "black_blactec"): ((0.016, 0.016, 0.017), 0.0, 0.80, 0.12), ("flat12", "metel"): ((0.030, 0.026, 0.023), 0.0, 0.85, 0.30)}
+
+
+# How much of the sky a thin bar in the open gives back, by the start of the material's name (TRIM_HLSL, Glow).
+SKY = {"tailslats": 0.07}
 
 
 def finish_of(car, material):
@@ -76,10 +90,11 @@ def trim_material():
                   transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
     mel.connect_material_expressions(node(m, unreal.MaterialExpressionVertexNormalWS, -1100, 150), "", facing, "")
     film = scene.number_map("Cars", "film", os.path.join(SOURCES, "Cars", "film.png"))
-    made = ue.custom(m, TRIM_HLSL, {"Local": local, "Normal": facing, "Film": ue.texture_object(m, film, "linear", -900, 300), "Colour": ue.vector(m, "Colour", (0.04, 0.04, 0.04, 1.0), -900, 500), "Vertex": scene.linear_vertex_colour(m, -900, 1000),
+    air, leaf = (node(m, unreal.MaterialExpressionCollectionParameter, -900, y, collection=eal.load_asset("/Game/GrudgeLap/Materials/MPC_Weather"), parameter_name=name) for name, y in (("AirLight", 1080), ("LeafLight", 1280)))
+    made = ue.custom(m, TRIM_HLSL, {"Air": air, "Leaf": leaf, "Sky": ue.scalar(m, "Sky", 0.0, -900, 1180), "Local": local, "Normal": facing, "Film": ue.texture_object(m, film, "linear", -900, 300), "Colour": ue.vector(m, "Colour", (0.04, 0.04, 0.04, 1.0), -900, 500), "Vertex": scene.linear_vertex_colour(m, -900, 1000),
                                     "Metal": ue.scalar(m, "Metal", 0.0, -900, 650), "Rough": ue.scalar(m, "Rough", 0.6, -900, 730), "Dust": ue.scalar(m, "Dust", 0.6, -900, 810),
-                                    "Turns": ue.scalar(m, "Turns", 0.0, -900, 890), "Wet": scene.car_wet(m, -900, 980)}, {"Metallic": 1, "Roughness": 1, "Specular": 1}, description="Trim")
-    return ue.finish(m, usages=("nanite",), base=(made, "return"), metallic=(made, "Metallic"), roughness=(made, "Roughness"), specular=(made, "Specular"))
+                                    "Turns": ue.scalar(m, "Turns", 0.0, -900, 890), "Wet": scene.car_wet(m, -900, 980)}, {"Metallic": 1, "Roughness": 1, "Specular": 1, "Glow": 3}, description="Trim")
+    return ue.finish(m, usages=("nanite",), emissive=(made, "Glow"), base=(made, "return"), metallic=(made, "Metallic"), roughness=(made, "Roughness"), specular=(made, "Specular"))
 
 
 def tyre_material():
@@ -88,7 +103,7 @@ def tyre_material():
     for i, (name, kind, stand_in) in enumerate((("Base", "opaque", "plain_white"), ("Orm", "mask", "plain_masks"), ("Normal", "normal", "plain_normal"))):
         default = ue.texture("Built", f"T_{stand_in}", os.path.join(SOURCES, "Built", f"{stand_in}.png"), kind)
         reads[name] = scene.node(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, 250 * i, parameter_name=name, texture=default, sampler_type=ue.KIND[kind][2])
-    made = ue.custom(m, TYRE_HLSL, {"Base": (reads["Base"], "RGB"), "Orm": (reads["Orm"], "RGB"), "Wet": scene.car_wet(m, -900, 800)}, {"Roughness": 1, "Specular": 1, "Occlusion": 1}, description="Tyre")
+    made = ue.custom(m, TYRE_HLSL, {"Base": (reads["Base"], "RGB"), "Orm": (reads["Orm"], "RGB"), "Gain": ue.scalar(m, "Gain", 1.0, -900, 900), "Wet": scene.car_wet(m, -900, 800)}, {"Roughness": 1, "Specular": 1, "Occlusion": 1}, description="Tyre")
     return ue.finish(m, usages=("nanite",), base=(made, "return"), normal=(reads["Normal"], "RGB"), roughness=(made, "Roughness"), occlusion=(made, "Occlusion"), specular=(made, "Specular"))
 
 
@@ -98,7 +113,8 @@ def tyre_look(car, material, master):
     maps = {name: picture for name, picture in maps.items() if picture is not None and picture.get_path_name().startswith("/Game/")}
     if not {"Base", "Normal"} <= set(maps):
         return None
-    return ue.instance("Cars", f"MI_Tyre_{car.get_actor_label()}", master, textures=maps)
+    gain = next((v for start, v in TYRE_GAIN.items() if material.get_name().startswith(start)), 1.0)
+    return ue.instance("Cars", f"MI_Tyre_{car.get_actor_label()}", master, textures=maps, scalars={"Gain": gain})
 
 
 def flat(material):
@@ -138,7 +154,7 @@ def trims():
             for component in actor.get_components_by_class(unreal.StaticMeshComponent):
                 for slot in range(component.get_num_materials()):
                     material = component.get_material(slot)
-                    if turns and material is not None and material.get_name().startswith(("CarTyre", "tire-low")):
+                    if turns and material is not None and material.get_name().startswith(("CarTyre", "tire-low", *TYRE_GAIN)):
                         key = material.get_path_name()
                         if key not in made:
                             made[key] = tyre_look(car, material, black)
@@ -158,7 +174,8 @@ def trims():
                         tint = (0.022, 0.0215, 0.021, 1.0) if tyre else (min(colour.r, most), min(colour.g, most), min(colour.b, most), 1.0)
                         name = f"MI_Trim_{car.get_actor_label()}_{material.get_name()}{'_turning' if turns else ''}"
                         made[key] = ue.instance("Cars", re.sub(r"[^A-Za-z0-9_]", "_", name)[:120], master, vectors={"Colour": tint},
-                                                scalars={"Metal": 0.0 if tyre else metal, "Rough": 0.74 if tyre else max(rough, 0.05), "Dust": 0.30 if tyre else 0.25 if turns else wanted[3] if wanted else 0.35, "Turns": float(turns)})
+                                                scalars={"Metal": 0.0 if tyre else metal, "Rough": 0.74 if tyre else max(rough, 0.05), "Dust": 0.30 if tyre else 0.25 if turns else wanted[3] if wanted else 0.35, "Turns": float(turns),
+                                                         "Sky": next((v for start, v in SKY.items() if material.get_name().lower().startswith(start)), 0.0)})
                     component.set_material(slot, made[key])
                     dressed, tyres = dressed + 1, tyres + int(tyre)
     log(f"paint: {dressed} flat trims in {len(made)} looks, {tyres} of them tyres; {new} tyres with pictures of their own")
@@ -185,6 +202,7 @@ def paint():
     scene.paint_material()
     scene.paint_solid_material()
     scene.paint_textured_material()
+    scene.skid_material()
     lamps()
     real = left = 0
     for data in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path("/Game", recursive=True):

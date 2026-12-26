@@ -33,9 +33,9 @@ namespace GlpRoadsideTune
 	constexpr double BayLong = 300.0;                 // cm of a fence's mesh from post to post (Scripts/world/rural_fences.py)
 	constexpr double RunUp = 1200.0, Nose = 230.0;    // cm of a test's way to the thing, and from the car's middle to its front
 	constexpr float Stands = 1.2f;                    // s before it is let go: the renderer needs a moment to take in another place, and the run-up is over in half a second
-	/** The places of a buck fence's five rails at their middle, across the fence and up, cm (rural_fences.py, buck_panel), and the variant that lacks each. */
+	/** The places of a buck fence's rails at their middle, across the fence and up, cm (rural_fences.py, buck_panel), and the variant that lacks each; below zero: every one does. */
 	struct FRail { double Across, Up; int32 Without; };
-	constexpr FRail Rails[] = { { 0.1, 121.3, 0 }, { -48.0, 35.0, 0 }, { -34.0, 59.0, 0 }, { -18.5, 84.5, 6 }, { 40.0, 48.0, 2 } };
+	constexpr FRail Rails[] = { { 0.1, 121.3, 0 }, { -48.0, 35.0, 0 }, { -34.0, 59.0, 0 }, { -18.5, 84.5, 0 }, { 40.0, 48.0, -1 } };
 	/** Wood that has been dry inside for forty years, and a sawhorse's paint: linear. */
 	const FLinearColor Fresh(0.52f, 0.36f, 0.20f), Paint(0.62f, 0.60f, 0.55f);
 
@@ -1183,7 +1183,7 @@ void FGlpRoadside::BreakFence(int32 Cause, float Waits, bool bRails)
 		{
 			const int32 Part = (*Kin)[k];
 			const FTransform Stood = Parts[Part].Stood;
-			// Which of the five rails it is; some fences lack one.
+			// Which of the five places it has; the fences leave some of them empty.
 			double Least = 1e9;
 			int32 Without = 0;
 			for (const FRail& Rail : Rails)
@@ -1194,7 +1194,7 @@ void FGlpRoadside::BreakFence(int32 Cause, float Waits, bool bRails)
 					Without = Rail.Without;
 				}
 			}
-			if (Without > 0 && Without == Row.Look)
+			if (Without < 0 || (Without > 0 && Without == Row.Look))
 			{
 				continue;
 			}

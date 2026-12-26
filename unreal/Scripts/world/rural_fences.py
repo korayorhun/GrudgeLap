@@ -14,7 +14,10 @@ from rural_lib import ROOT, TAU, Mesh, blades, bolt, box, curve, grid_faces, lat
 
 OUT = os.path.join(ROOT, "fences")
 # Timber tones, multipliers of the scan (its mean albedo is 0.39): from the photographs of Mormon Row's corrals and the park's fences.
-SILVER, PALE, TAN, ORANGE, BROWN, DARK = (0.60, 0.60, 0.60), (0.80, 0.79, 0.77), (0.72, 0.60, 0.45), (0.76, 0.55, 0.36), (0.47, 0.42, 0.36), (0.34, 0.325, 0.31)
+SILVER, PALE, TAN, BROWN, DARK = (0.60, 0.60, 0.60), (0.80, 0.79, 0.77), (0.72, 0.60, 0.45), (0.47, 0.42, 0.36), (0.34, 0.325, 0.31)
+# The rails of one fence have stood the same years in the same sun: one tone for them all, but for a newer one here and there. With six tones by turns every line would break into light and dark
+# dashes three metres long, and seen along its length the fence would be a plait or a stone wall.
+RAIL = (0.70, 0.692, 0.67)
 
 # ---- buck and rail -----------------------------------------------------------------------------------------------------------
 
@@ -102,7 +105,7 @@ def buck(m, rng, tones=(BROWN, BROWN), bark=(0.35, 0.2), lean=0.0, at=0.0, twist
     m.merge(part if not twist else part.moved(matrix(rotation((0, 0, 1), twist))))
 
 
-def rail(m, rng, k, tone, r=(0.055, 0.044), flat=None, bark=0.0, sag=0.01, over=(0.22, 0.24), bow=0.01, drop=None, ends=("saw", "saw"), nails=True, stop=None):
+def rail(m, rng, k, tone, r=(0.055, 0.044), flat=None, bark=0.0, sag=0.01, over=(0.12, 0.12), bow=0.01, drop=None, ends=("saw", "saw"), nails=True, stop=None):
     """The rail of slot k from this panel's buck to the next. drop: where its far end has come down to, (y, z). stop: it ends broken there (x)."""
     r0, r1 = r
     a, b = slot(k, "start", r0), slot(k, "end", r1)
@@ -167,24 +170,26 @@ def buck_panel(name, seed, spec):
 
 def broken_extra(m, rng):
     # The other half of the top rail lies in the grass, a splintered end up.
-    log(m, [(1.75, 0.10, 0.34), (2.3, 0.055, 0.46), (3.05, 0.045, 0.52), (3.4, 0.04, 0.50)], 0.050, 0.043, rng, sides=18, checks=2, tone=PALE, ends=("broken", "saw"), ground=0.0)
-    log(m, [(0.9, 0.04, -0.95), (1.4, 0.05, -0.90), (1.95, 0.04, -0.99)], 0.032, 0.026, rng, sides=12, checks=1, tone=SILVER, ends=("broken", "broken"), ground=0.0)
+    log(m, [(1.75, 0.10, 0.34), (2.3, 0.055, 0.46), (3.05, 0.045, 0.52), (3.4, 0.04, 0.50)], 0.050, 0.043, rng, sides=18, checks=2, tone=RAIL, ends=("broken", "saw"), ground=0.0)
+    log(m, [(0.9, 0.04, -0.95), (1.4, 0.05, -0.90), (1.95, 0.04, -0.99)], 0.032, 0.026, rng, sides=12, checks=1, tone=RAIL, ends=("broken", "broken"), ground=0.0)
 
 
 def end_extra(m, rng):
     # A prop against the last buck, and a flat stone it stands on.
-    log(m, [(-0.02, 1.33, 0.09), (0.55, 0.72, 0.16), (1.25, -0.10, 0.22)], 0.046, 0.055, rng, sides=18, checks=2, tone=SILVER, bark=0.12, ground=0.0, ends=("saw", "saw"))
+    log(m, [(-0.02, 1.33, 0.09), (0.55, 0.72, 0.16), (1.25, -0.10, 0.22)], 0.046, 0.055, rng, sides=18, checks=2, tone=RAIL, bark=0.12, ground=0.0, ends=("saw", "saw"))
 
 
 BUCKS = {
-    "fence_buck_1": (101, dict(tones=(BROWN, DARK), rails=[dict(tone=PALE, r=(0.058, 0.045)), dict(tone=SILVER, split=True, sag=0.012), dict(tone=SILVER, bark=0.10), dict(tone=PALE, sag=-0.006), dict(tone=BROWN, sag=0.016)])),
-    "fence_buck_2": (102, dict(tones=(DARK, BROWN), lean=0.05, rails=[dict(tone=SILVER, bark=0.22, sag=0.016), dict(tone=TAN, r=(0.052, 0.040)), dict(tone=PALE, split=True), dict(tone=SILVER, sag=0.014, bow=0.016), None])),
-    "fence_buck_3": (103, dict(tones=(BROWN, BROWN), bark=(0.6, 0.5), rails=[dict(tone=ORANGE, bark=0.35, sag=0.008), dict(tone=SILVER, sag=0.010), dict(tone=SILVER, r=(0.060, 0.048), drop=(0.045, -0.72), over=(0.2, 0.10), sag=0.0, bow=0.0), dict(tone=PALE), dict(tone=SILVER, split=True)])),
-    "fence_buck_4": (104, dict(tones=(DARK, DARK), lean=-0.06, rails=[dict(tone=PALE, split=True, sag=0.014), dict(tone=BROWN, bark=0.45), dict(tone=SILVER, sag=0.018, bow=0.015), dict(tone=TAN, split=True, sag=-0.008), dict(tone=PALE, r=(0.048, 0.038))])),
-    "fence_buck_5": (105, dict(tones=(BROWN, SILVER), bark=(0.3, 0.0), rails=[dict(tone=SILVER, r=(0.052, 0.040), sag=0.018, bow=0.016), dict(tone=PALE, sag=0.006), dict(tone=ORANGE, bark=0.2, sag=-0.010), dict(tone=SILVER, split=True, sag=0.010), dict(tone=DARK, bark=0.55, sag=0.006)])),
-    "fence_buck_6": (106, dict(tones=(SILVER, BROWN), bark=(0.1, 0.5), lean=0.03, rails=[dict(tone=TAN, r=(0.062, 0.050), sag=0.006), dict(tone=SILVER, r=(0.050, 0.038), sag=0.016), dict(tone=PALE, sag=0.012), None, dict(tone=SILVER, split=True, sag=0.013)])),
-    "fence_buck_broken": (107, dict(tones=(DARK, BROWN), lean=0.10, twist=-5, rails=[dict(tone=PALE, stop=1.62, drop=(0.50, 0.24), sag=0.02, ends=("saw", "broken")), dict(tone=SILVER, sag=0.03), dict(tone=BROWN, bark=0.3, drop=(0.05, -0.66), over=(0.25, 0.05), sag=-0.02, bow=0),
-                                                                                       dict(tone=SILVER, split=True, drop=(0.40, -0.44), over=(0.2, 0.16), sag=0.02), None], extra=broken_extra)),
+    # Four rails in every sound bay, none in the last slot: what one bay has and the next lacks is a dash in a line again, and a fifth rail on the far side would close what one sees the grass through.
+    # GlpRoadside.cpp knows which slots are empty (Rails).
+    "fence_buck_1": (101, dict(tones=(BROWN, DARK), rails=[dict(tone=RAIL, r=(0.058, 0.045)), dict(tone=RAIL, split=True, sag=0.012), dict(tone=RAIL, bark=0.05), dict(tone=RAIL, sag=-0.006), None])),
+    "fence_buck_2": (102, dict(tones=(DARK, BROWN), lean=0.05, rails=[dict(tone=RAIL, bark=0.07, sag=0.016), dict(tone=TAN, r=(0.052, 0.040)), dict(tone=RAIL, split=True), dict(tone=RAIL, sag=0.014, bow=0.016), None])),
+    "fence_buck_3": (103, dict(tones=(BROWN, BROWN), bark=(0.6, 0.5), rails=[dict(tone=RAIL, bark=0.06, sag=0.008), dict(tone=RAIL, sag=0.010), dict(tone=RAIL, r=(0.060, 0.048), sag=0.022, bow=0.004), dict(tone=RAIL), None])),
+    "fence_buck_4": (104, dict(tones=(DARK, DARK), lean=-0.06, rails=[dict(tone=RAIL, split=True, sag=0.014), dict(tone=RAIL, bark=0.08), dict(tone=RAIL, sag=0.018, bow=0.015), dict(tone=RAIL, split=True, sag=-0.008), None])),
+    "fence_buck_5": (105, dict(tones=(BROWN, DARK), bark=(0.3, 0.1), rails=[dict(tone=RAIL, r=(0.052, 0.040), sag=0.018, bow=0.016), dict(tone=RAIL, sag=0.006), dict(tone=RAIL, bark=0.05, sag=-0.010), dict(tone=RAIL, split=True, sag=0.010), None])),
+    "fence_buck_6": (106, dict(tones=(DARK, BROWN), bark=(0.1, 0.5), lean=0.03, rails=[dict(tone=RAIL, r=(0.062, 0.050), sag=0.006), dict(tone=RAIL, r=(0.050, 0.038), sag=0.016), dict(tone=RAIL, sag=0.012), dict(tone=RAIL, split=True, sag=0.013), None])),
+    "fence_buck_broken": (107, dict(tones=(DARK, BROWN), lean=0.10, twist=-5, rails=[dict(tone=RAIL, stop=1.62, drop=(0.50, 0.24), sag=0.02, ends=("saw", "broken")), dict(tone=RAIL, sag=0.03), dict(tone=RAIL, bark=0.08, drop=(0.05, -0.66), over=(0.12, 0.05), sag=-0.02, bow=0),
+                                                                                       dict(tone=RAIL, split=True, drop=(0.40, -0.44), over=(0.12, 0.16), sag=0.02), None], extra=broken_extra)),
     "fence_buck_end": (108, dict(tones=(BROWN, BROWN), bark=(0.3, 0.4), rails=[None] * 5, extra=end_extra)),
 }
 

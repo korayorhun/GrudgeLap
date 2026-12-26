@@ -498,7 +498,8 @@ def foxtail(palette, seed, culms=16, tone=0.35, height=(0.24, 0.46), radius=0.04
     long = r.uniform(0.045, 0.080, n)
     share = 1 - long / stems.length
     u = np.clip(r.normal(tone, 0.12, n), 0, 1)
-    k = 190
+    # From some metres on a brush is drawn as a sheet or two of the awns' whole area: what they let through between them has to be missing from that area, or a pale star hangs in the grass.
+    k = 130
     i = np.repeat(np.arange(n), k)
     t = np.tile((np.arange(k) + 0.5) / k, n)
     p, d = stems.at(i, share[i] + (1 - share[i]) * t)
@@ -506,8 +507,8 @@ def foxtail(palette, seed, culms=16, tone=0.35, height=(0.24, 0.46), radius=0.04
     ripe = np.clip(u, 0.1, 1)[i]
     w = turned(d, (0.22 + 0.62 * ripe) * r.uniform(0.35, 1.15, len(i)) * (1.05 - 0.55 * t), c)
     size = r.uniform(0.034, 0.058, len(i)) * (1.0 - 0.25 * t)
-    m.ribbon(np.stack([p, p + unit(w + d * 0.2) * size[:, None]], 1), np.array([[0.00062, 0.0]]), unit(np.cross(w, r.normal(size=w.shape))), "foxtail_awn", np.clip(u[i] + r.normal(0, 0.08, len(i)), 0, 1),
-             stems.phase[i], thin=0.85, fold=0.7, kind="awn")
+    m.ribbon(np.stack([p, p + unit(w + d * 0.2) * size[:, None]], 1), np.array([[0.00050, 0.0]]), unit(np.cross(w, r.normal(size=w.shape))), "foxtail_awn", np.clip(u[i] + r.normal(0, 0.08, len(i)), 0, 1),
+             stems.phase[i], thin=0.40, fold=0.7, kind="awn")
     k = 16
     i = np.repeat(np.arange(n), k)
     t = np.tile((np.arange(k) + 0.5) / k, n)

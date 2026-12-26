@@ -143,6 +143,7 @@ private:
 
 	FFrame Frame(const FGlpBlow& Blow) const;
 	static bool Give(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain = nullptr);
+	static void Crumple(FFrame& B);
 	static bool FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain = nullptr);
 	static void Bend(const FFrame& B, TArray<FVertex>& Vertices, const FPiece& Piece, bool& bAny);
 

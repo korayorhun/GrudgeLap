@@ -114,7 +114,9 @@ def finish(p, u, v, flat=None, keep=None):
 
 
 STEEP = (0.14, 0.40)                                                            # the strip's own slope across from which the rain cuts it, and at which the rills are at their deepest
-FINE = 0.055                                                                    # metres along the road between two rows of the rilled strip
+# Metres along the road between two rows of the rilled strip. Nanite keeps a texture coordinate as a float of 14 bits: between 1024 and 2048 m to a sixteenth of a metre. Rows that lie on the sixteenths
+# are kept exactly; at 0.055 two rows had one coordinate and the next was a leap, and the bank was a stack of slices (0.96). Beyond 2048 m it would have to be an eighth.
+FINE = 0.0625
 OUT = np.array([-0.16, 0.0, 0.10, 0.22, 0.36, 0.52, 0.70, 0.90, 1.10, 1.32, 1.55, 1.80, 2.05, 2.32, STRIP, 2.86, 3.12, 3.38, 3.64, 3.90, 4.20])
 
 
@@ -125,8 +127,8 @@ def rilled(made, q, ground, seed):
     fall = rows[:, -1] - rows[:, 1]
     level = np.linalg.norm(fall[:, [0, 2]], axis=1)
     steep = even(*STEEP, np.abs(fall[:, 1]) / level)
-    count = int(np.ceil((along[-1] - along[0]) / FINE)) + 1
-    s = np.linspace(along[0], along[-1], count)
+    s = np.arange(np.ceil(along[0] / FINE + 0.3), np.floor(along[-1] / FINE - 0.3) + 1.0) * FINE
+    s = np.concatenate([along[:1], s, along[-1:]])
     k = np.clip(np.searchsorted(along, s, side="right") - 1, 0, len(along) - 2)
     t = (s - along[k]) / (along[k + 1] - along[k])
     between = lambda a: a[k] * (1.0 - t).reshape(-1, *[1] * (a.ndim - 1)) + a[k + 1] * t.reshape(-1, *[1] * (a.ndim - 1))
@@ -151,12 +153,12 @@ def rilled(made, q, ground, seed):
         # Each line where this noise crosses zero is a rill; the noise over its own slope is the way to that line in metres.
         line = waves(seed + 10 + number, (x + wander) / spacing, y / 4.5)
         aside = np.abs(line) / np.maximum(np.abs(np.gradient(line, s, axis=0)), 0.45 / spacing)
-        half = (0.060 + 0.080 * way) * (1.0 if number == 0 else 0.7)
+        half = (0.080 + 0.105 * way) * (1.0 if number == 0 else 0.7)
         cut = np.maximum(cut, depth * (1.0 - even(0.012, half, aside)) * np.clip(0.62 + 0.55 * waves(seed + 20 + number, x / 1.7, y / 3.0), 0.28, 1.0))
     cut *= (0.35 + 0.65 * way) * foot * even(0.08, 0.50, y)
     fan = even(0.10, 0.45, y) * even(1.10, 0.55, y) if up else even(2.5, 3.1, y) * even(4.1, 3.5, y)
     clods = 0.032 * waves(seed + 6, x / 0.19, y / 0.30) * even(-0.3, 0.6, waves(seed + 9, x / 1.4, y / 1.0)) + 0.030 * waves(seed + 7, x / 0.8, y / 0.7)
-    raised = 0.085 * even(0.20, 1.6, y) + 0.035 * fan * even(-0.2, 0.7, waves(seed + 8, x / 0.7, y / 3.0)) + clods * even(0.12, 0.6, y) - 0.20 * cut
+    raised = 0.085 * even(0.20, 1.6, y) + 0.035 * fan * even(-0.2, 0.7, waves(seed + 8, x / 0.7, y / 3.0)) + clods * even(0.12, 0.6, y) - 0.135 * cut          # deeper and narrower, their walls stood at 70 degrees, as no loose gravel does
     p[..., 1] += w * raised
     # Above the terrain as far as the slope reaches, and at its end under it. On the flat the terrain's lip covers the strip's outer edge; it comes out from under it as the bend steepens.
     p[..., 1] += np.where(y > 0.05, np.maximum(facets + 0.010 - p[..., 1], 0.0) * even(0.1, 0.5, w), 0.0)
@@ -196,7 +198,8 @@ def fan(line, out, ground, along, step):
     aside = (line[-1] - line[1]) * (1, 0, 1)
     aside /= np.linalg.norm(aside)
     d = np.concatenate([np.array([-0.16, 0.0]), np.linspace(0.15, STRIP, 17), STRIP + np.array([0.06, 0.15, 0.30, 0.50, 0.80, 1.15, 1.6])])
-    away = np.array([0.0, 0.06, 0.14, 0.24, 0.36, 0.50, 0.66, 0.84, 1.04, 1.26, 1.50, 1.78, 2.10, 2.5, 3.0, 3.6])
+    away = np.array([0.0, 0.10, 0.20, 0.32, 0.45, 0.60, 0.76, 0.94, 1.14, 1.36, 1.60, 1.86, 2.16, 2.5, 3.0, 3.6])
+    away[1:] = np.abs(np.round((along + step * away[1:]) / FINE) * FINE - along)      # rows whose coordinate Nanite keeps, as in rilled()
     top = np.stack([np.interp(d, COLUMNS, line[:, k]) for k in range(3)], 1) + aside * np.maximum(d - STRIP, 0.0)[:, None]
     p = top[None] + out * away[:, None, None]
     x, z = p[..., 0], p[..., 2]
@@ -208,7 +211,9 @@ def fan(line, out, ground, along, step):
     y = top[None, :, 1] - 0.27 * fallen ** 2 / (fallen + 0.30) - 0.55 * over ** 2 / (over + 0.10) + uneven * np.maximum(np.minimum(over / 0.3, 1.0), even(0.0, 0.4, away)[:, None])
     p[..., 1] = np.maximum(y, ground(p[..., [0, 2]].reshape(-1, 2)).reshape(x.shape) - 0.06)
     p[0, :len(d) - 7, 1] = top[:len(d) - 7, 1]
-    return finish(p, np.broadcast_to(d / STRIP, x.shape), along + step * np.broadcast_to(away[:, None], x.shape))
+    # Past the end the shader is told of a place further out than it is: there it draws the soil that the ground draws too (road_shaders.py Outside), and the fan has no end to be seen.
+    out_of = d + 1.5 * even(0.0, 0.9, away[:, None])
+    return finish(p, out_of / STRIP, along + step * np.broadcast_to(away[:, None], x.shape))
 
 
 def banks(name, made, ground, laid):

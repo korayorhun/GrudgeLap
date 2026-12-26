@@ -5,7 +5,8 @@
 // along its row), Wetness, Brightness, Sheer, Afar
 // (how much darker a crown is where the shadows between its twigs are too fine for the shadow maps: its hollows more, its outer leaves less), Distance (cm from the eye), LeafLight (GlpLook.h: how much of a
 // midday sun's way through the leaves the hour's light finds; under a low sun and a grey sky the leaves stand in each other's way, which no shadow map this fine shows),
-// Even, Stand, StandRow (the grasses: how far a distant blade takes its stand's hue, and where in the palette that lies).
+// Deep (grass, weeds, flowers: how much of the shade between the blades is drawn here, from the openness in Vertex.w),
+// Lift (trees that the traced light sees: this share of the stored shade is left to it, or it is counted twice and a crown against the sun is a black hole), Even, Stand, StandRow (the grasses: how far a distant blade takes its stand's hue, and where in the palette that lies).
 // Outputs: base colour; Through (light sent through), Roughness, Occlusion.
 float2 m = Position.xy * 0.01;
 float2 plan = (m + 1100.5) / 2201.0;
@@ -16,15 +17,24 @@ float wetGround = lerp(0.36, Plan.SampleLevel(PlanSampler, plan, 1.0).r, inside)
 // July: even the damp ground's grass has begun to turn (a photograph of the park road's verge: red and green equal, blue a third of them).
 // The drift from green to straw runs over stands of some thirty metres and, wider, over whole slopes of two hundred.
 float shift = Dryness * (0.80 - 0.60 * wetGround + 0.8 * (mid.r - 0.5) + 1.6 * (broad.g - 0.5)) + 0.16 * (Chance - 0.5) + 0.10 * (Vertex.x - 0.5);
+// Tufts and small colonies, half a metre to a metre wide: what is left to see of a meadow once its blades are finer than a pixel and the picture moves.
+float metres = Distance * 0.01;
+float tuft = 0.0;
+if (Deep > 0.0 && metres < 110.0)
+{
+    float4 colony = Noise.SampleLevel(NoiseSampler, m / 7.3, 0.0);
+    float seen = Deep * (1.0 - smoothstep(50.0, 110.0, metres));
+    tuft = 1.10 * seen * (colony.r - 0.5);
+    shift += 0.70 * seen * (colony.b - 0.5);
+}
 float3 tone = Palette.SampleLevel(PaletteSampler, float2(clamp(Tone.x + shift, 0.008, 0.992), Tone.y), 0.0).rgb;
 // No two blades and no two stands reflect alike.
-float share = 1.0 + 0.30 * (Vertex.x - 0.5) + 0.24 * (Chance - 0.5) + 0.35 * (mid.g - 0.5) + 0.60 * (broad.r - 0.5);
+float share = 1.0 + (Even > 0.0 ? 0.70 : 0.30) * (Vertex.x - 0.5) + 0.24 * (Chance - 0.5) + 0.35 * (mid.g - 0.5) + 0.60 * (broad.r - 0.5) + tuft;
 tone *= share * Brightness;
 // Some sixty metres off a blade is finer than a pixel, and the pixel gets the colour of the one that the simplified mesh has kept there. Green leaves and dead straw lie far apart in hue (they are
 // different rows of the palette, so no shift along a row brings them together): the meadow was a lime field strewn with pale pips. In photographs the grain of a far meadow is light and dark, and
 // the hue belongs to the stand: a drift some tens of metres wide is tawny, russet or green as a whole. So a blade keeps its light and takes the hue of its stand, which the slow part of
 // the drift above gives.
-float metres = Distance * 0.01;
 if (Even > 0.0 && metres > 60.0)
 {
     float away = Even * smoothstep(60.0, 160.0, metres);
@@ -35,10 +45,19 @@ if (Even > 0.0 && metres > 60.0)
     stand *= lerp(float3(1.0, 1.0, 1.0), float3(1.18, 0.88, 0.92), 0.6 * smoothstep(0.50, 0.62, 0.6 * slowBroad.b + 0.4 * slowMid.b));
     const float3 LIGHT = float3(0.2126, 0.7152, 0.0722);
     tone = lerp(tone, stand * dot(tone, LIGHT) / max(dot(stand, LIGHT), 0.001), away);
-    // Out there no shadow map draws the shade between the blades: under the high sun the meadow had nine tenths of the light of the rock behind it, in photographs it has six or seven.
-    tone *= 1.0 - 0.22 * away * LeafLight;
 }
-float open = Vertex.w;
+float open = lerp(Vertex.w, 1.0, Lift);
+// No shadow map draws the shade between the blades, from some metres off: without this the meadow under the high sun has nine tenths of the light of the rock behind it, where photographs show six or
+// seven, and nearer by it lies there as pale felt. A path tracer gives this very grass half to two thirds of what its leaves alone would send back, the tips nearly all of it, the feet a quarter.
+// What of that is still missing from the picture changes with the distance; the pairs for 14, 50 and 160 m are set by pictures of the drive: the median of sunlit grass at 0.20 to 0.26 of white, as
+// in photographs of the valley, and banks seen from above not black.
+if (Deep > 0.0)
+{
+    float middle = smoothstep(14.0, 50.0, metres), distant = smoothstep(60.0, 160.0, metres);
+    float feet = lerp(lerp(0.36, 0.50, middle), 0.30, distant);
+    float tips = lerp(lerp(lerp(1.04, 0.82, smoothstep(3.0, 14.0, metres)), 0.92, middle), 0.86, distant);
+    tone *= lerp(1.0, lerp(feet, tips, smoothstep(0.28, 1.0, open)), Deep * smoothstep(1.5, 10.0, metres) * LeafLight);
+}
 Occlusion = lerp(0.25, 1.0, open);
 // The light that reaches a blade deep in the stand has passed other leaves; what it sends back is darker and yellower than its own colour. The shadow maps are too coarse
 // for the shade between blades: measured against photographs of the valley a meadow without this was an even lawn, half as bright again as the sky over it.

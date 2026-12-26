@@ -86,6 +86,8 @@ private:
 	FVector3f Head = FVector3f::ZeroVector;
 	FVector ChaseEye = FVector::ZeroVector;
 	bool bChaseSet = false;
+	float ChaseSway = 0.f;   // how far to the right of the car the chase camera is aimed, metres (0.96): into the bend
+	float ChaseOpen = 0.f;   // how far its lens is open, 0 to 1 (0.96): it follows the speed in a third of a second
 	// The film camera: its eye, the car's way over the ground as it follows it, and the point it looks at.
 	FVector FilmEye = FVector::ZeroVector;
 	FVector FilmWay = FVector::ZeroVector;

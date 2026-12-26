@@ -18,9 +18,10 @@ namespace
 {
 	/** By EGlpHour (day, sunrise, night, dusk): the peak's light on the land in lux, on the deck in times its own light, and the channel's own in cd/m2: some hundred times the
 	 *  hour's white. By day a real stroke hardly lights the land, by night a near one makes it day; these keep the first to be seen and the second to be borne. Lent: what the hour's
-	 *  directional light gives the land when no stroke has borrowed it, as a share of the sky's light. */
+	 *  directional light gives the land when no stroke has borrowed it, as a share of the sky's light: the night's follows from GlpLook.h, GroundLux by the sine of its height over the deck's 0.35 lux by
+	 *  SkyGain and SkyLightGain. */
 	struct FHourLight { float Land, Deck, Channel, Lent; };
-	constexpr FHourLight HourLights[] = { { 5200.f, 1.1f, 250000.f, 0.15f }, { 1700.f, 2.6f, 77000.f, 0.15f }, { 4.5f, 12.f, 90.f, 2.6f }, { 1200.f, 3.2f, 89000.f, 0.15f } };
+	constexpr FHourLight HourLights[] = { { 5200.f, 1.1f, 250000.f, 0.15f }, { 1700.f, 2.6f, 77000.f, 0.15f }, { 4.5f, 6.f, 90.f, 0.53f }, { 1200.f, 3.2f, 89000.f, 0.15f } };
 
 	constexpr float ReturnFade = 0.026f;                  // s, one return stroke's light
 	constexpr float GlowPower = 0.14f, GlowFade = 0.10f;  // the current that goes on between and after them
@@ -322,7 +323,7 @@ void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* S
 	}
 	if (USkyLightComponent* Sky = SkyLight.Get())
 	{
-		// The deck's own light on the land and in the wet road; its new picture of the sky would come some frames late. With it what the borrowed light gave: by night most of the land's (0.95).
+		// The deck's own light on the land and in the wet road; its new picture of the sky would come some frames late. With it what the borrowed light gave: by night a third of the land's.
 		Sky->SetIntensity(Borrowed->SkyIntensity * (1.f + Of.Lent + 0.10f * Of.Deck * Now));
 	}
 }

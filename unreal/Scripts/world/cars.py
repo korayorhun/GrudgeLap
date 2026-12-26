@@ -49,21 +49,27 @@ float3 day = Colour * Air.a * lerp(0.3, 1.0, saturate(N.z * 0.5 + 0.5));
 float3 v = normalize(V);
 float facing = dot(N, v), up = 2.0 * facing * N.z - v.z, glance = pow(1.0 - saturate(facing), 5.0);
 float sky = glance / (1.0 + 2.5 * glance) * smoothstep(0.35, 0.85, N.z) * smoothstep(-0.25, 0.15, up) * lerp(1.35, 0.45, smoothstep(0.12, 0.60, up)) * (1.0 - smoothstep(0.65, 0.95, up));
+// Panes: a satin metal gives nothing back as a dull thing does. It shows the windows, blurred: bright where the mirrored ray leaves over the sill, less under the roof, dark towards seats and floor. The
+// engine finds none of that in here, and pods of metallic paint were one even grey, like clay, however they were curved.
+day *= lerp(1.0, lerp(0.35, 1.5, smoothstep(-0.30, 0.45, up)) * (1.0 - 0.5 * smoothstep(0.60, 0.95, up)) / lerp(0.3, 1.0, saturate(N.z * 0.5 + 0.5)), Panes);
 // Cool: how blue that light is; bluer than this a black dashboard looks painted blue, for the picture's white is the sun's, not the sky's (0.93).
 // Under a low sun the lids do without the engine's reflection of the sky too (CABIN_HLSL): here they get that part back.
 float low = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
 return Shade * Air.rgb * (day + Sheen * (1.0 + 0.6 * low) * sky * 2.0 * min(Air.a, 0.3) * float3(1.0 - Cool, 1.0, 1.0 + Cool));"""
 
 
-def daylight(m, colour, shade, x, y, sheen=None):
-    """The light a cabin's surface gives back of the day outside, cd/m2: the engine's own bounced light hardly finds its way in. sheen: how much of the sky a dark skin mirrors (none without)."""
+def daylight(m, colour, shade, x, y, sheen=None, panes=None):
+    """The light a cabin's surface gives back of the day outside, cd/m2: the engine's own bounced light hardly finds its way in. sheen: how much of the sky a dark skin mirrors (none without); panes: how far a
+    satin metal shows the windows."""
     air = scene.node(m, unreal.MaterialExpressionCollectionParameter, x, y, collection=eal.load_asset("/Game/GrudgeLap/Materials/MPC_Weather"), parameter_name="AirLight")
     # Below 0: a little warm. The engine's own reflection of the sky on the same skin is blue, and the two together have to come out grey.
     cool = scene.node(m, unreal.MaterialExpressionConstant, x, y + 400, r=0.0) if sheen is None else ue.scalar(m, "Cool", -0.12, x, y + 400)
     if sheen is None:
         sheen = scene.node(m, unreal.MaterialExpressionConstant, x, y + 300, r=0.0)
+    if panes is None:
+        panes = scene.node(m, unreal.MaterialExpressionConstant, x, y + 500, r=0.0)
     return ue.custom(m, CABIN_FILL_HLSL, {"Colour": colour, "Shade": shade, "Air": air, "N": scene.node(m, unreal.MaterialExpressionPixelNormalWS, x, y + 100), "V": scene.node(m, unreal.MaterialExpressionCameraVectorWS, x, y + 200),
-                                          "Sheen": sheen, "Cool": cool}, {}, x=x + 300, y=y, description="Daylight in the cabin")
+                                          "Sheen": sheen, "Cool": cool, "Panes": panes}, {}, x=x + 300, y=y, description="Daylight in the cabin")
 
 
 def both(m, a, b, x, y):
@@ -125,7 +131,7 @@ def cabin_master(name="M_Cabin", bones=False):
     # Times the vertex colour (a glow that fades, a red print among white ones); it holds no occlusion, which would eat the numerals: that is its alpha.
     lit = ue.custom(m, "return Base * Vertex.rgb * Lit.rgb * On;", {"Base": (reads["Base"], "RGB"), "Vertex": rgba, "Lit": ue.vector(m, "Lit", (0.0, 0.0, 0.0, 0.0), -1050, 1500), "On": lamps_on(m, -1050, 1650)}, {}, y=1500, description="Lit")
     return ue.finish(m, usages=("nanite",), base=(made, "Body"), normal=bump, roughness=(made, "Roughness"), occlusion=(made, "Occlusion"), specular=(made, "Specular"), metallic=metal,
-                     emissive=both(m, shining(m, lit, -150, 1500), daylight(m, (made, "return"), (made, "Occlusion"), -600, 1750, ue.scalar(m, "Sheen", 0.0, -900, 1900)), 50, 1500))
+                     emissive=both(m, shining(m, lit, -150, 1500), daylight(m, (made, "return"), (made, "Occlusion"), -600, 1750, ue.scalar(m, "Sheen", 0.0, -900, 1900), ue.scalar(m, "Panes", 0.0, -900, 1980)), 50, 1500))
 
 
 def level_materials():
@@ -147,7 +153,7 @@ def surfaces(package, path, master, worn=None):
         row = table[extras["surface"]]
         pbr = entry.get("pbrMetallicRoughness", {})
         scalars = {"Repeats": 1.0 / (row["metres"] * extras.get("size", 1.0)), "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
-                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0)}
+                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0), "Panes": extras.get("panes", 0.0)}
         if worn is not None and all(abs(mel.get_material_instance_scalar_parameter_value(worn[name], key) - value) < 1e-3 for key, value in scalars.items()):
             continue
         maps = {}

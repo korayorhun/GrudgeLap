@@ -75,7 +75,14 @@ class Stems:
         s = s * end[:, None]
         taper = np.interp(s, [0, 0.5, 1.0], [1.0, 0.78, 0.42])
         shade = np.asarray(u)[:, None] if u_top is None else np.asarray(u)[:, None] + (np.asarray(u_top) - np.asarray(u))[:, None] * s
-        self.m.tube(read(self.p, s), np.asarray(radius)[:, None] * taper, row, np.broadcast_to(shade, s.shape), self.phase, thin, sides, kind="stem")
+        path, shade, width = read(self.p, s), np.broadcast_to(shade, s.shape), 2.0 * np.asarray(radius)[:, None] * taper
+        if sides > 3:
+            self.m.tube(path, width / 2, row, shade, self.phase, thin, sides, kind="stem")
+        # Two strips crosswise. Nanite keeps a plant's area as it leaves out triangles by letting the open edges grow; a thin closed tube has none and is the first thing to go: flowers and seed
+        # heads hung in the air from some ten metres on.
+        a = self.m.rng.uniform(0, np.pi, self.n)
+        for turn in (0.0, np.pi / 2) if sides == 3 else (0.0,):
+            self.m.ribbon(path, width * (1.0 if sides == 3 else 1.5), heading(a + turn), row, shade, self.phase, thin=thin, fold=0.8, tip=False, kind="stem")
 
     def at(self, i, s):
         """Points and directions of the stems i at the shares s."""
@@ -412,8 +419,9 @@ def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4,
     root = np.stack([x, y, np.zeros(k)], 1)
     out = 0.02 + 0.11 * q * r.uniform(0.3, 1.5, k)                                       # shoots lean away from the clump's middle
     push = np.stack([np.cos(a), np.sin(a)], 1) * out[:, None] + lean[c] + r.normal(0, 0.035, (k, 2))
-    size = np.clip(vigour[c] * np.exp(r.normal(0, 0.13, k)), 0.25, 1.35)
-    shade = s["u"] + tone[c] + r.normal(0, 0.05, k)
+    size = np.clip(vigour[c] * np.exp(r.normal(0, 0.16, k)), 0.22, 1.40)
+    shade = s["u"] + tone[c] + r.normal(0, 0.06, k)
+    limp = limp * np.exp(r.normal(0, 0.32, n))[c]                                        # one tuft stands, the next one has given way
     plane = r.uniform(0, 2 * np.pi, k)
     flowers = r.random(k) < s["culm"] * culms
 
@@ -428,12 +436,12 @@ def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4,
     stand = (0.012 + s["rise"] * (1 - age) * r.uniform(0.75, 1.2, j)) * size[t]
     length = blade + stand
     first = pick(r, *s["first"], j) * (0.40 + 0.95 * age)
-    amount = pick(r, *s["amount"], j) * (0.50 + 0.85 * age) * np.clip(blade / np.mean(s["blade"]), 0.6, 1.4) * limp
+    amount = pick(r, *s["amount"], j) * (0.50 + 0.85 * age) * np.clip(blade / np.mean(s["blade"]), 0.6, 1.4) * limp[t]
     az = plane[t] + np.pi * (order % 2) + r.normal(0, 0.45, j)
     u = np.clip(shade[t] + 0.10 * (age - 0.5) + r.normal(0, 0.055, j) + dryness * r.random(j) ** 2, 0.0, 0.95)
     dead = r.random(j) < (0.17 + 0.35 * dryness) * age ** 2 * 2
     u = np.where(dead, r.uniform(0.80, 0.98, j), u)
-    width = pick(r, *s["width"], j) * np.clip(size[t], 0.7, 1.15) ** 0.5
+    width = pick(r, *s["width"], j) * np.clip(size[t], 0.7, 1.15) ** 0.5 * np.exp(r.normal(-0.10, 0.30, j))
     for long_ in (False, True):                                                          # long leaves get four segments, the others three
         w = (blade > np.mean(s["blade"]) * 1.02) == long_
         blades(m, root[t[w]], az[w], first[w], amount[w], length[w], width[w], s["row"], u[w], segments=4 if long_ else 3, start=(stand / length)[w], sheath=0.03, broken=broken * 2 if long_ else 0.0,
@@ -454,7 +462,7 @@ def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4,
     for q, at in enumerate(nodes):
         p, d = stems.at(np.arange(len(i)), np.minimum(at + r.normal(0, 0.03, len(i)), share - 0.04))
         length = r.uniform(*s["blade"], len(i)) * (1.05 - 0.17 * q) * size[i]
-        blades(m, p, plane[i] + np.pi * q + r.normal(0, 0.4, len(i)), r.uniform(0.25, 0.65, len(i)), r.uniform(0.2, 1.3, len(i)) * limp, length, pick(r, *s["width"], len(i)) * 1.05, s["row"],
+        blades(m, p, plane[i] + np.pi * q + r.normal(0, 0.4, len(i)), r.uniform(0.25, 0.65, len(i)), r.uniform(0.2, 1.3, len(i)) * limp[i], length, pick(r, *s["width"], len(i)) * 1.05, s["row"],
                np.clip(shade[i] + 0.05 + 0.35 * age * (q == 0), 0, 0.95), segments=4 if q < 2 else 3, broken=0.08, brown=0.30, lean=push[i] * 0.5)
 
 
@@ -526,17 +534,23 @@ def tall_patch(palette, seed, mix, straw=1.0, height=1.0, ripe=0.4, tone=0.0, cl
     names = list(mix)
     score = np.stack([np.log(mix[k]) + 0.75 * waves(r, x, y, 1.1) - 0.8 * np.log(-np.log(r.random(len(x)))) for k in names], 1)
     kind = score.argmax(1)
-    vigour = np.minimum(height * np.clip(np.exp(0.14 * waves(r, x, y, 0.9) + r.normal(0, 0.10, len(x))), 0.62, 1.28), 1.28)
-    shift = tone + 0.045 * waves(r, x, y, 0.7) + r.normal(0, 0.035, len(x))
+    # Tufts, some a third higher than others, and hollows between them: what the eye reads as grass at twenty metres is their lit tops before their dark feet, not the blades.
+    tuft = waves(r, x, y, 0.52)
+    hollow = tuft + 0.35 * r.normal(0, 1, len(x)) < -1.05
+    c, x, y, tuft = c[~hollow], x[~hollow], y[~hollow], tuft[~hollow]
+    kind = kind[~hollow]
+    vigour = np.minimum(height * np.clip(np.exp(0.20 * tuft + 0.10 * waves(r, x, y, 1.1) + r.normal(0, 0.13, len(x))), 0.42, 1.36), 1.34)
+    shift = tone - 0.03 + 0.075 * waves(r, x, y, 0.45) + r.normal(0, 0.060, len(x))
     a = r.uniform(0, 2 * np.pi)
     lean = np.stack([np.cos(a) * wind + 0.055 * waves(r, x, y, 1.3), np.sin(a) * wind + 0.055 * waves(r, x, y, 1.3)], 1)
     for i, k in enumerate(names):
         on = kind == i
         sward(m, c[on], k, vigour[on], shift[on], lean[on], ripe=ripe, culms=culms)
-    dead_leaves(m, c, int(1250 * straw), tone=0.42, long=(0.08, 0.10 + 0.16 * height))
-    dead_leaves(m, c, int(900 * straw), tone=0.28, low=0.10, long=(0.16 * height, 0.36 * height), segments=4, spread_=0.03)
-    dead_stems(m, c, int(100 * straw), height=(0.20 * height, 0.50 * height))
-    thatch(m, w, mat, a, tone=0.62 if not gaps else 0.45, bare=bare, height=0.012)
+    # Under the green lies what died in other years, grey to rotten brown; only a few pale leaves of the last one still stand.
+    dead_leaves(m, c, int(1400 * straw), tone=0.74, long=(0.08, 0.10 + 0.16 * height), spread_=0.075)
+    dead_leaves(m, c, int(620 * straw), tone=0.40, low=0.10, long=(0.16 * height, 0.36 * height), width=(0.0012, 0.0030), segments=4, spread_=0.03)
+    dead_stems(m, c, int(120 * straw), height=(0.20 * height, 0.56 * height), tone=0.48)
+    thatch(m, w, mat, a, tone=0.86 if not gaps else 0.66, bare=bare, height=0.012)
     if forbs:
         small_forbs(m, spread(r, w, forbs, 0.12))
     return m.finish(period=2.0)
@@ -565,7 +579,7 @@ def tussocks(m, c, radius, tone, dryness, lean, long=(0.15, 0.28), width=(0.0016
     for gone in (False, True):
         for long_ in (False, True):
             w = (dead == gone) & ((length > 0.17) == long_)
-            blades(m, root[w], az[w], first[w], amount[w], length[w], r.uniform(*width, w.sum()), "straw" if gone else row, np.clip(r.normal(0.34, 0.17, w.sum()), 0, 1) if gone else u[w],
+            blades(m, root[w], az[w], first[w], amount[w], length[w], r.uniform(*width, w.sum()), "straw" if gone else row, np.clip(r.normal(0.52, 0.20, w.sum()), 0, 1) if gone else u[w],
                    segments=4 if long_ else 3, broken=(0.16 if gone else 0.04) if long_ else 0.0, brown=0.0 if gone else 0.35, reach=(0.08, 0.5), lean=push[w], thin=0.6 if gone else 0.9, twist=0.9, swirl=0.45,
                    floor=0.003, kind="straw" if gone else "blade")
 
@@ -647,7 +661,7 @@ def dry_patch(palette, seed, plants=48, big=(0.024, 0.072), tone=0.16, dryness=0
     c = spread(r, w, plants, 0.17)
     x, y = c[:, 0], c[:, 1]
     radius = np.exp(r.uniform(np.log(big[0]), np.log(big[1]), len(c)) + 0.12 * waves(r, x, y, 1.2))
-    colour = np.clip(tone + r.normal(0, 0.08, len(c)) + 0.06 * waves(r, x, y, 1.0), 0, 0.8)
+    colour = np.clip(tone + r.normal(0, 0.12, len(c)) + 0.06 * waves(r, x, y, 1.0), 0, 0.8)
     dry = np.clip(dryness * r.uniform(0.2, 1.8, len(c)), 0, 1.2)
     a = r.uniform(0, 2 * np.pi)
     lean = np.stack([np.cos(a) * 0.07 + 0.06 * waves(r, x, y, 1.2), np.sin(a) * 0.07 + 0.06 * waves(r, x, y, 1.2)], 1)
@@ -664,7 +678,7 @@ def dry_patch(palette, seed, plants=48, big=(0.024, 0.072), tone=0.16, dryness=0
         t = spread(r, w, seedlings, 0.07)
         tussocks(m, t, r.uniform(0.009, 0.020, len(t)), np.clip(r.normal(0.40, 0.2, len(t)), 0, 1), np.full(len(t), 0.5), np.zeros((len(t), 2)), long=(0.05, 0.12), width=(0.0014, 0.0020), old=0.35, leaves=0.85)
         stalks(m, t, np.full(len(t), 0.02), 5.0, (0.12, 0.26), 0.7, "bluegrass", np.zeros((len(t), 2)), old=0.2, thick=0.0006)
-    thatch(m, w, mat, a, tone=0.40, long=(0.09, 0.34), width=(0.0015, 0.0034), bare=bare, height=0.022, around=c)
+    thatch(m, w, mat, a, tone=0.68, long=(0.09, 0.34), width=(0.0012, 0.0034), bare=bare, height=0.022, around=c)
     if forbs:
         small_forbs(m, spread(r, w, forbs, 0.15), 0.75)
     return m.finish(period=2.0)
@@ -738,24 +752,25 @@ def far_patch(palette, seed, rows, shoots, wide, long, tone, straw, heads_, head
         blades(m, root[on], az[on], angle[on] + fa, bent[on] * fb, length[on] * fl, r.uniform(*wide, on.sum()), name, np.clip(colour[on] if q < len(names) else r.normal(0.40, 0.2, on.sum()), 0, 1), segments=2, broken=0.0, brown=0.18,
                reach=(0.1, 0.4), lean=push[on], thin=1.0 if q < len(names) else 0.6, twist=0.5, swirl=0.5, kind="blade" if q < len(names) else "straw")
     if mat:
+        mat *= 2
         x, y = c[r.integers(0, k, mat)].T
-        blades(m, np.stack([x, y, np.full(mat, 0.004)], 1), r.uniform(0, 2 * np.pi, mat), r.uniform(1.35, 1.6, mat), r.normal(0, 0.1, mat), r.uniform(0.15, 0.40, mat), r.uniform(0.012, 0.030, mat), "straw", np.clip(r.normal(0.5, 0.2, mat), 0, 1),
+        blades(m, np.stack([x, y, np.full(mat, 0.004)], 1), r.uniform(0, 2 * np.pi, mat), r.uniform(1.35, 1.6, mat), r.normal(0, 0.1, mat), r.uniform(0.15, 0.40, mat), r.uniform(0.005, 0.014, mat), "straw", np.clip(r.normal(0.74, 0.2, mat), 0, 1),
                segments=2, broken=0.0, brown=0.0, twist=0.3, floor=r.uniform(0.003, 0.02, mat), thin=0.5, kind="straw")
-    # heads: two broad flakes on a thin stem each, at the height they have in the near patch
+    # heads: four slim flakes about the top of a thin stem each, at the height they have in the near patch; the stem as tan as the head, or among green blades the head hangs in the air
     j = r.choice(k, heads_, replace=False)
     tall = np.minimum(r.uniform(*top, heads_) * size[j] ** 0.7, r.uniform(0.62, 0.74, heads_))
     way = unit(np.stack([push[j, 0] * 0.7 + r.normal(0, 0.10, heads_), push[j, 1] * 0.7 + r.normal(0, 0.10, heads_), np.ones(heads_)], 1))
     phase = r.random(heads_)
-    age = np.clip(r.normal(ripe, 0.18, heads_) + 0.4 * (colour[j] - tone), 0, 1)
+    age = np.clip(r.normal(0.75 * ripe, 0.18, heads_) + 0.4 * (colour[j] - tone), 0, 1)
     names = list(head_rows)
     kind = r.choice(len(names), heads_, p=np.array(list(head_rows.values())) / sum(head_rows.values()))
     side = unit(np.cross(way, r.normal(size=way.shape)))
-    m.ribbon(np.stack([root[j] + way * (tall * 0.3)[:, None], root[j] + way * tall[:, None]], 1), np.array([[0.0060, 0.0]]), side, "culm", np.clip(0.05 + 0.6 * age, 0, 1), phase, thin=0.2, fold=0.7, kind="stem")
-    for q in range(2):
-        d = unit(way + np.stack([push[j, 0] * 3 + r.normal(0, 0.35, heads_), push[j, 1] * 3 + r.normal(0, 0.35, heads_), r.uniform(-0.6, 0.2, heads_)], 1))
-        long_ = r.uniform(*head_size[:2], heads_)
-        b = root[j] + way * (tall - long_ * (0.9 + 0.5 * q))[:, None] + r.normal(0, 0.010, (heads_, 3))
+    m.ribbon(np.stack([root[j] + way * (tall * 0.25)[:, None], root[j] + way * tall[:, None]], 1), np.array([[0.0034, 0.0030]]), side, "culm", np.clip(0.35 + 0.6 * age, 0, 1), phase, thin=0.2, fold=0.7, tip=False, kind="stem")
+    for q in range(4):
+        d = unit(way + np.stack([push[j, 0] * 3 + r.normal(0, 0.40, heads_), push[j, 1] * 3 + r.normal(0, 0.40, heads_), r.uniform(-0.5, 0.2, heads_)], 1))
+        long_ = 0.62 * r.uniform(*head_size[:2], heads_)
+        b = root[j] + way * (tall - long_ * (0.75 + 0.5 * q))[:, None] + r.normal(0, 0.004, (heads_, 3))
         for z, name in enumerate(names):
             on = kind == z
-            flakes(m, b[on], d[on], long_[on], r.uniform(*head_size[2:], on.sum()), name, age[on], phase[on], thin=0.4)
+            flakes(m, b[on], d[on], long_[on], 0.62 * r.uniform(*head_size[2:], on.sum()), name, age[on], phase[on], thin=0.4)
     return m.finish(period=4.0)

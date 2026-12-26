@@ -71,6 +71,18 @@ struct FGlpDamage::FFrame
 	float Grain = 1.f;                                             // how coarse the small folds are, by how finely the crash file is cut there (crash_prepare.py, length_wanted)
 	uint32 Seed = 1;
 	EGlpStruck Struck = EGlpStruck::Wall;
+
+	/** The folded bonnet (Crumple): a net of flat triangles over the flat sheet. No faces: it gives way as the rest of the car does. */
+	struct FFace
+	{
+		int32 Corner[3];
+		FVector3f Share[3];      // how much of a corner's move a place has: a plane over the flat sheet (x, metres from the hinge, 1)
+		float Reach[3];          // metres from that corner to the edge across from it
+		float Sharp[3];          // how sharply the sheet is folded along that edge, 0..1
+	};
+	TArray<FFace, TInlineAllocator<48>> Faces;
+	TArray<FVector3f, TInlineAllocator<36>> Goes;      // the corners' moves
+	float Stands = 0.f;                                // how far the sheet has folded, 0..1
 };
 
 struct FGlpDamage::FWork
@@ -199,74 +211,195 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 }
 
 /**
- * The bonnet under a blow from ahead. It is held at its rear edge by the hinges and pushed at its front edge, and a sheet does not get shorter: it stands up in one sharp fold, two halves
- * that lean on each other like a tent, highest where the front was pushed in most. The fold runs askew and up and down, and neither half stays flat: a straight ridge between two even
- * faces is a cardboard box's.
+ * The bonnet under a blow from ahead. It is held at its rear edge by the hinges and pushed at its front edge, and a sheet does not get shorter: it stands up in a fold, two halves that lean on
+ * each other like a tent. Nor does it get longer, so it cannot follow the push of a trunk as a dome does: it breaks into a few flat faces between hard creases, each of which mirrors another
+ * piece of the sky. So the tent is worked out for four or five lines along the car only, one where it was struck, and flat triangles lie between them.
  */
-bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain)
+void FGlpDamage::Crumple(FFrame& B)
 {
 	const float Whole = B.Hinge - B.Lip;
-	if (B.Push.Z < 0.5f || Whole < 0.25f)
+	if (B.Push.Z < 0.5f || Whole < 0.25f || B.Broad < 0.2f)
+	{
+		return;
+	}
+	auto Any = [&B](int32 Line, uint32 Which) { return Hash(static_cast<int32>(B.Seed), Line, static_cast<int32>(Which), 91u) * 2.f - 1.f; };
+	const float Side = 1.03f * B.Broad, Middle = FMath::Clamp(B.Point.X, -0.8f * B.Broad, 0.8f * B.Broad);
+	TArray<float, TInlineAllocator<9>> Lines;
+	Lines.Add(Middle + 0.05f * Any(0, 1u));
+	for (const float Sign : { -1.f, 1.f })
+	{
+		float X = Middle;
+		int32 Step = 0;
+		for (const float Width : { 0.27f, 0.36f, 0.42f })
+		{
+			Step++;
+			X += Sign * Width * (1.f + 0.22f * Any(Step, Sign < 0.f ? 2u : 4u));
+			if (Side - X * Sign < 0.13f)
+			{
+				break;
+			}
+			Lines.Add(X);
+		}
+		Lines.Add(Sign * Side);
+	}
+	Lines.Sort();
+	const int32 Count = Lines.Num();
+	TArray<FVector3f, TInlineAllocator<9>> Pushed;
+	float Most = 0.f;
+	int32 Struck = 0;
+	for (int32 i = 0; i < Count; i++)
+	{
+		FVector3f Goes;
+		Give(B, FVector3f(Lines[i], B.Point.Y, B.Lip), Goes, nullptr, nullptr);
+		Pushed.Add(Goes);
+		// The first hand's breadth is the bumper's and the lock's.
+		Most = FMath::Max(Most, Goes.Z - 0.07f);
+		Struck = FMath::Abs(Lines[i] - Middle) < FMath::Abs(Lines[Struck] - Middle) ? i : Struck;
+	}
+	if (Most < 0.004f)
+	{
+		return;
+	}
+	B.Stands = FMath::Clamp(FMath::Min(Most, 0.72f * Whole) / 0.22f, 0.f, 1.f);
+	// Four corners on every line: the hinge, the ridge, the front half's own fold, the lip. At: x, metres from the hinge.
+	TArray<FVector2f, TInlineAllocator<36>> At;
+	for (int32 i = 0; i < Count; i++)
+	{
+		const bool bEdge = i == 0 || i == Count - 1;
+		const float X = Lines[i], Free = bEdge ? 0.f : 0.05f;
+		// Held by the rest of the sheet, what was not pushed itself comes up a little too.
+		const float D = FMath::Min(FMath::Max(Pushed[i].Z - 0.07f, 0.14f * Most * FMath::Exp(-FMath::Square((X - Middle) / 0.8f))), 0.72f * Whole), Hard = FMath::Clamp(D / 0.22f, 0.f, 1.f);
+		const float Fold = 0.53f + 0.05f * Any(i, 11u) + 0.07f * B.Slant * FMath::Clamp(X / B.Broad, -1.f, 1.f);
+		const float Rear = Fold * Whole, Fore = (1.f - Fold) * Whole, Base = FMath::Max(Whole - D, FMath::Abs(Rear - Fore) + 0.03f);
+		const float Cos = FMath::Clamp((Rear * Rear + Base * Base - Fore * Fore) / (2.f * Rear * Base), -1.f, 1.f);
+		const float Along = Rear * Cos + Hard * (bEdge ? 0.07f : 0.045f) * Any(i, 17u), High = Rear * FMath::Sqrt(1.f - Cos * Cos) * (0.91f + 0.09f * Any(i, 12u)) * (bEdge ? 0.76f : 1.f);
+		const float Foot = (0.015f + 0.10f * D) * FMath::Clamp(D / 0.05f, 0.f, 1.f), Share = 0.5f + 0.12f * Any(i, 15u);
+		// The second fold is pressed out by what the front half leans on; with one on every line that half was a paper lantern.
+		const float Bow = Hard * Fore * FMath::Max(0.10f + 0.17f * Any(i, 13u), 0.f), Long = FMath::Max(FMath::Sqrt(FMath::Square(High - Foot) + FMath::Square(Base - Along)), 1e-4f);
+		auto Put = [&](float Place, float T, float Up, float Far)
+		{
+			At.Add(FVector2f(Place, T * Whole));
+			B.Goes.Add(FVector3f(Pushed[i].X * T + 0.05f * Place * Up / Whole, Up, T * Whole - Far));
+		};
+		Put(X, 0.f, 0.f, 0.f);
+		Put(X + Free * Any(i, 14u), Fold, High, Along);
+		Put(X + Free * Any(i, 16u), Fold + (1.f - Fold) * Share, FMath::Lerp(High, Foot, Share) + Bow * (Base - Along) / Long, FMath::Lerp(Along, Base, Share) + Bow * (High - Foot) / Long);
+		Put(X, 1.f, Foot, Base);
+	}
+	TMap<uint32, FIntPoint> Edges;      // the edge's two corners: the faces beside it
+	auto Key = [](int32 I, int32 J) { return static_cast<uint32>(FMath::Min(I, J) * 64 + FMath::Max(I, J)); };
+	TArray<FVector3f, TInlineAllocator<48>> Normals;
+	auto Face = [&](int32 I, int32 J, int32 K)
+	{
+		const FVector2f A = At[I], U = At[J] - A, V = At[K] - A;
+		const float Twice = U.X * V.Y - U.Y * V.X;
+		if (FMath::Abs(Twice) < 1e-6f)
+		{
+			return;
+		}
+		FFrame::FFace Made;
+		Made.Corner[0] = I;
+		Made.Corner[1] = J;
+		Made.Corner[2] = K;
+		Made.Share[1] = FVector3f(V.Y, -V.X, V.X * A.Y - V.Y * A.X) / Twice;
+		Made.Share[2] = FVector3f(-U.Y, U.X, U.Y * A.X - U.X * A.Y) / Twice;
+		Made.Share[0] = FVector3f(0.f, 0.f, 1.f) - Made.Share[1] - Made.Share[2];
+		auto Stood = [&](int32 Corner) { return B.Goes[Corner] + FVector3f(At[Corner].X, 0.f, -At[Corner].Y); };
+		Normals.Add(FVector3f::CrossProduct(Stood(J) - Stood(I), Stood(K) - Stood(I)).GetSafeNormal());
+		for (int32 i = 0; i < 3; i++)
+		{
+			const int32 From = Made.Corner[(i + 1) % 3], To = Made.Corner[(i + 2) % 3];
+			Made.Reach[i] = FMath::Abs(Twice) / FMath::Max((At[From] - At[To]).Size(), 1e-4f);
+			Made.Sharp[i] = 0.f;
+			FIntPoint& Beside = Edges.FindOrAdd(Key(From, To), FIntPoint(INDEX_NONE, INDEX_NONE));
+			(Beside.X == INDEX_NONE ? Beside.X : Beside.Y) = B.Faces.Num();
+		}
+		B.Faces.Add(Made);
+	};
+	for (int32 i = 0; i + 1 < Count; i++)
+	{
+		for (int32 Row = 0; Row < 3; Row++)
+		{
+			const int32 I = i * 4 + Row, J = I + 4;
+			// The slanting creases run from the ridge over the blow out to the hinges and to the lip's corners.
+			if ((Row == 0) == (i >= Struck))
+			{
+				Face(I, J, I + 1);
+				Face(J, J + 1, I + 1);
+			}
+			else
+			{
+				Face(I, J, J + 1);
+				Face(I, J + 1, I + 1);
+			}
+		}
+	}
+	for (FFrame::FFace& Its : B.Faces)
+	{
+		for (int32 i = 0; i < 3; i++)
+		{
+			if (const FIntPoint Beside = Edges[Key(Its.Corner[(i + 1) % 3], Its.Corner[(i + 2) % 3])]; Beside.Y != INDEX_NONE)
+			{
+				Its.Sharp[i] = FMath::SmoothStep(0.20f, 0.75f, FMath::Acos(FMath::Clamp(Normals[Beside.X] | Normals[Beside.Y], -1.f, 1.f)));
+			}
+		}
+	}
+}
+
+/** Where a place of the bonnet goes: with the flat face of the folded sheet that it lies in (Crumple). */
+bool FGlpDamage::FoldLid(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain)
+{
+	if (B.Faces.IsEmpty())
 	{
 		return Give(B, P, Move, Crease, Contact, Strain);
 	}
-	Move = FVector3f::ZeroVector;
-	FVector3f Pushed;
-	float Touched = 0.f;
-	if (!Give(B, FVector3f(P.X, B.Point.Y, B.Lip), Pushed, nullptr, &Touched))
+	const float Whole = B.Hinge - B.Lip;
+	const FVector3f Place(P.X, FMath::Clamp(B.Hinge - P.Z, 0.f, Whole), 1.f);
+	const FFrame::FFace* In = &B.Faces[0];
+	FVector3f Share = FVector3f::ZeroVector;
+	float Least = -1e9f;
+	for (const FFrame::FFace& Face : B.Faces)
 	{
-		return false;
+		const FVector3f Its(Face.Share[0] | Place, Face.Share[1] | Place, Face.Share[2] | Place);
+		if (const float Worst = Its.GetMin(); Worst > Least)
+		{
+			Least = Worst;
+			In = &Face;
+			Share = Its;
+			if (Worst >= 0.f)
+			{
+				break;
+			}
+		}
 	}
-	// The first hand's breadth is the bumper's and the lock's.
-	const float D = FMath::Min(Pushed.Z - 0.07f, 0.72f * Whole);
-	if (D < 0.004f)
+	Move = B.Goes[In->Corner[0]] * Share.X + B.Goes[In->Corner[1]] * Share.Y + B.Goes[In->Corner[2]] * Share.Z;
+	const float T = Place.Y / Whole;
+	// No face is quite flat: a few millimetres over a hand's breadth or two, which the sky in the clear coat shows. More, and in more layers, made cloth of it.
+	Move.Y += B.Stands * FMath::SmoothStep(0.f, 0.18f, T) * (0.007f * CrumpleNoise(P * 3.2f, B.Seed + 14u) + 0.002f * CrumpleNoise(P * 7.5f, B.Seed + 15u));
+	if (Crease || Strain)
 	{
-		return Give(B, P, Move, Crease, Contact, Strain);
-	}
-	const float T = FMath::Clamp((B.Hinge - P.Z) / Whole, 0.f, 1.f);
-	auto Along1 = [&P, &B](float Often, uint32 Which) { return CrumpleNoise(FVector3f(P.X * Often + B.Shift * 9.f, 0.5f, 0.5f), B.Seed + Which); };
-	const float One = Along1(1.7f, 11u), Two = Along1(5.3f, 12u), Three = Along1(2.6f, 13u);
-	const float Across = FMath::Clamp(P.X / FMath::Max(B.Broad, 0.1f), -1.2f, 1.2f);
-	const float Hard = FMath::Clamp(D / 0.22f, 0.f, 1.f);
-	const float Fold = 0.53f + 0.06f * One + 0.078f * B.Slant * Across + 0.004f * Two;
-	const float Rear = Fold * Whole, Fore = (1.f - Fold) * Whole, Base = FMath::Max(Whole - D, FMath::Abs(Rear - Fore) + 0.03f);
-	const float Cos = FMath::Clamp((Rear * Rear + Base * Base - Fore * Fore) / (2.f * Rear * Base), -1.f, 1.f);
-	const float Along = Rear * Cos, High = Rear * FMath::Sqrt(1.f - Cos * Cos) * (0.90f - 0.15f * Across * Across + 0.05f * One + 0.015f * Two), Foot = 0.015f + 0.10f * D;
-	const bool bRear = T < Fold;
-	const float U = bRear ? T / Fold : (T - Fold) / (1.f - Fold);
-	// The rear half sags between the hinges and the fold; the front one is pressed out or in by what it leans on and has a second fold across it.
-	const float Arch = FMath::Sin(UE_PI * U);
-	const float Bow = Hard * (bRear ? Rear * (-0.035f + 0.045f * Three) * Arch : Fore * ((0.05f + 0.10f * Three) * Arch + (0.10f + 0.08f * One) * Tri(U)));
-	const float Far = (bRear ? U * Along - Bow * High / Rear : FMath::Lerp(Along, Base, U) + Bow * (High - Foot) / Fore);
-	const float Up = (bRear ? U * High + Bow * Along / Rear : FMath::Lerp(High, Foot, U) + Bow * (Base - Along) / Fore);
-	// Two or three long creases run from the blow to the corners, with large and nearly flat facets between them, and the free edges have sprung up. (With small buckles all over it, five layers of them,
-	// the sheet was cloth: steel mirrors the sky in few broad pieces.)
-	const float H = P.X - B.Point.X;
-	const float Phase = (P.Z - B.Lip) / 0.62f + 0.95f * FMath::Abs(H) / 0.72f + B.Shift + 0.08f * Three;
-	const float Held = FMath::SmoothStep(0.f, 0.18f, T);
-	// A few shorter ones fan out from the fold.
-	const float Near = FMath::Exp(-FMath::Abs(T - Fold) * Whole / 0.17f);
-	const float Fan = (P.X + 0.45f * (T - Fold) * Whole * FMath::Sign(H)) / 0.41f + 0.8f * B.Shift + 0.12f * Three;
-	const float Buckles = 0.022f * (Tri(Phase) - 0.5f) + 0.013f * Near * (Tri(Fan) - 0.5f) + 0.002f * CrumpleNoise(P * 6.f, B.Seed + 14u);
-	const float Free = FMath::Square(Across);
-	Move.X = Pushed.X * T + 0.05f * P.X * Up / FMath::Max(Whole, 0.1f);
-	Move.Y = Up + Hard * Held * (Buckles + 0.035f * Free * Free * T);
-	Move.Z = B.Hinge - Far - P.Z;
-	const float FromFold = FMath::Abs(T - Fold) * Whole;
-	if (Crease)
-	{
-		const float Broken = FMath::Clamp(0.55f + 0.85f * CrumpleNoise(P * 7.f, B.Seed + 9u), 0.f, 1.f);
-		// The paint cracks in a fine line along the fold: as wide as the bonnet's own vertices are apart (crash_prepare.py, LID).
-		const float Halfway = bRear ? 0.f : FMath::Max(1.f - FMath::Abs(U - 0.5f) * Fore / 0.014f, 0.f);
-		*Crease = FMath::Max3(FMath::Max(1.f - FromFold / 0.014f, 0.f) * FMath::Clamp(D / 0.12f, 0.f, 1.f) * (0.45f + 0.55f * Broken), 0.6f * Hard * Held * AtCrease(Phase, 0.022f) * Broken,
-			FMath::Max(0.6f * Halfway, 0.6f * Near * AtCrease(Fan, 0.035f)) * Hard * Broken);
-	}
-	if (Strain)
-	{
-		*Strain = Hard * FMath::Max(0.30f, 1.f - FromFold / 0.12f);
+		// The paint cracks in a fine line along a sharp fold, as wide as the bonnet's own vertices are apart (crash_prepare.py, LID), and here and there only.
+		float Line = 0.f, Near = 0.f;
+		for (int32 i = 0; i < 3; i++)
+		{
+			const float Off = FMath::Abs(Share[i]) * In->Reach[i];
+			Line = FMath::Max(Line, In->Sharp[i] * (1.f - Off / 0.014f));
+			Near = FMath::Max(Near, In->Sharp[i] * (1.f - Off / 0.10f));
+		}
+		if (Crease)
+		{
+			*Crease = Line * B.Stands * (0.35f + 0.65f * FMath::Clamp(0.55f + 0.85f * CrumpleNoise(P * 7.f, B.Seed + 9u), 0.f, 1.f));
+		}
+		if (Strain)
+		{
+			*Strain = B.Stands * FMath::Max(0.25f, Near);
+		}
 	}
 	if (Contact)
 	{
+		FVector3f Pushed;
+		float Touched = 0.f;
+		Give(B, FVector3f(P.X, B.Point.Y, B.Lip), Pushed, nullptr, &Touched);
 		*Contact = Touched * FMath::Max(1.f - (1.f - T) * Whole / 0.09f, 0.f);
 	}
 	return true;
@@ -803,6 +936,7 @@ void FGlpDamage::Stand(TArray<FGlpBlow> InBlows)
 	for (const FGlpBlow& Blow : Blows)
 	{
 		Frames.Add(Frame(Blow));
+		Crumple(Frames.Last());
 		Shed(Blow, Frames.Last(), false);
 	}
 	Task = UE::Tasks::Launch(UE_SOURCE_LOCATION, [this, Frames = MoveTemp(Frames)]()
@@ -919,7 +1053,8 @@ void FGlpDamage::Strike(const FGlpBlow& Blow, float Seconds)
 	}
 	Collect(true);
 	Blows.Add(Blow);
-	const FFrame B = Frame(Blow);
+	FFrame B = Frame(Blow);
+	Crumple(B);
 	Shed(Blow, B, true);
 	Work = MakeShared<FWork>();
 	Work->bGrows = Seconds > 0.f;
@@ -1093,9 +1228,10 @@ void FGlpDamage::Char(float Amount, const FVector3f& Seat)
 
 FVector3f FGlpDamage::Hearth(const FGlpBlow& Blow) const
 {
-	const FFrame B = Frame(Blow);
+	FFrame B = Frame(Blow);
 	if (Lid.IsValid && B.Push.Z > 0.5f)
 	{
+		Crumple(B);
 		FVector3f Best(0.f, -1e3f, 0.f);
 		const float X = Blow.Point.X * 0.005f;
 		for (int32 i = 1; i < 24; i++)

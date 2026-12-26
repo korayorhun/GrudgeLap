@@ -113,7 +113,9 @@ def main():
 
     lay(2.0, 3.0, 70.0, 1.0, between=0.62)
     # The strip along the gravel, which the road's crew mows once a summer: short grass that laps over the stones.
+    meadow = {name: len(lists[name]) for name in ("grass_tall", "grass_dry")}
     lay(1.3, 2.5, 4.8, 0.92, shrink=0.62, kinds=("grass_tall", "grass_dry"))
+    mown_strip = {name: slice(first, len(lists[name])) for name, first in meadow.items()}
     # Last year's stems, flattened by the snow, between the living tufts.
     # On worn ground by the road (a yard's edge, a pull-out) they lie in the dust.
     worn = smooth(0.95, 0.6, p["bare"]) * smooth(0.25, 0.55, p["bare"]) * (1.0 - smooth(0.2, 0.6, farm)) * smooth(9.0, 6.0, road) * (p["creek"] > 2.6)
@@ -357,6 +359,106 @@ def main():
             size = bend.uniform(least, most, len(x)) * (0.70 + 0.30 * smooth(0.8, 2.6, far))
             rows = [x, linear(ground, x, z) - sink * size, z, bend.uniform(0, 360, len(x)), size, -linear(gx, x, z), -linear(gz, x, z), np.clip(at(p["wet"], x, z), 0, 1), bend.random(len(x))]
             lists[name] = np.concatenate([lists[name], np.stack(rows, 1).astype(np.float32)])
+
+    # What makes a dry meadow look grown and not sown, all of it from a generator of its own.
+    wild = np.random.default_rng(9603)
+
+    def fresh(x, z, scale, sink, variant=None):
+        """Rows for plants at x, z that lie on the ground's slope."""
+        chance = wild.random(len(x)) if variant is None else variant
+        return np.stack([x, linear(ground, x, z) - sink * scale, z, wild.uniform(0, 360, len(x)), scale, -linear(gx, x, z), -linear(gz, x, z), np.clip(at(p["wet"], x, z), 0, 1), chance], 1).astype(np.float32)
+
+    # The strip's patches overlap two and a half times: with every one of them it was a closed mat from the gravel to the fence. The mower and the salt leave bare places, a few metres long.
+    worn_strip = noise(ground.shape, 5.0, wild, 2)
+    for name, rows in mown_strip.items():
+        q = lists[name][rows]
+        keep = wild.random(len(q)) < 0.40 + 0.55 * smooth(-0.7, 0.7, linear(worn_strip, q[:, 0].astype(np.float64), q[:, 2].astype(np.float64)))
+        lists[name] = np.concatenate([lists[name][:rows.start], q[keep], lists[name][rows.stop:]])
+
+    # Sagebrush seeds itself a step from the old plant, and runs along the lines where the snow lies longest: mats and strings of bushes grown into each other with bare lanes between, not one
+    # cushion beside the next. Nearly as many bushes as were strewn above, which said how many there are in which country.
+    old = lists["sage"].astype(np.float64)
+    along, over = np.cos(np.radians(35.0)), np.sin(np.radians(35.0))
+    grain = noise((1024, 1024), 24.0, wild, 3)
+    lines = ndimage.map_coordinates(grain, [((-old[:, 0] * over + old[:, 2] * along) * 4.0) % 1024, ((old[:, 0] * along + old[:, 2] * over) * 0.9) % 1024], order=1, mode="wrap")
+    mats = 0.75 * linear(noise(ground.shape, 10.0, wild, 3), old[:, 0], old[:, 2]) + 0.60 * lines
+    stay = wild.random(len(old)) < smooth(-0.55, 0.10, mats)
+    seedling = ~stay & (wild.random(len(old)) < 0.16)
+    mother = np.repeat(np.flatnonzero(stay), wild.choice(3, int(stay.sum()), p=(0.42, 0.40, 0.18)) * (mats[stay] > 0.0))
+    way, size = wild.uniform(0, 2 * np.pi, len(mother)), np.clip(old[mother, 4] * wild.uniform(0.50, 1.08, len(mother)), 0.3, 1.5)
+    away = wild.uniform(0.34, 0.62, len(mother)) * (old[mother, 4] + size)
+    x, z = old[mother, 0] + away * np.cos(way), old[mother, 2] + away * np.sin(way)
+    near_road = linear(road, x, z)
+    room = (near_road > 3.6) & (at(p["sage"], x, z) > 0.04) & (at(p["bare"], x, z) < 0.5) & (at(farm, x, z) < 0.2) & (at(p["creek"], x, z) > 2.6)
+    grown = np.concatenate([old[stay][:, [0, 2, 4]], np.stack([x, z, size], 1)[room]])
+    # Files a to f are whole plants, g and h (woody_plants.py) old ones with a dead side: one bush in nine, the bigger ones rather.
+    aged = wild.random(len(grown)) < 0.02 + 0.14 * smooth(0.6, 1.1, grown[:, 2])
+    model = np.where(aged, wild.integers(6, 8, len(grown)), wild.integers(0, 6, len(grown)))
+    small = old[seedling]
+    lists["sage"] = np.concatenate([fresh(grown[:, 0], grown[:, 1], grown[:, 2] * np.where(aged, 1.12, 1.0), 0.03, (model + 0.5) / 8.0),
+                                    fresh(small[:, 0], small[:, 2], wild.uniform(0.34, 0.75, len(small)), 0.02, np.full(len(small), 5.5 / 8.0))])
+    print(f"scatter: sage {len(old)} strewn, {int(stay.sum())} stay, {int(room.sum())} beside them, {len(small)} seedlings, {int(aged.sum())} with a dead side")
+
+    # Clover, mustard, ripe wheatgrass and last year's stalks in colonies out in the meadow, to fifty metres from a road.
+    count = int(0.55 * (2 * half) ** 2)
+    x, z = wild.uniform(-half + 3, half - 3, count), wild.uniform(-half + 3, half - 3, count)
+    colony = smooth(0.35, 1.7, linear(noise(ground.shape, 14.0, wild, 3), x, z))
+    keep = wild.random(count) < colony * at(open_ground, x, z) * smooth(52.0, 30.0, at(road, x, z)) * (at(road, x, z) > 4.5) * (at(p["hay"], x, z) < 0.5)
+    kind = smooth(-0.5, 0.5, linear(noise(ground.shape, 22.0, wild, 2), x, z))                       # a colony is mostly one kind
+    lists["weeds"] = fresh(x[keep], z[keep], wild.uniform(0.8, 1.35, int(keep.sum())), 0.01, np.clip(kind[keep] + wild.normal(0, 0.10, int(keep.sum())), 0.0, 0.999))
+
+    # Dead wood under the trees: limbs a car runs over, and stumps, which hold it as a tree does (dress.py).
+    trees = np.concatenate([lists[name] for name in ("tree_conifer", "tree_cottonwood", "tree_dead", "tree_aspen")]).astype(np.float64)
+    trees = trees[trees[:, 4] >= 0.72]
+    for name, share, near, far, least, most, sink, off_road in (("limb", 0.55, 0.6, 4.2, 0.17, 0.36, 0.05, 7.5), ("stump", 0.035, 1.6, 5.0, 0.7, 1.15, 0.03, 13.5)):
+        feet = trees[wild.random(len(trees)) < share]
+        way, away = wild.uniform(0, 2 * np.pi, len(feet)), wild.uniform(near, far, len(feet))
+        x, z = feet[:, 0] + away * np.cos(way), feet[:, 2] + away * np.sin(way)
+        keep = (np.abs(x) < half - 3) & (np.abs(z) < half - 3)
+        keep &= (linear(road, x, z) > off_road) & (at(farm, x, z) < 0.2) & (at(p["bare"], x, z) < 0.5) & (at(p["creek"], x, z) > 2.6)
+        lists[name] = fresh(x[keep], z[keep], wild.uniform(least, most, int(keep.sum())), sink)
+
+    # Conifers as they stand along the valley's roads: broad lodgepole pines, closed down to the ground, a kind to a stand but of every age, with a sister close by and their young at their feet;
+    # spruces rather where it is moist, few of them tall. The plan says where they stand; the rest comes from a generator of its own, last of all, so that nothing else moves.
+    firs = np.random.default_rng(9607)
+    # The files in the order of their names (dress.py, tree_conifer): kind, height and width in metres. Of the young ones, a is a fir, b and d are pines, c a spruce.
+    models = (("fir", 15.0, 5.2), ("fir", 9.2, 3.6), ("pine", 13.4, 7.0), ("pine", 10.2, 5.4), ("spruce", 17.0, 6.6), ("spruce", 23.8, 6.4), ("spruce", 10.6, 5.0))
+    q = lists["tree_conifer"].astype(np.float64)
+    stand = linear(noise(ground.shape, 26.0, firs, 2), q[:, 0], q[:, 2]) + 1.2 * q[:, 7] + firs.normal(0, 0.25, len(q))
+    kind = np.where(stand > np.quantile(stand, 0.76), "spruce", np.where(stand < np.quantile(stand, 0.11), "fir", "pine"))
+
+    def grown(kinds, high):
+        """The model for a kind and a height in metres, and the scale that gives it this height; never below the 0.74 where the level build changes to the young ones."""
+        one = firs.random(len(high))
+        model = np.select([kinds == "fir", kinds == "pine"], [np.where(high > 11.5, 0, 1), np.where((high > 10.5) & (one < 0.42), 2, 3)], np.where((high > 18.0) & (one < 0.6), 5, np.where(high > 12.5, 4, 6)))
+        return model, np.clip(high / np.array([m[1] for m in models])[model], 0.74, 1.62)
+
+    def rows_of(x, z, model, scale, count):
+        return np.stack([x, linear(ground, x, z) - 0.10 * scale, z, firs.uniform(0, 360, len(x)), scale, 0.0 * x, 0.0 * x, np.clip(at(p["wet"], x, z), 0, 1), (model + 0.5) / count], 1).astype(np.float32)
+
+    def beside(mothers, near, far, off_road):
+        """Places near to far metres from the feet of trees, and whose they are."""
+        way, away = firs.uniform(0, 2 * np.pi, len(mothers)), firs.uniform(near, far, len(mothers))
+        x, z = q[mothers, 0] + away * np.sin(way), q[mothers, 2] + away * np.cos(way)
+        keep = (np.abs(x) < half - 3) & (np.abs(z) < half - 3)
+        keep &= (linear(road, x, z) > off_road) & (at(farm, x, z) < 0.2) & (at(p["bare"], x, z) < 0.5) & (at(p["creek"], x, z) > 2.6)
+        return x[keep], z[keep], mothers[keep]
+
+    vigour = np.clip((q[:, 4] - 0.55) / 0.6 + firs.normal(0, 0.24, len(q)) - 0.04, 0, 1)
+    high = np.select([kind == "pine", kind == "fir"], [7.0 + 10.5 * vigour, 6.5 + 9.5 * vigour], 7.5 + 14.5 * vigour)
+    # A wood is lowest at its edge: no spire of twenty metres stands right by the road, and every crown leaves the road's edge two and a half metres free.
+    away = linear(road, q[:, 0], q[:, 2])
+    high = np.minimum(high, 9.5 + 0.16 * away)
+    model, scale = grown(kind, high)
+    scale = np.maximum(np.minimum(scale, (away - 2.5) / (0.60 * np.array([m[2] for m in models])[model])), 0.74)
+    old = rows_of(q[:, 0], q[:, 2], model, scale, len(models))
+    old[:, 3] = lists["tree_conifer"][:, 3]
+    x, z, mother = beside(np.flatnonzero(firs.random(len(q)) < 0.42), 1.3, 2.8, 13.0)
+    sisters = rows_of(x, z, *grown(kind[mother], high[mother] * firs.uniform(0.45, 0.85, len(mother))), len(models))
+    x, z, mother = beside(np.repeat(np.arange(len(q)), firs.choice(4, len(q), p=(0.15, 0.30, 0.35, 0.20))), 0.9, 3.4, 9.0)
+    young = np.where(kind[mother] == "fir", 0, np.where(kind[mother] == "spruce", 2, np.where(firs.random(len(mother)) < 0.5, 1, 3)))
+    lists["tree_conifer"] = np.concatenate([old, sisters, rows_of(x, z, young, firs.uniform(0.32, 0.70, len(x)), 4)])
+    print(f"scatter: conifers, {len(old)} in their places, {len(sisters)} sisters, {len(x)} young")
 
     # What stands where road_edge.py has raised the gravel over the terrain (the bend's slopes, the strips' ends) stands on the gravel.
     raised = os.path.join(home, "Road", "shaped.npz")

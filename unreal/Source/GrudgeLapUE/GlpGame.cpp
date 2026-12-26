@@ -24,6 +24,8 @@
 #include "Engine/TextureLightProfile.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
+#include "ContentStreaming.h"
+#include "Engine/Texture2D.h"
 #include "Kismet/KismetMaterialLibrary.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "GameFramework/GameUserSettings.h"
@@ -359,6 +361,11 @@ void AGlpGame::BeginPlay()
 			UE_LOG(LogGlpGame, Warning, TEXT("-GlpLight=%s: day, sunrise, dusk, night or random wanted; the player's choice stands"), *Light);
 		}
 	}
+	// The clear day has several photographed skies (0.96): the first of a player's evening is drawn by lot, an automated run has the first of them or the one it names.
+	if (!FParse::Value(FCommandLine::Get(), TEXT("GlpSky="), SkyTurn) && FixedLight < 0)
+	{
+		SkyTurn = FMath::RandRange(0, 1023);
+	}
 	// MegaLights for the night's lamps (0.77): the night's score of lights at a flat cost, the yards' lamps with ray-traced
 	// shadows, where the classic path pays for each light and each shadow. It needs hardware ray tracing (this engine does
 	// not allow its software tracing); without it, or with -GlpNoMegaLights for a comparison, the lamps take the classic
@@ -620,6 +627,7 @@ void AGlpGame::BeginPlay()
 	// Drawn before every other translucent surface: a modulating strip drawn after the smoke or a window would darken
 	// them too (the rear-view mirror's capture showed it).
 	Skids->TranslucencySortPriority = -2;
+	Skids->SetNumCustomDataFloats(4);   // the mark's strength at the strip's two ends, then the metres marked (M_SkidMark)
 	Skids->SetUsingAbsoluteLocation(true);
 	Skids->SetUsingAbsoluteRotation(true);
 	Skids->SetUsingAbsoluteScale(true);
@@ -828,6 +836,33 @@ void AGlpGame::BeginPlay()
 }
 
 /**
+ * The photographed skies are the largest pictures there are, 22 MB each and the first day's 89: the one that is shown is whole in the card's memory and the others go (0.96; until then all of them
+ * stayed). It comes in at once, or the first moments under a new sky would show a blur.
+ */
+static void HoldSky(const TArray<AActor*>& Domes, const AActor* Shown)
+{
+	UTexture2D* Whole = nullptr;
+	for (const AActor* Dome : Domes)
+	{
+		const UStaticMeshComponent* Mesh = Dome->FindComponentByClass<UStaticMeshComponent>();
+		const UMaterialInterface* Material = Mesh ? Mesh->GetMaterial(0) : nullptr;
+		UTexture* Found = nullptr;
+		if (Material && Material->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Picture")), Found))
+		{
+			if (UTexture2D* Picture = Cast<UTexture2D>(Found))
+			{
+				Picture->SetForceMipLevelsToBeResident(Dome == Shown ? 1.0e9f : -1.f);   // nought is still this frame, in which all of them were asked for below
+				Whole = Dome == Shown ? Picture : Whole;
+			}
+		}
+	}
+	if (Whole && !Whole->IsFullyStreamedIn())
+	{
+		IStreamingManager::Get().StreamAllResources(0.5f);
+	}
+}
+
+/**
  * The light of a photographed sky round its horizon as the cube the height fog looks its colour up in: for some heights in degrees (a dome's tags GLP.SkyRound<height>) red,
  * green and blue of each step from the picture's left side on, the dome turned to zero. Below the lowest and above the highest it goes on as it is there.
  */
@@ -928,16 +963,33 @@ void AGlpGame::ApplyWeather()
 	// grain. A dome with a sun or a moon in its photograph says where it stands (GLP.SkySun=<share of the width>,<degrees up>): the dome is turned until it
 	// stands where the hour's light comes from, and the light takes its height from it.
 	AActor* Dome = nullptr;
-	const FName DomeTag(*FString::Printf(TEXT("GLP.Sky.%s"), GlpLook::SkyName(Hour, Weather)));
+	const FString DomeTag = FString::Printf(TEXT("GLP.Sky.%s"), GlpLook::SkyName(Hour, Weather));
+	TSortedMap<int32, AActor*> Photographs;   // the hour's, by their numbers: GLP.Sky.day is 1, GLP.Sky.day.2 is 2
+	TArray<AActor*> Domes;
 	for (AActor* Actor : TActorRange<AActor>(World))
 	{
 		if (Actor->ActorHasTag(TEXT("GLP.Sky")))
 		{
-			const bool bWanted = Actor->ActorHasTag(DomeTag);
-			Actor->SetActorHiddenInGame(!bWanted);
-			Dome = bWanted ? Actor : Dome;
+			Domes.Add(Actor);
+			Actor->SetActorHiddenInGame(true);
+			for (const FName& Tag : Actor->Tags)
+			{
+				const FString Text = Tag.ToString();
+				if (Text == DomeTag || Text.StartsWith(DomeTag + TEXT(".")))
+				{
+					Photographs.Add(FMath::Max(1, FCString::Atoi(*Text.RightChop(DomeTag.Len() + 1))), Actor);
+				}
+			}
 		}
 	}
+	if (Photographs.Num() > 0)
+	{
+		TArray<AActor*> InTurn;
+		Photographs.GenerateValueArray(InTurn);
+		Dome = InTurn[FMath::Abs(SkyTurn) % InTurn.Num()];
+		Dome->SetActorHiddenInGame(false);
+	}
+	HoldSky(Domes, Dome);
 	if (!Dome)
 	{
 		Look = GlpLookWithoutDome(Look, Hour, Weather);
@@ -947,6 +999,7 @@ void AGlpGame::ApplyWeather()
 		UKismetMaterialLibrary::SetScalarParameterValue(World, Collection, TEXT("LeafLight"), LeafLightTry >= 0.f ? LeafLightTry : Look.LeafLight);
 	}
 	TArray<double> DomeSun;
+	FLinearColor DomeShadows(1.f, 0.f, 0.f);   // which of the three fields of cloud shadows its clouds lay on the land (dress.py, CLOUD_SHADOWS_HLSL)
 	TSortedMap<double, TArray<double>> DomeRound;
 	FLinearColor DomeWhite = FLinearColor::Black, DomeHaze = FLinearColor::Black, DomeLight = FLinearColor::Black;
 	if (Dome)
@@ -962,6 +1015,10 @@ void AGlpGame::ApplyWeather()
 			if (Name == TEXT("GLP.SkySun"))
 			{
 				DomeSun = V;
+			}
+			else if (Name == TEXT("GLP.SkyShadows") && V.Num() == 3)
+			{
+				DomeShadows = FLinearColor(static_cast<float>(V[0]), static_cast<float>(V[1]), static_cast<float>(V[2]));
 			}
 			else if (Name.StartsWith(TEXT("GLP.SkyRound")))
 			{
@@ -1022,7 +1079,11 @@ void AGlpGame::ApplyWeather()
 			SunLux = Light->Intensity;
 			SunContact = Light->ContactShadowLength;
 			DayRotation = Sun->GetActorRotation();
-			CloudShadows.Reset(Light->LightFunctionMaterial);
+			CloudShadows.Reset(Light->LightFunctionMaterial ? UMaterialInstanceDynamic::Create(Light->LightFunctionMaterial, this) : nullptr);
+		}
+		if (UMaterialInstanceDynamic* Shadows = Cast<UMaterialInstanceDynamic>(CloudShadows.Get()))
+		{
+			Shadows->SetVectorParameterValue(TEXT("Which"), DomeShadows);
 		}
 		// The shadows of the clear day's photographed clouds (0.90, Scripts/world/dress.py cloud_shadows).
 		Light->SetLightFunctionMaterial(Hour == EGlpHour::Day && !bOvercast ? CloudShadows.Get() : nullptr);
@@ -1243,8 +1304,24 @@ void AGlpGame::ApplyWeather()
 	const FString Shown = FString::Printf(TEXT("%s, weather %d"), GlpLook::HourName(Hour), Weather);
 	if (Shown != LookShown)
 	{
+		// The land and the cabin still hold the light of the hour before, and in an exposure twelve stops longer that is a white flash. So the change is a cut: black for the longer, the darker
+		// the new hour is, and then its picture comes up. The menu is drawn over it and stays.
+		const float Ev = ExposureEv + Look.EvOffset;
+		if (!LookShown.IsEmpty())
+		{
+			LightCut = CutRise + 0.25f + 0.06f * FMath::Max(EvShown - Ev, 0.f);
+			ShowLightCut();
+		}
+		EvShown = Ev;
 		LookShown = Shown;
 		LightHurry = 2.5f;
+		// What the updates below cannot empty is a closed, light cabin, whose surfaces hand one another the old hour's light: six seconds into the night the Testarossa's seat still stood in
+		// broad daylight (0.95). So the cached surfaces are thrown away and taken anew, some hundreds in a frame.
+		if (IConsoleVariable* Afresh = IConsoleManager::Get().FindConsoleVariable(TEXT("r.LumenScene.SurfaceCache.Reset")))
+		{
+			Afresh->Set(0, ECVF_SetByCode);
+			Afresh->Set(1, ECVF_SetByCode);
+		}
 		UE_LOG(LogGlpGame, Log, TEXT("light %s (choice %s), weather %d, light %.3g lux, EV100 %.1f, lamps %s, MegaLights %s, stars %s"),
 			GlpLook::HourName(Hour), LightName(), Weather, LightLux, ExposureEv + Look.EvOffset, LampsLit() ? TEXT("lit") : TEXT("off"),
 			bMegaLights ? TEXT("on") : bMegaLightsAvailable ? TEXT("off") : TEXT("not available"),
@@ -1291,8 +1368,30 @@ void AGlpGame::ApplyWeather()
 	}
 }
 
+void AGlpGame::ShowLightCut()
+{
+	const APlayerController* Player = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (!Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	if (LightCut > 0.f)
+	{
+		Player->PlayerCameraManager->SetManualCameraFade(FMath::Min(LightCut / CutRise, 1.f), FLinearColor::Black, false);
+	}
+	else
+	{
+		Player->PlayerCameraManager->StopCameraFade();
+	}
+}
+
 void AGlpGame::HurryLight(float DeltaSeconds)
 {
+	if (LightCut > 0.f)
+	{
+		LightCut -= FMath::Min(DeltaSeconds, 0.1f);
+		ShowLightCut();
+	}
 	if (LightHurry <= 0.f)
 	{
 		return;
@@ -1617,8 +1716,9 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// The world is going away with every actor in it: only the simulation's session needs closing.
 	CloseSession(false);
 	Updater.Shutdown();
-	// The live gauges' pictures are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
+	// The live gauges' pictures and the cloud shadows' material are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
+	CloudShadows.Reset();
 	Roadside.Reset();
 	Crash.Reset();
 	if (TuneCatcher && GEngine && GEngine->GameViewport)
@@ -1684,9 +1784,11 @@ void AGlpGame::ClearSkidMarks()
 		Skids->ClearInstances();
 	}
 	SkidNext = 0;
-	for (TOptional<FVector>& Last : SkidLast)
+	for (int32 w = 0; w < 4; w++)
 	{
-		Last.Reset();
+		SkidLast[w].Reset();
+		SkidStrength[w] = 0.f;
+		SkidStrip[w] = INDEX_NONE;
 	}
 }
 
@@ -1784,19 +1886,21 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 	// three from every wheel.
 	// Spray is no smoke (0.95): it leaves the tyre over its whole lower half, a share of it is carried along in the car's wake and comes to rest within a second, so that it closes to one low veil behind the car
 	// instead of two plumes, and its water has the sky's grey: with the sky light's own blue it was the smoke of rubber.
+	// Still two balls of cotton behind the rear wheels above 90 km/h (0.96): most of it now comes up between them too (Across), lives longer, thinner and greyer, as a sheet that hangs behind the car.
 	struct FKind
 	{
 		float Life, Start, End, Lift, Opacity, PerEmitter;
 		FLinearColor Colour;
 		float Wake = 0.f;     // the share of the wheel's own speed it is given
+		float Spread = 0.f;   // the share of the puffs thrown between the wheel and the car's middle, and how far they scatter (metres)
 	};
-	static const FKind Dust{ 1.6f, 0.6f, 2.2f, 0.f, 0.9f, 48.f, FLinearColor(FColor(148, 135, 117)) };     // sRGB 0.58, 0.53, 0.46
+	static const FKind Dust{ 1.9f, 0.6f, 2.8f, 0.f, 0.42f, 84.f, FLinearColor(FColor(150, 131, 110)), 0.f, 0.5f };
 	static const FKind Smoke{ 2.2f, 0.8f, 3.0f, 15.f, 0.9f, 48.f, FLinearColor(FColor(219, 219, 222)) };   // sRGB 0.86, 0.86, 0.87
-	static const FKind Spray{ 0.9f, 0.5f, 2.3f, 12.f, 0.13f, 130.f, FLinearColor(FColor(198, 199, 200)), 0.5f };
+	static const FKind Spray{ 1.5f, 0.55f, 2.9f, 12.f, 0.10f, 200.f, FLinearColor(FColor(168, 171, 175)), 0.5f, 0.65f };
 	static const bool bTest = FParse::Param(FCommandLine::Get(), TEXT("GlpPuffTest"));
 	// Owed puffs of a kind for an emitter that moved from From to To this frame, thrown spread along that path: at
 	// speed a wheel covers half a metre between frames, and in one spot the puffs came out in clumps.
-	auto Throw = [this, DeltaSeconds](const FKind& Kind, const FVector& From, const FVector& To, float Amount, float& Due)
+	auto Throw = [this, DeltaSeconds](const FKind& Kind, const FVector& From, const FVector& To, float Amount, float& Due, const FVector& Across = FVector::ZeroVector)
 	{
 		if (Amount <= 0.02f)
 		{
@@ -1811,11 +1915,15 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 			Puff.Position = FMath::Lerp(From, To, PuffRandom.FRand()) + FVector(0.0, 0.0, Kind.Lift);
 			Puff.Velocity = PuffRandom.VRandCone(FVector::UpVector, FMath::DegreesToRadians(70.f)) * PuffRandom.FRandRange(40.f, 160.f);
 			Puff.Drag = 0.f;
+			if (Kind.Spread > 0.f)
+			{
+				Puff.Position += PuffRandom.VRand() * FVector(25.0, 25.0, 0.0) * Kind.Spread + (PuffRandom.FRand() < Kind.Spread ? Across * PuffRandom.FRand() : FVector::ZeroVector);
+			}
 			if (Kind.Wake > 0.f)
 			{
 				Puff.Position += PuffRandom.VRand() * FVector(18.0, 18.0, 0.0) + FVector(0.0, 0.0, PuffRandom.FRandRange(0.f, 22.f));
 				Puff.Velocity = Puff.Velocity * 1.4 + Carried * PuffRandom.FRandRange(0.4f, 1.6f);
-				Puff.Drag = 3.f;
+				Puff.Drag = 1.7f;
 			}
 			Puff.Age = 0.f;
 			Puff.Life = Kind.Life;
@@ -1832,23 +1940,25 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 	{
 		const float Speed = FVector(Current.velocity[0], Current.velocity[1], Current.velocity[2]).Size();
 		const FVector Up = Car->Root()->GetActorUpVector();
+		const FVector Track = (Car->WheelHub(3) - Car->WheelHub(2)) * 0.5;   // from the left rear wheel to the car's middle
 		for (int32 w = 0; w < 4; w++)
 		{
+			const FVector Across = w == 2 ? Track : w == 3 ? -Track : FVector::ZeroVector;
 			const FVector Contact = Car->WheelHub(w) - Up * (CarSpec.wheel_radius * 100.f);
 			const FVector From = PuffLast[w].Get(Contact);
 			PuffLast[w] = Contact;
 			const float Slip = FMath::Clamp(FMath::Max(FMath::Abs(Current.wheel_slip_ratio[w]) * 2.5f, FMath::Abs(Current.wheel_slip_angle[w]) * 4.f) - 0.25f, 0.f, 1.f);
 			const bool bRoad = Current.wheel_contact[w] != 0 && Current.wheel_surface[w] == GLP_SURFACE_ROAD;
 			const bool bGrass = Current.wheel_contact[w] != 0 && Current.wheel_surface[w] == GLP_SURFACE_GRASS;
-			Throw(Dust, From, Contact, bTest ? 1.f : bGrass ? FMath::Clamp((Speed - 5.f) / 25.f, 0.f, 1.f) : 0.f, PuffDue[w][0]);
+			Throw(Dust, From, Contact, bTest ? 1.f : bGrass ? FMath::Clamp((Speed - 5.f) / 25.f, 0.f, 1.f) : 0.f, PuffDue[w][0], Across);
 			Throw(Smoke, From, Contact, bTest ? 1.f : bRoad ? FMath::Clamp((Slip - 0.55f) / 0.4f, 0.f, 1.f) * FMath::Clamp(Speed / 6.f + 0.3f, 0.f, 1.f) : 0.f, PuffDue[w][1]);
 			const float Deep = FMath::Clamp((Current.wheel_water[w] - 0.5f) / 3.f, 0.f, 1.f);
-			Throw(Spray, From, Contact, bTest ? 0.45f : bRoad ? Wet * FMath::Clamp((Speed - 8.f * (1.f - 0.6f * Deep)) / 25.f, 0.f, 1.f) * (0.45f + 0.7f * Deep) : 0.f, PuffDue[w][2]);
+			Throw(Spray, From, Contact, bTest ? 0.45f : bRoad ? Wet * FMath::Clamp((Speed - 8.f * (1.f - 0.6f * Deep)) / 25.f, 0.f, 1.f) * (0.45f + 0.7f * Deep) : 0.f, PuffDue[w][2], Across);
 		}
 		// The traffic's spray: behind each drone's rear wheels, 0.75 m out from its centre, 1.3 m back, at the road (its
 		// Godot frame); the drones have no wheels in the simulation.
 		// A truck and a bus (0.92) throw it from their own rear wheels, four tyres abreast: more of it, higher and longer in the air.
-		static const FKind HeavySpray{ 1.3f, 0.8f, 3.4f, 20.f, 0.15f, 190.f, Spray.Colour, 0.5f };
+		static const FKind HeavySpray{ 1.8f, 0.8f, 3.8f, 20.f, 0.10f, 250.f, Spray.Colour, 0.5f, 0.65f };
 		const int32 Drones = FMath::Min(TrafficCars.Num(), Bodies.Num());
 		TrafficSprayDue.SetNum(Drones * 2);
 		TrafficSprayLast.SetNum(Drones * 2);
@@ -1870,7 +1980,7 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 					: Drone->GetActorTransform().TransformPosition(GlpSpace::GodotLocalToUnreal(Side ? 0.75 : -0.75, -0.5, 1.3));
 				const FVector From = TrafficSprayLast[e].Get(At);
 				TrafficSprayLast[e] = At;
-				Throw(bHeavy ? HeavySpray : Spray, From, At, Amount, TrafficSprayDue[e]);
+				Throw(bHeavy ? HeavySpray : Spray, From, At, Amount, TrafficSprayDue[e], Drone->GetActorTransform().TransformVector(GlpSpace::GodotLocalToUnreal(Side ? -0.75 : 0.75, 0.0, 0.0)));
 			}
 		}
 	}
@@ -1944,15 +2054,18 @@ void AGlpGame::LaySkidMarks()
 {
 	// As the Godot version's SkidMarks: a wheel on the road marks it from 0.32 of its slip intensity (the squeal's measure,
 	// VehicleSim.SlipIntensity), so a tyre at the edge of its grip squeals before it marks; a strip from its last contact
-	// to the present one, 1.5 cm over the road, 21 cm wide; 6000 strips, the oldest giving way.
+	// to the present one, 1.5 cm over the road, 21 cm wide; 6000 strips, the oldest giving way. How dark it is follows the slip along the way and not at once: rubber comes off a tyre as it heats,
+	// so a mark comes in over a metre or two, and it thins out where the tyre grips again.
 	constexpr int32 Capacity = 6000;
+	constexpr float Least = 0.03f;      // fainter than this a mark is over
 	FGlpCarView* Car = PlayerCar();
 	const bool bWreck = Crash && Crash->Wrecked();      // slides on on wheels that no longer turn
 	if (!Skids || !Car || !Car->Root() || (Current.phase != GLP_PHASE_DRIVING && !bWreck))
 	{
-		for (TOptional<FVector>& Last : SkidLast)
+		for (int32 w = 0; w < 4; w++)
 		{
-			Last.Reset();
+			SkidLast[w].Reset();
+			SkidStrength[w] = 0.f;
 		}
 		return;
 	}
@@ -1960,9 +2073,18 @@ void AGlpGame::LaySkidMarks()
 	for (int32 w = 0; w < 4; w++)
 	{
 		const float Intensity = bWreck ? 1.f : FMath::Clamp(FMath::Max(FMath::Abs(Current.wheel_slip_ratio[w]) * 2.5f, FMath::Abs(Current.wheel_slip_angle[w]) * 4.f) - 0.25f, 0.f, 1.f);
-		if (!Current.wheel_contact[w] || Current.wheel_surface[w] != GLP_SURFACE_ROAD || Intensity < 0.32f || (bWreck && Crash->WheelGone(w)))
+		const bool bOnRoad = Current.wheel_contact[w] && Current.wheel_surface[w] == GLP_SURFACE_ROAD && !(bWreck && Crash->WheelGone(w));
+		const float Wanted = FMath::SmoothStep(0.32f, 0.80f, Intensity);
+		if (!bOnRoad || (Wanted <= 0.f && SkidStrength[w] < Least))
 		{
+			// A wheel that leaves the road in the middle of its mark: the last strip still thins out to its end.
+			if (SkidStrength[w] >= Least && Skids->IsValidInstance(SkidStrip[w]))
+			{
+				Skids->SetCustomDataValue(SkidStrip[w], 1, 0.f);
+			}
 			SkidLast[w].Reset();
+			SkidStrength[w] = 0.f;
+			SkidStrip[w] = INDEX_NONE;
 			continue;
 		}
 		const FVector Contact = Car->WheelHub(w) - Up * (CarSpec.wheel_radius * 100.f - 1.5f);
@@ -1980,7 +2102,12 @@ void AGlpGame::LaySkidMarks()
 		}
 		if (Length < 300.0)
 		{
+			const float Before = SkidStrength[w], Metres = static_cast<float>(Length) * 0.01f;
+			SkidStrength[w] = FMath::Lerp(Before, Wanted, 1.f - FMath::Exp(-Metres / (Wanted > Before ? 0.7f : 0.9f)));
+			const float Ends[4] = { Before, SkidStrength[w], SkidRun[w], SkidRun[w] + Metres };
+			SkidRun[w] = FMath::Fmod(Ends[3], 1000.f);
 			const FTransform Strip(FRotationMatrix::MakeFromXZ(Along, Up).ToQuat(), (From + Contact) * 0.5, FVector(Length / 100.0, 0.21, 1.0));
+			SkidStrip[w] = SkidNext;
 			if (Skids->GetInstanceCount() < Capacity)
 			{
 				Skids->AddInstance(Strip, true);
@@ -1990,6 +2117,7 @@ void AGlpGame::LaySkidMarks()
 				// Teleported, and through the instance data manager rather than a rebuild of the 6000-strip proxy.
 				Skids->UpdateInstanceTransform(SkidNext, Strip, true, false, true);
 			}
+			Skids->SetCustomData(SkidNext, MakeArrayView(Ends, 4));
 			SkidNext = (SkidNext + 1) % Capacity;
 		}
 		SkidLast[w] = Contact;
@@ -2002,6 +2130,7 @@ void AGlpGame::NewSession()
 	bScoreOffered = false;
 	RoomCar = INDEX_NONE;
 	CloseSession(true);
+	SkyTurn += DriveTime > 10.f ? 1 : 0;   // a game was driven: the next has another sky; stepping through the cars on the title screen keeps it
 	// The credit's weather: -GlpWeather for an automated run, otherwise the player's choice (clear by default; 4 has
 	// the core draw one for every credit, as the Godot version's RANDOM does).
 	const int32 Choice = FixedWeather >= 0 ? FixedWeather : WeatherChoice;
@@ -2503,6 +2632,9 @@ void AGlpGame::Tick(float DeltaSeconds)
 	if (bAttract)
 	{
 		Library->ScriptedInputs(Session, &Controls);
+		// Every car starts in the middle of the road, and from a standstill the driver cut into its lane with the wheel wound a third of a turn to and fro. In the first seconds, on the straight, it
+		// eases over as a person does (0.96).
+		Controls.steer *= FMath::SmoothStep(0.f, 7.f, DriveTime + 0.4f);
 		// Automated runs may nudge the attract-mode driver with scripted keys: steering to put it into a sign, the
 		// brake to hold it back until the train comes.
 		if (Input.HasScript())
@@ -2644,7 +2776,8 @@ void AGlpGame::Tick(float DeltaSeconds)
 		DrivingTime += DeltaSeconds;
 	}
 	// The instrument cluster at the foot of the screen lags the lateral G and settles back (Hud.cs).
-	Dash += (-Current.lateral_acceleration * 6.f - Dash) * FMath::Clamp(DeltaSeconds * 5.f, 0.f, 1.f);
+	// The 1989 cabinet slid its painted dashboard; here only the two dials under the chase view sway, by a hand's breadth of nothing (0.96): at six times this they swam 150 pixels across the road.
+	Dash += (-Current.lateral_acceleration * 0.8f - Dash) * FMath::Clamp(DeltaSeconds * 5.f, 0.f, 1.f);
 
 	SyncViews(DeltaSeconds);
 	UpdateTipping();
@@ -3132,12 +3265,14 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 		bool bRough = false;
 		for (int32 i = 0; i < 4; i++)
 		{
-			bRough |= Current.wheel_contact[i] && Current.wheel_surface[i] != GLP_SURFACE_ROAD;
+			bRough |= Current.wheel_contact[i] && Current.wheel_surface[i] == GLP_SURFACE_GRASS;
 		}
+		// When the time has run out the car stands, but its state keeps the last speed: the camera's clock stands too, or the picture behind the table trembled on. The step of the event still moved the car.
+		const bool bOver = Current.phase == GLP_PHASE_FINISHED && !Event(Current, GLP_EVENT_TIME_OUT);
 		// The camera behind a wreck stays level, however that tumbles.
 		const FTransform& Its = Car->Root()->GetActorTransform();
 		Shot = Rig.Follow(Crash && Crash->Wrecked() && !bInside ? Crash->Followed(Its) : Its, GlpSpace::SimToUnreal(Current.velocity), FMath::Abs(Current.speed),
-			FVector2f(Current.lateral_acceleration, Current.longitudinal_acceleration), bRough ? 1.f : 0.f, DeltaSeconds);
+			FVector2f(Current.lateral_acceleration, Current.longitudinal_acceleration), bRough ? 1.f : 0.f, bOver ? 0.f : DeltaSeconds);
 	}
 	if (FixedCamera)
 	{
