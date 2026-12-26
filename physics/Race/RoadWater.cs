@@ -6,8 +6,8 @@ namespace GrudgeLap.Physics;
 /// Where water stands on the road that the Unreal version draws (0.93): the same field as its road shader's
 /// (unreal/Scripts/world/road_shaders.py, <c>Puddle</c>), so the tyres meet the puddles the driver sees. Two noises of
 /// 67 and 19 metres lie across the road at odd angles; what the wheels have worn down and the edges, where the crown
-/// sends it, gather more, and none stays where the road falls away. Left out are the shader's last centimetres, the
-/// asphalt's own hollows and stones: a tyre's patch covers them.
+/// sends it, gather more, and none stays where the road falls away or where one path ends and the next begins. Left out
+/// are the shader's last centimetres, the asphalt's own hollows and stones: a tyre's patch covers them.
 /// </summary>
 /// <remarks>The noise (road-water.bin, 256 x 256 texels of three channels) is the road material's own T_Road_Noise.png at
 /// half its size; unreal/Scripts/world/road_water.py writes it again when that changes.</remarks>
@@ -15,6 +15,14 @@ public sealed class RoadWater : PuddleMap
 {
     private const int Size = 256;
     private const int Channels = 3;
+
+    /// <summary>
+    /// The lengths of the common, the speed, the stunt and the final path, metres. The field counts each path's metres from
+    /// its own start, so a pool that reached a path's end would stop there as if cut off; round these four distances the
+    /// water draws back. A tyre says how far along its path it is and not which path that is: hence all four on every path,
+    /// in the shader (<c>Inside</c>) as here.
+    /// </summary>
+    internal static readonly float[] Ends = [238.39967f, 2976.9875f, 2200.9924f, 165.07219f];
 
     private readonly float[] _noise;
 
@@ -48,7 +56,15 @@ public sealed class RoadWater : PuddleMap
         var beyond = x + 5.5f - halfWidth;
         var field = 0.95f * (wide - 0.5f) + 0.75f * (Tap(1, u, v) - 0.5f) + 0.35f * (Tap(2, u, v) - 0.5f)
             + 0.15f * track + 0.20f * Even(4.3f, 4.9f, beyond) - 0.45f * Even(5.05f, 5.4f, beyond);
-        return Math.Clamp((field - 0.25f) * 18f, 0f, 1f);
+        return Math.Clamp((field - 0.25f - 0.7f * (1f - Inside(distance))) * 18f, 0f, 1f);
+    }
+
+    /// <summary>0 at a path's start and at its end, 1 from eight metres on.</summary>
+    private static float Inside(float distance)
+    {
+        var away = distance;
+        foreach (var end in Ends) away = MathF.Min(away, MathF.Abs(end - distance));
+        return Even(0f, 8f, away);
     }
 
     /// <inheritdoc/>

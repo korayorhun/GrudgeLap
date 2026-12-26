@@ -60,7 +60,10 @@ public sealed class ScriptedDriver
         var car = session.Car;
         _stunt = PreferStunt && session.CanMakeTheLoop;
         var path = car.Cursor.Path;
-        var distance = car.Cursor.Distance;
+        // The cursor stands on the nearest of the road's frames, a metre apart. Aimed from there the point ahead jumped by a metre each time the car passed one, and the wheel and the
+        // driver's hands with it, sixteen times a second: the car's own place between two frames is added. Half a metre nearer than that, since with the whole look-ahead the light
+        // coupe slid off at the fork in the rain's puddles.
+        var distance = car.Cursor.Distance + MathUtil.Clamp(Vector3.Dot(car.Position - car.Cursor.Frame.Origin, car.Cursor.Frame.Tangent), -3f, 3f) - 0.5f;
         // The two branches share their first metres, so the cursor may sit on the wrong one just after the
         // fork; until the geometry has clearly separated we keep aiming at the preferred branch.
         var branchUndecided = path.Kind == PathKind.Common;

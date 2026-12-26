@@ -243,6 +243,8 @@ private:
 	TSharedPtr<class FGlpStorm> Storm;
 	/** What is seen of a crash and of the knocks before one, and the replay (GlpCrash.h). */
 	TSharedPtr<class FGlpCrash> Crash;
+	/** What stands beside the road and gives way (GlpRoadside.h). */
+	TSharedPtr<class FGlpRoadside> Roadside;
 	/** The fire's light on the camera's exposure, and what else a crash asks of the picture. After the crash has moved on. */
 	void SyncCrash(float DeltaSeconds, const FGlpShot& Shot);
 	bool bFireExposed = false;
@@ -323,6 +325,7 @@ private:
 		float StartSize = 0.f;                      // m across
 		float EndSize = 0.f;
 		float Damping = 0.f;                        // cm/s2 off its speed
+		float Drag = 0.f;                           // share of its speed the air takes a second: the spray's, which a car's wake carries along
 		float Opacity = 0.f;
 		FLinearColor Colour = FLinearColor::White;  // linear
 	};
@@ -591,6 +594,15 @@ private:
 	FGlpLampState LampState(int32 Catalogue, bool bPlayer) const;
 	/** MPC_Night: the beams of the car on the road (the player's, or the showroom's) where they are this frame. */
 	void SyncRetroreflection(const FGlpCarView* Car);
+	/** The plants under a car lie down and get up again behind it (0.95, MPC_Car, Scripts/world/shaders/plant_wind.hlsl). */
+	void LayPlants(const FGlpCarView* Car, float DeltaSeconds);
+	class UMaterialParameterCollection* CarCollection = nullptr;   // held by NightAssets
+	FVector CarWasAt = FVector::ZeroVector;   // follows the car, eight tenths of a second behind
+	FVector CarLast = FVector::ZeroVector;    // the car's place a frame ago
+	/** The closed decks' photographs drift on their domes (M_Sky's Drift, degrees a second); the fog's cube of their colours (ApplyWeather) is turned after them, a degree at a time (0.95). */
+	void TurnSkyRound(bool bAtOnce);
+	TWeakObjectPtr<class UExponentialHeightFogComponent> RoundFog;
+	double RoundDrift = 0.0, RoundYaw = 0.0, RoundShown = 0.0;
 	/** The main beam on an empty road, dipped for whoever drives ahead or towards the player and in the rain (0.91). */
 	void DipBeams(FGlpCarView& Car, float DeltaSeconds);
 	float MainBeam = 0.f;

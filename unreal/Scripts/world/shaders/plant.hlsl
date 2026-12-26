@@ -4,7 +4,8 @@
 // occlusion), Position (cm), Chance (random per instance), Palette, Plan (wet, sage, bare, shade), Noise, Dryness (how far the plan's dryness moves a plant
 // along its row), Wetness, Brightness, Sheer, Afar
 // (how much darker a crown is where the shadows between its twigs are too fine for the shadow maps: its hollows more, its outer leaves less), Distance (cm from the eye), LeafLight (GlpLook.h: how much of a
-// midday sun's way through the leaves the hour's light finds; under a low sun and a grey sky the leaves stand in each other's way, which no shadow map this fine shows).
+// midday sun's way through the leaves the hour's light finds; under a low sun and a grey sky the leaves stand in each other's way, which no shadow map this fine shows),
+// Even, Stand, StandRow (the grasses: how far a distant blade takes its stand's hue, and where in the palette that lies).
 // Outputs: base colour; Through (light sent through), Roughness, Occlusion.
 float2 m = Position.xy * 0.01;
 float2 plan = (m + 1100.5) / 2201.0;
@@ -19,6 +20,24 @@ float3 tone = Palette.SampleLevel(PaletteSampler, float2(clamp(Tone.x + shift, 0
 // No two blades and no two stands reflect alike.
 float share = 1.0 + 0.30 * (Vertex.x - 0.5) + 0.24 * (Chance - 0.5) + 0.35 * (mid.g - 0.5) + 0.60 * (broad.r - 0.5);
 tone *= share * Brightness;
+// Some sixty metres off a blade is finer than a pixel, and the pixel gets the colour of the one that the simplified mesh has kept there. Green leaves and dead straw lie far apart in hue (they are
+// different rows of the palette, so no shift along a row brings them together): the meadow was a lime field strewn with pale pips. In photographs the grain of a far meadow is light and dark, and
+// the hue belongs to the stand: a drift some tens of metres wide is tawny, russet or green as a whole. So a blade keeps its light and takes the hue of its stand, which the slow part of
+// the drift above gives.
+float metres = Distance * 0.01;
+if (Even > 0.0 && metres > 60.0)
+{
+    float away = Even * smoothstep(60.0, 160.0, metres);
+    float4 slowMid = Noise.SampleLevel(NoiseSampler, m / 31.0, 5.0);
+    float4 slowBroad = Noise.SampleLevel(NoiseSampler, m / 211.0, 4.0);
+    float at = Stand + Dryness * (0.80 - 0.60 * wetGround + 0.8 * (slowMid.r - 0.5) + 1.6 * (slowBroad.g - 0.5));
+    float3 stand = Palette.SampleLevel(PaletteSampler, float2(clamp(at, 0.008, 0.992), StandRow), 0.0).rgb;
+    stand *= lerp(float3(1.0, 1.0, 1.0), float3(1.18, 0.88, 0.92), 0.6 * smoothstep(0.50, 0.62, 0.6 * slowBroad.b + 0.4 * slowMid.b));
+    const float3 LIGHT = float3(0.2126, 0.7152, 0.0722);
+    tone = lerp(tone, stand * dot(tone, LIGHT) / max(dot(stand, LIGHT), 0.001), away);
+    // Out there no shadow map draws the shade between the blades: under the high sun the meadow had nine tenths of the light of the rock behind it, in photographs it has six or seven.
+    tone *= 1.0 - 0.22 * away * LeafLight;
+}
 float open = Vertex.w;
 Occlusion = lerp(0.25, 1.0, open);
 // The light that reaches a blade deep in the stand has passed other leaves; what it sends back is darker and yellower than its own colour. The shadow maps are too coarse

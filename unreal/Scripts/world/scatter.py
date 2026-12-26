@@ -14,6 +14,7 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from leaf_wood import read
@@ -316,6 +317,57 @@ def main():
             keep &= cast[((z - south) / 0.1).astype(int), ((x - west) / 0.1).astype(int)] > room
             keep &= rng.random(count) < (1.0 if name == "rock" else np.where(aside[:, (deck >= 0.7) & (deck < 6.0)].min(1) < -1.0, 0.45, 1.0))
             add(name, x[keep], z[keep], rng.uniform(least, most, int(keep.sum())), sink)
+
+    # Aspens of a grove are stems of one root: round every grown one its suckers come up, so that a grove ends in leaves down to the flowers and not in a row of poles one looks through. Round
+    # a cottonwood that stands alone there is brush, its own and willow. The numbers come from a generator of their own: with the shared one nothing in the world would keep its place.
+    own = np.random.default_rng(9512)
+
+    def brood(name, trees, chances, near, far, least, most, sink):
+        """Small plants of a class round the feet of trees: chances of 0, 1, 2 ... of them, metres from the foot, scales. None within 13 m of a road, on a field or in the creek."""
+        feet = np.repeat(trees, own.choice(len(chances), len(trees), p=chances), 0).astype(np.float64)
+        way, away = own.uniform(0, 2 * np.pi, len(feet)), own.uniform(near, far, len(feet))
+        x, z, scale = feet[:, 0] + away * np.sin(way), feet[:, 2] + away * np.cos(way), own.uniform(least, most, len(feet))
+        turn, chance = own.uniform(0, 360, len(feet)), own.random(len(feet))
+        rows = np.stack([x, linear(ground, x, z) - sink * scale, z, turn, scale, 0.0 * x, 0.0 * x, np.clip(at(p["wet"], x, z), 0, 1), chance], 1).astype(np.float32)
+        keep = (linear(road, x, z) > 13.0) & (at(farm, x, z) < 0.2) & (at(p["bare"], x, z) < 0.5) & (at(p["creek"], x, z) > 2.6)
+        lists[name] = np.concatenate([lists[name], rows[keep]])
+        return int(keep.sum())
+
+    stems = lists["tree_aspen"]
+    # Below a scale of 0.72 the level build draws the sapling meshes, 1.6 times as large (dress.py, small): these stand 1.2 to 4.5 m high.
+    suckers = brood("tree_aspen", stems[stems[:, 4] >= 0.72], (0.0, 0.25, 0.50, 0.25), 1.0, 4.0, 0.35, 0.70, 0.05)
+    brush = brood("willow", both[apart.min(1) > 12.0], (0.10, 0.15, 0.30, 0.30, 0.15), 0.9, 2.8, 0.35, 0.70, 0.06)
+    print(f"scatter: {suckers} suckers round the aspens, {brush} bushes round the lone cottonwoods")
+
+    # The banked bend's slopes, which the driver sees face on: the grass creeps in from the slope's far edge, single tufts and straw stand on it, in groups with bare rills between. The verge
+    # above counts metres on the level and leaves these slopes nearly bare. Sown along the road's own frames, metres measured on the slope, with a generator of their own.
+    bend = np.random.default_rng(9526)
+    banked = track[track[:, column["kind"]].astype(int) == world["kind"].index("BankedCurve")].astype(np.float64)
+    lean = np.hypot(banked[:, column["nx"]], banked[:, column["nz"]]) / banked[:, column["ny"]]
+    for name, per_m2, least, most, sink, near_edge in (("verge_clump", 5.2, 0.60, 1.45, 0.01, 0.55), ("thatch", 0.55, 0.45, 0.90, 0.0, 1.2)):
+        for side in (-1.0, 1.0):
+            f = banked[np.repeat(np.arange(len(banked)), bend.poisson(per_m2 * (4.6 - near_edge), len(banked)))]
+            far, on = bend.uniform(near_edge, 4.6, len(f)), bend.random(len(f))
+            slope = np.hypot(f[:, column["nx"]], f[:, column["nz"]]) / f[:, column["ny"]]
+            x, z = (f[:, column[a]] + on * f[:, column["t" + a]] + side * (f[:, column["halfWidth"]] + far) * f[:, column["l" + a]] for a in "xz")
+            z = -z
+            group = smooth(-0.35, 1.0, at(small, x, z) + 0.45 * at(mid, x, z) + 0.9 * smooth(1.9, 3.8, far))
+            keep = bend.random(len(f)) < smooth(0.12, 0.32, slope) * group * (0.24 + 0.76 * smooth(1.2, 3.2, far))
+            x, z, far = x[keep], z[keep], far[keep]
+            size = bend.uniform(least, most, len(x)) * (0.70 + 0.30 * smooth(0.8, 2.6, far))
+            rows = [x, linear(ground, x, z) - sink * size, z, bend.uniform(0, 360, len(x)), size, -linear(gx, x, z), -linear(gz, x, z), np.clip(at(p["wet"], x, z), 0, 1), bend.random(len(x))]
+            lists[name] = np.concatenate([lists[name], np.stack(rows, 1).astype(np.float32)])
+
+    # What stands where road_edge.py has raised the gravel over the terrain (the bend's slopes, the strips' ends) stands on the gravel.
+    raised = os.path.join(home, "Road", "shaped.npz")
+    if os.path.exists(raised):
+        points = np.load(raised)["points"].astype(np.float64)
+        over = points[:, 1] - linear(ground, points[:, 0], points[:, 2])
+        gravel = cKDTree(points[over > 0.0][:, [0, 2]])
+        for name, rows in lists.items():
+            gap, nearest = gravel.query(rows[:, [0, 2]].astype(np.float64), distance_upper_bound=0.13)
+            on = np.isfinite(gap)
+            rows[on, 1] += over[over > 0.0][nearest[on]].astype(np.float32)
 
     # Nothing grows through a floor or an apron (buildings_places.py; x east and z south of a piece's own axes turn clockwise from above). A patch of grass
     # reaches a little over the edge, for the walls stand in grass.

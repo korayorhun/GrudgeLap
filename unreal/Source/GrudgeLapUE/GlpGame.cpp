@@ -20,6 +20,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/TextureCube.h"
 #include "Engine/TextureLightProfile.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
@@ -32,6 +33,7 @@
 #include "HAL/PlatformProcess.h"
 #include "GlpAudio.h"
 #include "GlpCrash.h"
+#include "GlpRoadside.h"
 #include "GlpHud.h"
 #include "GlpInstance.h"
 #include "GlpInstruments.h"
@@ -51,6 +53,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "RenderUtils.h"
+#include "TextureResource.h"
 #include "RHIGlobals.h"
 #if WITH_EDITOR
 #include "ShaderCompiler.h"
@@ -63,6 +66,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogGlpGame, Log, All);
 
 namespace
 {
+	TAutoConsoleVariable<FString> CVarGlpLook(TEXT("glp.Look"), TEXT(""), TEXT("Values of the hour's look tried in place of the game's own (GlpLook.h, GlpTryLook)."));
 
 	// The driver's eye height over the road and distance behind the centre of gravity, per body style
 	// (CarView.BodyStyle.EyeH / EyeZ); the driver sits 0.38 m left of the centre line (CarView.DriverX).
@@ -563,6 +567,8 @@ void AGlpGame::BeginPlay()
 	LampAssets.Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 	NightAssets = { LampAssets.Glow, LampAssets.LowBeam, LampAssets.Plane };
 	NightCollection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Night.MPC_Night"));
+	CarCollection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/World/Cover/Materials/MPC_Car.MPC_Car"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	NightAssets.Add(CarCollection);
 	if (!LampAssets.Glow || !LampAssets.LowBeam || !NightCollection)
 	{
 		UE_LOG(LogGlpGame, Warning, TEXT("night assets missing (glow %d, low beam %d, MPC_Night %d): build the level again with this module"),
@@ -671,6 +677,16 @@ void AGlpGame::BeginPlay()
 			Like = Kind >= 0 && Kind < UE_ARRAY_COUNT(Heavies) ? Heavies[Kind].Get() : nullptr;
 			return Like && TrafficCars.IsValidIndex(Drone) ? TrafficCars[Drone].Get() : nullptr;
 		};
+		Roadside = MakeShared<FGlpRoadside>(this, Library);
+		Roadside->Burst = [this](const FVector& At, const FVector& Goes, float Dust, int32 Chips, const FLinearColor& Colour) { Crash->Shatter(At, Goes, Dust, Chips, Colour); };
+		Roadside->Dent = [this](const FVector& At, const FVector& Velocity, float Depth) { Crash->Scuff(At, Velocity, Depth); };
+		Crash->AskTrunk = [this](const FVector& Here, bool bTree, FVector& Foot) { return Roadside->Holds(Here, bTree, Foot); };
+		Crash->AskRoadside = [this](int32 Index) { return Roadside->KindOf(Index); };
+		Crash->LayPost = [this](const UStaticMeshComponent* Rows, int32 Index, const FVector& Goes) { return Roadside->Press(Rows, Index, Goes, Crash->Moment()); };
+		Crash->AskInCar = [this](const FVector& Local) { return Roadside->InCar(Local); };
+		Crash->AskInCabin = [this](const FVector& Local, FVector& Out, double& Deep) { return Roadside->InCabin(Local, Out, Deep); };
+		Crash->AskFreeWay = [this](const FVector& Place, const FVector& Way, double Wide) { return Roadside->FreeWay(Place, Way, Wide); };
+		Crash->AskFences = [this](const FVector& Centre, double Radius, TArray<FGlpFence>& Out) { Roadside->Fences(Centre, Radius, Out); };
 	}
 
 	LoadSettings();
@@ -776,7 +792,7 @@ void AGlpGame::BeginPlay()
 		// run: the result in the log, and out with it as the exit code (0 when every check held).
 		TArray<FString> Failures;
 		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures)
-			+ GlpTune::SelfTest(Failures, UGlpAudio::OwnTune()) + FGlpStructures::SelfTest(Failures);
+			+ GlpTune::SelfTest(Failures, UGlpAudio::OwnTune()) + FGlpStructures::SelfTest(Failures) + FGlpRoadside::SelfTest(this, Library, Failures);
 		for (const FString& Failure : Failures)
 		{
 			UE_LOG(LogGlpGame, Error, TEXT("self test failed: %s"), *Failure);
@@ -811,6 +827,71 @@ void AGlpGame::BeginPlay()
 	}
 }
 
+/**
+ * The light of a photographed sky round its horizon as the cube the height fog looks its colour up in: for some heights in degrees (a dome's tags GLP.SkyRound<height>) red,
+ * green and blue of each step from the picture's left side on, the dome turned to zero. Below the lowest and above the highest it goes on as it is there.
+ */
+static UTextureCube* SkyRoundCube(const TSortedMap<double, TArray<double>>& Round)
+{
+	constexpr int32 Side = 64;
+	TArray<double> Heights;
+	Round.GetKeys(Heights);
+	const int32 Steps = Heights.IsEmpty() ? 0 : Round[Heights[0]].Num() / 3;
+	for (const TPair<double, TArray<double>>& Row : Round)
+	{
+		if (Row.Value.Num() != Steps * 3)
+		{
+			return nullptr;
+		}
+	}
+	UTextureCube* Cube = Steps > 1 ? UTextureCube::CreateTransient(Side, Side, PF_FloatRGBA) : nullptr;
+	if (!Cube)
+	{
+		return nullptr;
+	}
+	Cube->SRGB = false;
+	Cube->Filter = TF_Bilinear;
+	FByteBulkData& Data = Cube->GetPlatformData()->Mips[0].BulkData;
+	FFloat16Color* Texel = static_cast<FFloat16Color*>(Data.Lock(LOCK_READ_WRITE));
+	for (int32 Face = 0; Face < 6; Face++)
+	{
+		for (int32 Row = 0; Row < Side; Row++)
+		{
+			for (int32 Column = 0; Column < Side; Column++)
+			{
+				// The graphics card's faces: +X, -X, +Y, -Y, +Z, -Z, each with its own right (S) and down (T).
+				const double S = (Column + 0.5) / Side * 2.0 - 1.0, T = (Row + 0.5) / Side * 2.0 - 1.0;
+				const FVector Ways[] = { FVector(1.0, -T, -S), FVector(-1.0, -T, S), FVector(S, 1.0, T), FVector(S, -1.0, -T), FVector(S, -T, 1.0), FVector(-S, -T, -1.0) };
+				const FVector& Way = Ways[Face];
+				const double At = FMath::Frac(FMath::Atan2(Way.Y, Way.X) / UE_DOUBLE_TWO_PI) * Steps + Steps - 0.5;
+				const int32 Left = FMath::FloorToInt32(At);
+				const double Up = FMath::RadiansToDegrees(FMath::Atan2(Way.Z, FVector2D(Way).Size()));
+				int32 Upper = 0;
+				while (Upper < Heights.Num() - 1 && Heights[Upper] < Up)
+				{
+					Upper++;
+				}
+				const int32 Lower = FMath::Max(Upper - 1, 0);
+				const auto Between = [&Round, Steps, Left, Share = static_cast<float>(At - Left)](double Height)
+				{
+					const TArray<double>& Lights = Round[Height];
+					const auto Step = [&Lights, Steps](int32 Which)
+					{
+						const int32 First = Which % Steps * 3;
+						return FLinearColor(static_cast<float>(Lights[First]), static_cast<float>(Lights[First + 1]), static_cast<float>(Lights[First + 2]));
+					};
+					return FMath::Lerp(Step(Left), Step(Left + 1), Share);
+				};
+				const double Rise = Upper > Lower ? FMath::Clamp((Up - Heights[Lower]) / (Heights[Upper] - Heights[Lower]), 0.0, 1.0) : 0.0;
+				*Texel++ = FFloat16Color(FMath::Lerp(Between(Heights[Lower]), Between(Heights[Upper]), static_cast<float>(Rise)));
+			}
+		}
+	}
+	Data.Unlock();
+	Cube->UpdateResource();
+	return Cube;
+}
+
 void AGlpGame::ApplyWeather()
 {
 	// What the credit's weather and hour do to the level (0.13, the hours 0.77), as WorldBuilder.ApplyWeather does in
@@ -832,6 +913,7 @@ void AGlpGame::ApplyWeather()
 	const bool bOvercast = Weather != GLP_WEATHER_DRY;
 	const bool bRaining = Weather == GLP_WEATHER_RAIN;
 	FGlpLook Look = GlpLookFor(Hour, Weather);
+	GlpTryLook(Look, CVarGlpLook.GetValueOnGameThread());
 	if (Gauges)
 	{
 		Gauges->SetClock(GlpLook::ClockAt(Hour));
@@ -865,7 +947,8 @@ void AGlpGame::ApplyWeather()
 		UKismetMaterialLibrary::SetScalarParameterValue(World, Collection, TEXT("LeafLight"), LeafLightTry >= 0.f ? LeafLightTry : Look.LeafLight);
 	}
 	TArray<double> DomeSun;
-	FLinearColor DomeHaze = FLinearColor::Black, DomeLight = FLinearColor::Black;
+	TSortedMap<double, TArray<double>> DomeRound;
+	FLinearColor DomeWhite = FLinearColor::Black, DomeHaze = FLinearColor::Black, DomeLight = FLinearColor::Black;
 	if (Dome)
 	{
 		for (const FName& Tag : Dome->Tags)
@@ -879,6 +962,14 @@ void AGlpGame::ApplyWeather()
 			if (Name == TEXT("GLP.SkySun"))
 			{
 				DomeSun = V;
+			}
+			else if (Name.StartsWith(TEXT("GLP.SkyRound")))
+			{
+				DomeRound.Add(FCString::Atod(*Name.RightChop(12)), V);
+			}
+			else if (Name == TEXT("GLP.SkyWhite") && V.Num() == 3)
+			{
+				DomeWhite = FLinearColor(static_cast<float>(V[0]), static_cast<float>(V[1]), static_cast<float>(V[2])) * Look.SkyGain;
 			}
 			else if (V.Num() == 3 && (Name == TEXT("GLP.SkyHaze") || Name == TEXT("GLP.SkyLight")))
 			{
@@ -997,6 +1088,26 @@ void AGlpGame::ApplyWeather()
 		Fog->SetFogDensity(bDeckAir ? Look.Haze * 10.f : FogDensity * Look.PlainFog);
 		Fog->SetFogHeightFalloff(bDeckAir ? 0.002f : FogFalloff);
 		Fog->SetFogInscatteringColor(bDeckAir ? DomeHaze : FogColour);
+		// In each direction the light the photograph has there (0.95): a deck is twice as bright on one side as on the other, and with the colour of the range's own side
+		// every hill of the dark sides stood paler than the sky behind it. The component keeps the cube.
+		UTextureCube* Round = bDeckAir ? SkyRoundCube(DomeRound) : nullptr;
+		Fog->SetInscatteringColorCubemap(Round);
+		RoundFog.Reset();
+		if (Round)
+		{
+			float Drift = 0.f;
+			if (const UStaticMeshComponent* Mesh = Dome->FindComponentByClass<UStaticMeshComponent>(); Mesh && Mesh->GetMaterial(0))
+			{
+				Mesh->GetMaterial(0)->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Drift")), Drift);
+			}
+			RoundFog = Fog;
+			RoundDrift = Drift;
+			RoundYaw = Dome->GetActorRotation().Yaw;
+			TurnSkyRound(true);
+			Fog->SetInscatteringTextureTint(DomeWhite);
+			Fog->SetNonDirectionalInscatteringColorDistance(0.f);
+			Fog->SetFullyDirectionalInscatteringColorDistance(100.f);
+		}
 		// Not over the photographed sky itself (0.92): its dome stands at 90 km round a track that reaches 1.5 km from its middle, and its photograph has its own air in it.
 		// Until then the rain's haze laid one even grey card over the whole deck, for the puddles to mirror, and dusk lost its gold horizon. Not sooner either: the range's
 		// corners stand behind 75 km and would come out of the rain clear and dark.
@@ -1457,6 +1568,50 @@ void AGlpGame::SyncRetroreflection(const FGlpCarView* Car)
 	}
 }
 
+void AGlpGame::TurnSkyRound(bool bAtOnce)
+{
+	UExponentialHeightFogComponent* Fog = RoundFog.Get();
+	if (!Fog)
+	{
+		return;
+	}
+	const double Angle = FRotator::ClampAxis(RoundDrift * GetWorld()->GetTimeSeconds() - RoundYaw);
+	// Every call sends the fog to the renderer anew: not each frame, but once in fifty seconds.
+	if (bAtOnce || FMath::Abs(FRotator::NormalizeAxis(Angle - RoundShown)) > 1.0)
+	{
+		Fog->SetInscatteringColorCubemapAngle(static_cast<float>(Angle));
+		RoundShown = Angle;
+	}
+}
+
+void AGlpGame::LayPlants(const FGlpCarView* Car, float DeltaSeconds)
+{
+	const AActor* Root = Car ? Car->Root() : nullptr;
+	if (!Root || !CarCollection)
+	{
+		return;
+	}
+	const FTransform& At = Root->GetActorTransform();
+	const FBox& Box = Car->BodyBox();
+	const FVector Middle = At.TransformPosition(FVector(Box.GetCenter().X, Box.GetCenter().Y, Car->GroundZ())), Up = At.GetUnitAxis(EAxis::Z);
+	// A restart, a return to the road, a replay or another car leaves no trail across the country: no car drives 150 m/s.
+	if (FVector::DistSquared(Middle, CarLast) > FMath::Square(100.0 + 15000.0 * DeltaSeconds))
+	{
+		CarWasAt = Middle;
+	}
+	CarLast = Middle;
+	CarWasAt += (Middle - CarWasAt) * (1.0 - FMath::Exp(-DeltaSeconds / 0.8));
+	auto Tell = [World = GetWorld(), Collection = CarCollection](const TCHAR* Name, const FVector& V, double W)
+	{
+		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, Name, FLinearColor(static_cast<float>(V.X), static_cast<float>(V.Y), static_cast<float>(V.Z), static_cast<float>(W)));
+	};
+	Tell(TEXT("CarAt"), Middle, 0.5 * Box.GetSize().Y);
+	Tell(TEXT("CarAhead"), -At.GetUnitAxis(EAxis::Y), 0.5 * Box.GetSize().X - 6.0);   // the box has the mirrors in it
+	Tell(TEXT("CarUp"), Up, 13.0);
+	// Nothing lies down for a car on its side or on its roof: what is under its floor would then be pushed up into the air.
+	Tell(TEXT("CarWake"), CarWasAt - Middle, FMath::Clamp((Up.Z - 0.4) / 0.3, 0.0, 1.0));
+}
+
 void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// The world is going away with every actor in it: only the simulation's session needs closing.
@@ -1464,6 +1619,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Updater.Shutdown();
 	// The live gauges' pictures are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
+	Roadside.Reset();
 	Crash.Reset();
 	if (TuneCatcher && GEngine && GEngine->GameViewport)
 	{
@@ -1495,6 +1651,7 @@ void AGlpGame::CloseSession(bool bDestroyCopies)
 	if (Crash)
 	{
 		Crash->End();
+		Roadside->End();
 	}
 	TrafficCars.Reset();
 	Ghost.Reset();
@@ -1625,14 +1782,17 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 	// emitter over a puff's life at full; each rising at 0.4 to 1.6 m/s within 70 degrees of up, slowed by 1.5 to
 	// 3 m/s2 and carried downwind, growing and thinning out to nothing. None in the replay. -GlpPuffTest throws all
 	// three from every wheel.
+	// Spray is no smoke (0.95): it leaves the tyre over its whole lower half, a share of it is carried along in the car's wake and comes to rest within a second, so that it closes to one low veil behind the car
+	// instead of two plumes, and its water has the sky's grey: with the sky light's own blue it was the smoke of rubber.
 	struct FKind
 	{
 		float Life, Start, End, Lift, Opacity, PerEmitter;
 		FLinearColor Colour;
+		float Wake = 0.f;     // the share of the wheel's own speed it is given
 	};
 	static const FKind Dust{ 1.6f, 0.6f, 2.2f, 0.f, 0.9f, 48.f, FLinearColor(FColor(148, 135, 117)) };     // sRGB 0.58, 0.53, 0.46
 	static const FKind Smoke{ 2.2f, 0.8f, 3.0f, 15.f, 0.9f, 48.f, FLinearColor(FColor(219, 219, 222)) };   // sRGB 0.86, 0.86, 0.87
-	static const FKind Spray{ 0.8f, 0.35f, 1.3f, 10.f, 0.2f, 96.f, FLinearColor(FColor(184, 191, 199)) };  // sRGB 0.72, 0.75, 0.78
+	static const FKind Spray{ 0.9f, 0.5f, 2.3f, 12.f, 0.13f, 130.f, FLinearColor(FColor(198, 199, 200)), 0.5f };
 	static const bool bTest = FParse::Param(FCommandLine::Get(), TEXT("GlpPuffTest"));
 	// Owed puffs of a kind for an emitter that moved from From to To this frame, thrown spread along that path: at
 	// speed a wheel covers half a metre between frames, and in one spot the puffs came out in clumps.
@@ -1643,12 +1803,20 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 			Due = 0.f;
 			return;
 		}
+		const FVector Carried = Kind.Wake > 0.f ? (To - From) * (Kind.Wake / DeltaSeconds) : FVector::ZeroVector;
 		for (Due += Amount * Kind.PerEmitter / Kind.Life * DeltaSeconds; Due >= 1.f; Due -= 1.f)
 		{
 			FPuff& Puff = PuffPool[PuffNext];
 			PuffNext = (PuffNext + 1) % PuffPool.Num();
 			Puff.Position = FMath::Lerp(From, To, PuffRandom.FRand()) + FVector(0.0, 0.0, Kind.Lift);
 			Puff.Velocity = PuffRandom.VRandCone(FVector::UpVector, FMath::DegreesToRadians(70.f)) * PuffRandom.FRandRange(40.f, 160.f);
+			Puff.Drag = 0.f;
+			if (Kind.Wake > 0.f)
+			{
+				Puff.Position += PuffRandom.VRand() * FVector(18.0, 18.0, 0.0) + FVector(0.0, 0.0, PuffRandom.FRandRange(0.f, 22.f));
+				Puff.Velocity = Puff.Velocity * 1.4 + Carried * PuffRandom.FRandRange(0.4f, 1.6f);
+				Puff.Drag = 3.f;
+			}
 			Puff.Age = 0.f;
 			Puff.Life = Kind.Life;
 			Puff.StartSize = Kind.Start;
@@ -1680,7 +1848,7 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 		// The traffic's spray: behind each drone's rear wheels, 0.75 m out from its centre, 1.3 m back, at the road (its
 		// Godot frame); the drones have no wheels in the simulation.
 		// A truck and a bus (0.92) throw it from their own rear wheels, four tyres abreast: more of it, higher and longer in the air.
-		static const FKind HeavySpray{ 1.2f, 0.6f, 2.4f, 15.f, 0.2f, 160.f, Spray.Colour };
+		static const FKind HeavySpray{ 1.3f, 0.8f, 3.4f, 20.f, 0.15f, 190.f, Spray.Colour, 0.5f };
 		const int32 Drones = FMath::Min(TrafficCars.Num(), Bodies.Num());
 		TrafficSprayDue.SetNum(Drones * 2);
 		TrafficSprayLast.SetNum(Drones * 2);
@@ -1745,6 +1913,7 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 		}
 		bAny = true;
 		Puff.Velocity += Drift * DeltaSeconds;
+		Puff.Velocity *= FMath::Exp(-Puff.Drag * DeltaSeconds);
 		const double Speed = Puff.Velocity.Size();
 		if (Speed > 0.0)
 		{
@@ -1755,7 +1924,7 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 		// The plane is a metre across; it faces the eye (its +Z towards it).
 		const FVector ToEye = (Eye - Puff.Position).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 		PuffTransforms[i] = FTransform(FRotationMatrix::MakeFromZ(ToEye).ToQuat(), Puff.Position, FVector(FMath::Lerp(Puff.StartSize, Puff.EndSize, T)));
-		Data[0] = Puff.Opacity * (1.f - T);
+		Data[0] = Puff.Opacity * (1.f - T) * (Puff.Drag > 0.f ? -1.f : 1.f);     // below nothing: water, which M_Puff draws finer
 		Data[1] = Puff.Colour.R;
 		Data[2] = Puff.Colour.G;
 		Data[3] = Puff.Colour.B;
@@ -2009,6 +2178,7 @@ void AGlpGame::NewSession()
 	if (Crash)
 	{
 		Crash->Begin(Session, CarIndex, PlayerCar(), CarSpec);
+		Roadside->Begin(Session);
 	}
 	if (Audio)
 	{
@@ -2244,6 +2414,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 		return;
 	}
 	Time += DeltaSeconds;
+	TurnSkyRound(false);
 	StepFrameGen();
 	SuitCard(DeltaSeconds);
 	if (bFrameCap && Time >= FrameCapCheck)
@@ -2370,6 +2541,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 	if (Crash)
 	{
 		Crash->Drive(Controls, Current, DriveTime, Rig.View);
+		if (Roadside->Drive(Controls, Current, DriveTime, Rig.View))
+		{
+			Rig.Reset();
+		}
 	}
 	const bool bSettling = bHold && HeldSeconds < 2.5f;
 	if (bSettling)
@@ -2394,6 +2569,8 @@ void AGlpGame::Tick(float DeltaSeconds)
 	{
 		Crash->Watch(Current, DeltaSeconds);
 		Crash->Carry(Current);
+		// In the recorder's time: in the step in which the replay begins the one on screen is its first moment again, and what gave way in it was lost.
+		Roadside->Watch(Current, Crash->Recorded());
 	}
 	if (Current.phase == GLP_PHASE_FINISHED)
 	{
@@ -2429,6 +2606,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 		Rig.AddJolt(FVector3f(Current.knock_normal[0], Current.knock_normal[1], -Current.knock_normal[2]), Current.knock_speed);
 	}
 	FVector3f Thrown;
+	if (float ThrownAt = 0.f; Roadside && Roadside->TakeJolt(Thrown, ThrownAt))
+	{
+		Rig.AddJolt(Thrown, ThrownAt);
+	}
 	if (float ThrownAt = 0.f; Crash && Crash->TakeThrow(Thrown, ThrownAt))
 	{
 		// Held by the belt alone: three times what a knock does at most.
@@ -2472,6 +2653,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 	{
 		// The replay has come to the blow.
 		Heard.events |= 1u << GLP_EVENT_CRASHED;
+	}
+	if (Roadside && Roadside->Silences(Current.last_soft_hit))
+	{
+		Heard.events &= ~(1u << GLP_EVENT_SIGN_HIT);
 	}
 	SyncSound(Heard, InCockpit(), DeltaSeconds);
 	SyncStorm(DeltaSeconds);
@@ -2997,11 +3182,13 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 	SyncTrafficAndTrain(DeltaSeconds);
 	DipBeams(*Car, DeltaSeconds);
 	SyncRetroreflection(Car);
+	LayPlants(Car, DeltaSeconds);
 	LaySkidMarks();
 	ThrowPuffs(DeltaSeconds, Shot.Location);
 	if (Crash)
 	{
 		SyncCrash(DeltaSeconds, Shot);
+		Roadside->Tick(DeltaSeconds * Crash->Pace(), Crash->Moment(), { Car->Root()->GetActorTransform(), Car->BodyBox(), CowlLocal, Crash->Replays() });
 	}
 	FallRain(DeltaSeconds, Shot.Location, Shot.Rotation);
 	if (Ghost)
@@ -3235,6 +3422,7 @@ void AGlpGame::SyncSound(const glp_state& State, bool bInside, float DeltaSecond
 	if (Crash)
 	{
 		Crash->TakeSound(Breaks);
+		Roadside->TakeSound(Breaks);
 		Scene.Wreck = &Breaks;
 	}
 	Audio->Update(State, Scene, DeltaSeconds);
@@ -3434,6 +3622,10 @@ void AGlpGame::ShowStill()
 	for (const FString& Command : Still.Commands)
 	{
 		GEngine->Exec(GetWorld(), *Command);
+	}
+	if (Still.Commands.ContainsByPredicate([](const FString& Command) { return Command.StartsWith(TEXT("glp.Look")); }))
+	{
+		ApplyWeather();
 	}
 	StillClock = 0.f;
 	bStillShot = false;
@@ -4746,6 +4938,7 @@ void AGlpGame::SyncStage(float DeltaSeconds)
 	Camera->SetFieldOfView(GlpSpace::Opened(GlpSpace::HorizontalFov(Place.Lens), GlpSpace::NarrowLens(Canvas.X, Canvas.Y)));
 	Focus(FVector::Dist(Eye, Middle));
 	SyncRetroreflection(Car);
+	LayPlants(Car, DeltaSeconds);
 	FallRain(DeltaSeconds, Eye, Look);
 }
 
@@ -4788,6 +4981,7 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	Camera->SetFieldOfView(GlpSpace::Opened(GlpSpace::HorizontalFov(FGlpShowroom::CameraFov), GlpSpace::NarrowLens(Canvas.X, Canvas.Y)));
 
 	SyncRetroreflection(Car);
+	LayPlants(Car, DeltaSeconds);
 	// The weather goes on round the car: the rain falls in the showroom's picture too.
 	FallRain(DeltaSeconds, Eye, Look);
 }

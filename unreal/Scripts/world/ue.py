@@ -195,6 +195,22 @@ def weather(material, name, x, y):
     return scene.node(material, unreal.MaterialExpressionCollectionParameter, x, y, collection=collection, parameter_name=name)
 
 
+def players_car(material, name, x, y):
+    """Where the player's car stands, for the plants it drives over (MPC_Car: plant_wind.hlsl says what the four hold; AGlpGame::LayPlants writes them every frame)."""
+    folder = f"{GAME}/Cover/Materials"
+    collection = eal.load_asset(f"{folder}/MPC_Car") if eal.does_asset_exist(f"{folder}/MPC_Car") else None
+    if collection is None:
+        collection = unreal.AssetToolsHelpers.get_asset_tools().create_asset("MPC_Car", folder, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+        vectors = []
+        for key, value in (("CarAt", (0.0, 0.0, 0.0, 220.0)), ("CarAhead", (0.0, -1.0, 0.0, 95.0)), ("CarUp", (0.0, 0.0, 1.0, 13.0)), ("CarWake", (0.0, 0.0, 0.0, 0.0))):
+            vectors.append(unreal.CollectionVectorParameter())
+            vectors[-1].set_editor_property("parameter_name", key)
+            vectors[-1].set_editor_property("default_value", unreal.LinearColor(*value))
+        collection.set_editor_property("vector_parameters", vectors)
+        eal.save_loaded_asset(collection)
+    return scene.node(material, unreal.MaterialExpressionCollectionParameter, x, y, collection=collection, parameter_name=name)
+
+
 PROPERTY = {"base": unreal.MaterialProperty.MP_BASE_COLOR, "normal": unreal.MaterialProperty.MP_NORMAL, "roughness": unreal.MaterialProperty.MP_ROUGHNESS, "occlusion": unreal.MaterialProperty.MP_AMBIENT_OCCLUSION,
             "specular": unreal.MaterialProperty.MP_SPECULAR, "metallic": unreal.MaterialProperty.MP_METALLIC, "subsurface": unreal.MaterialProperty.MP_SUBSURFACE_COLOR, "offset": unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET,
             "emissive": unreal.MaterialProperty.MP_EMISSIVE_COLOR, "mask": unreal.MaterialProperty.MP_OPACITY_MASK, "opacity": unreal.MaterialProperty.MP_OPACITY}
@@ -278,16 +294,17 @@ def nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim=0.0, normal
     eal.save_loaded_asset(mesh, False)
 
 
-def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=True, distance_field=0.0):
+def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=True, distance_field=0.0, trim=None):
     """Imports a .glb's meshes to /Game/World/<package>/Meshes/<file>, each about its own node's origin, without its materials; returns {name: mesh}.
 
     preserve: "voxels" (foliage kept as voxels afar), "area" or None. fallback: the share of the triangles kept for ray tracing (None: the engine's choice).
     distance_field: the resolution of the mesh's distance field, which only cards without ray tracing read (0: none; it took ten seconds a ground tile).
+    trim: how far, in millimetres, Nanite may leave the file's surface, where the package's own (TRIM) is too coarse for a mesh.
     """
     stem = os.path.splitext(os.path.basename(path))[0]
     folder = f"{package}/Meshes/{stem}"
     dest = f"{GAME}/{folder}"
-    trim = TRIM.get(package, 0.0) if nanite else 0.0
+    trim = (TRIM.get(package, 0.0) if trim is None or not TRIM else trim) if nanite else 0.0
     normals = NORMALS.get(package, 0) if nanite else 0
     recipe = f"{int(nanite)}-{preserve}-{fallback}-{int(lerp_uvs)}" + (f"-{trim}" if trim else "") + (f"-n{normals}" if normals else "")
     record = stale.load()
@@ -431,12 +448,14 @@ def transforms(rows, tilt=1.0, scale=1.0, sink=0.0, wide=False, broad=0.0):
     return made
 
 
-def instances(label, mesh, placed, materials=None, default=None, cull=0.0, shadows=True, ray_traced=False, wind=0.0, folder="World/Plants", hierarchical=True, begin=0.0):
+def instances(label, mesh, placed, materials=None, default=None, cull=0.0, shadows=True, ray_traced=False, wind=0.0, folder="World/Plants", hierarchical=True, begin=0.0, tag=None):
     """One actor with every instance of a mesh. begin, cull: metres from the eye nearer than which and beyond which none is drawn (0: always drawn). wind: metres from the eye up to which
-    the material's sway is worked out (0: the plants stand still). Plants stay out of the ray-tracing scene unless asked for."""
+    the material's sway is worked out (0: the plants stand still). Plants stay out of the ray-tracing scene unless asked for. tag: what the game finds the actor by."""
     actor = actor_sub.spawn_actor_from_class(unreal.Actor, unreal.Vector(0, 0, 0))
     actor.set_actor_label(label)
     actor.set_folder_path(folder)
+    if tag:
+        actor.set_editor_property("tags", [unreal.Name(tag)])
     handles = scene.subobjects.k2_gather_subobject_data_for_instance(actor)
     kind = unreal.HierarchicalInstancedStaticMeshComponent if hierarchical else unreal.InstancedStaticMeshComponent
     handle, reason = scene.subobjects.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=handles[0], new_class=kind))

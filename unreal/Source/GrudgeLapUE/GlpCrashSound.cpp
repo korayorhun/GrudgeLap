@@ -29,6 +29,14 @@ namespace GlpCrashMix
 	constexpr FWay Slam = { 0.8f, 8.f, 1.3f, 240.f, 0.9f, 2500.f };
 	constexpr FWay Part = { 0.7f, 8.f, 1.3f, 240.f, 0.6f, 1800.f };
 	constexpr FWay Crumb = { 0.25f, 4.f, 1.f, 60.f, 0.5f, 1800.f };
+	// What breaks beside the road breaks on the bumper, some eight metres before the camera behind the car and two before the driver, who has the windscreen between: under the crash's own blow, over a
+	// drive. A marker post is a slap and no crash.
+	constexpr FWay Wood = { 1.5f, 8.f, 1.4f, 260.f, 0.8f, 3400.f };
+	constexpr FWay Wire = { 1.2f, 8.f, 1.4f, 240.f, 0.8f, 5000.f };
+	constexpr FWay Post = { 0.8f, 8.f, 1.4f, 160.f, 0.85f, 2400.f };
+	constexpr FWay Box = { 1.2f, 8.f, 1.4f, 240.f, 0.8f, 3600.f };
+	constexpr FWay Planks = { 1.1f, 8.f, 1.4f, 240.f, 0.8f, 3400.f };
+	constexpr FWay Gate = { 1.6f, 8.f, 1.4f, 280.f, 0.85f, 3600.f };
 	constexpr float Swift = 18.f;        // m/s at which metal scrapes at its recording's own level
 	constexpr float CrumbApart = 0.022f; // s between two pieces of glass that are heard
 }
@@ -191,6 +199,24 @@ bool FGlpCrashSound::Update(const FGlpSoundScene& Scene, const FGlpWorldSound::F
 			Level = 0.15f + 0.85f * One.Hard;
 			Spread = 0.16f;
 			break;
+		case FGlpCrashHeard::Wood:
+		case FGlpCrashHeard::Wire:
+		case FGlpCrashHeard::Post:
+		case FGlpCrashHeard::Box:
+		case FGlpCrashHeard::Planks:
+		case FGlpCrashHeard::Gate:
+		{
+			struct FKind { TArrayView<const FTake> Takes; int32& Last; const GlpCrashMix::FWay* Way; };
+			const FKind Kinds[] = { { Set.Woods, LastWood, &GlpCrashMix::Wood }, { Set.Wires, LastWire, &GlpCrashMix::Wire }, { Set.Posts, LastPost, &GlpCrashMix::Post }, { Set.Boxes, LastBox, &GlpCrashMix::Box },
+				{ Set.Planks, LastPlanks, &GlpCrashMix::Planks }, { Set.Gates, LastGate, &GlpCrashMix::Gate } };
+			const FKind& Kind = Kinds[One.What - FGlpCrashHeard::Wood];
+			Shot.Take = Pick(Kind.Takes.GetData(), Kind.Takes.Num(), Kind.Last);
+			Way = Kind.Way;
+			// Struck harder it is louder and breaks faster, which is a higher sound.
+			Level = 0.3f + 0.7f * One.Hard;
+			Pitch = 0.88f + 0.22f * One.Hard;
+			break;
+		}
 		default:
 			// Hundreds of crumbs land; some forty a second are heard one by one, and more would only be a hiss.
 			if (SinceCrumb < GlpCrashMix::CrumbApart)
@@ -215,7 +241,7 @@ bool FGlpCrashSound::Update(const FGlpSoundScene& Scene, const FGlpWorldSound::F
 		{
 			Out.Shots[Out.Count++] = Shot;
 			Started++;
-			Began.AppendChar(TEXT("BPWSTc")[One.What]);      // blaze, pane, windscreen, slam, part, crumb
+			Began.AppendChar(TEXT("BPWSTcfiobkg")[One.What]);      // blaze, pane, windscreen, slam, part, crumb; fence, wire, post, box, planks, gate
 		}
 	}
 

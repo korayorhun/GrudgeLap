@@ -38,6 +38,15 @@ public:
 	 */
 	void SetGear(int32 Gear);
 
+	/** Both hands at their own places and whatever they were doing forgotten, for the next Hold. */
+	void Rest()
+	{
+		Motion = Before = FMotion();
+		FrameTime = -1.0;
+		LeverUntil = 0.0;
+		LastRim = FTransform(FVector(1.e6));
+	}
+
 	void Show(bool bShow);
 
 private:
@@ -63,6 +72,7 @@ private:
 		float Grip = 0.f;
 		float From = 0.f;
 		float Step = 1.f;
+		float Slid = 0.f;      // how much of the rim has slipped through it at its limits
 	};
 	struct FMotion
 	{

@@ -14,8 +14,8 @@ class USkyLightComponent;
  * What the eye has of the thunderstorm (ISTERLER T12): a stroke's channel from the deck to the ground, its light on the land with shadows of its own, and the deck lit from within
  * about it. When and where a stroke falls is the sound's to say (FGlpWorldSound::NextStroke), so the flash and its thunder belong together.
  *
- * For a third of a second the stroke borrows the hour's directional light, which under a deck of rain gives a tenth of the light and no shadow anybody misses: a second shadowed light
- * would want its own shadow maps and shaders, and the first flash of a run would stall on them.
+ * For a third of a second the stroke borrows the hour's directional light, which under a deck of rain casts no shadow anybody misses: a second shadowed light would want its own shadow
+ * maps and shaders, and the first flash of a run would stall on them. The light it gave, a tenth of the land's by day and most of it by night, comes from the sky's light meanwhile.
  */
 class FGlpStorm
 {

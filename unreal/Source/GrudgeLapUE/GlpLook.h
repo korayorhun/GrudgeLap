@@ -180,6 +180,33 @@ struct FGlpLook
 	float AirAnisotropy = 0.2f;
 };
 
+/** The console variable glp.Look: values tried in place of GlpLookFor's, "<name>,<value>[,<value>,<value>]/<name>,...". For comparisons in one run of stills: exec=glp.Look:GroundLux,34000/Colour,1,0.75,0.46 */
+inline void GlpTryLook(FGlpLook& Look, const FString& Text)
+{
+	TArray<FString> Parts;
+	Text.ParseIntoArray(Parts, TEXT("/"));
+	for (const FString& Part : Parts)
+	{
+		TArray<FString> Words;
+		Part.ParseIntoArray(Words, TEXT(","));
+		const auto Value = [&Words](int32 Which) { return Words.IsValidIndex(Which) ? FCString::Atof(*Words[Which]) : 0.f; };
+		const TPair<const TCHAR*, float*> Numbers[] = { { TEXT("SunShare"), &Look.SunShare }, { TEXT("GroundLux"), &Look.GroundLux }, { TEXT("SkyLightGain"), &Look.SkyLightGain },
+			{ TEXT("SourceAngle"), &Look.SourceAngle }, { TEXT("EvOffset"), &Look.EvOffset }, { TEXT("SkyFactor"), &Look.SkyFactor }, { TEXT("SkyGain"), &Look.SkyGain }, { TEXT("Haze"), &Look.Haze },
+			{ TEXT("LeafLight"), &Look.LeafLight }, { TEXT("WhiteTemp"), &Look.WhiteTemp }, { TEXT("Highlights"), &Look.Highlights } };
+		for (const TPair<const TCHAR*, float*>& Number : Numbers)
+		{
+			if (Words.Num() > 1 && Words[0] == Number.Key)
+			{
+				*Number.Value = Value(1);
+			}
+		}
+		if (Words.Num() == 4 && (Words[0] == TEXT("Colour") || Words[0] == TEXT("AirLight")))
+		{
+			(Words[0] == TEXT("Colour") ? Look.Colour : Look.AirLight) = FLinearColor(Value(1), Value(2), Value(3));
+		}
+	}
+}
+
 /**
  * The look of an hour under a weather (glp_state.weather), starting values tuned against the Godot version's pictures
  * (0.77). Exposures follow the horizontal illuminance (EV100 = log2(0.458 E) - 0.7, the offset the day carries); the
@@ -264,11 +291,12 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			// The sun stands a finger's breadth over the ridge and lights the plain (0.90: the range at its true size; before it the valley lay in its shadow, at -3.4).
 			Look.EvOffset = -1.2f;
 			Look.LeafLight = 0.3f;
-			Look.AirLight = FLinearColor(3600.f, 2950.f, 2350.f);
+			Look.AirLight = FLinearColor(3350.f, 3000.f, 2650.f);
 			// In the photograph this sun stands behind a cloud's edge: the land gets less of it than of a bare one, and not so red. At full strength the road ahead was a
-			// sheet of yellow sand in which its lines drowned (0.91).
-			Look.SunShare = 0.72f;
-			Look.Colour = FLinearColor(0.82f, 0.93f, 1.f);
+			// sheet of yellow sand in which its lines drowned (0.91). Given as it arrives since 0.95: what the engine's air left of it, (1, 0.65, 0.28), still laid sand over road and
+			// cabin under a white and blue sky.
+			Look.GroundLux = 34000.f;
+			Look.Colour = FLinearColor(1.f, 0.74f, 0.45f);
 			// Most of what one sees of a range 14 km off is the air before it, and that has the colour of the sky over the ridge. The engine's own air, worked out for its
 			// own sky, laid brown before a photographed one: it is left out but for a trace, and the fog gives back the light at the photograph's horizon, as under a deck.
 			Look.SkyFactor = 0.06f;
@@ -286,12 +314,13 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		Look.Shutter = 0.5f;   // 1/60 s
 		if (bOvercast)
 		{
-			// The deck itself is the night's photograph; this is only the little that is left of the moon under it.
-			Look.GroundLux = 0.085f;
+			// The deck itself is the night's photograph. Under an even deck land has about a tenth of the sky's light; with the photograph's own it had a thirtieth and lay black under a
+			// bright sky (0.93). Most of what is missing comes from this wide soft light without a mirror image (0.95): given by the sky's light alone, 2.5 times its own, the puddles and
+			// a white bonnet shone brighter than the sky they mirror.
+			Look.GroundLux = 1.6f;
 			Look.Colour = FLinearColor(0.60f, 0.71f, 0.95f);
 			Look.bDisc = false;
-			// Under an even deck land has about a tenth of the sky's light; without this it had a thirtieth and lay black under a bright sky (0.93).
-			Look.SkyLightGain = 2.5f;
+			Look.SkyLightGain = 1.2f;
 		}
 		else
 		{
@@ -365,6 +394,7 @@ inline FGlpLook GlpLookWithoutDome(FGlpLook Look, EGlpHour Hour, int32 Weather)
 	else if (Hour == EGlpHour::Dusk)
 	{
 		// That level's range is five times too near: the valley lies in its shadow, and the sky is its only light.
+		Look.GroundLux = 0.f;
 		Look.SunShare = 1.f;
 		Look.Colour = FLinearColor::White;
 	}

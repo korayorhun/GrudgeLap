@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using GrudgeLap.Audio;
 using GrudgeLap.Physics.Native;
 using GrudgeLap.Physics.Race;
@@ -151,6 +152,130 @@ public sealed unsafe class NativeApiTests
         Assert.Equal((int)track.Props[0].Kind, props[0].Kind);
         Assert.Equal(track.Props[0].Position.X, props[0].Position[0]);
         Assert.All(props, p => Assert.Equal(0, p.Knocked));
+    }
+
+    /// <summary>The header is written by hand: its number and the order of its names are the managed side's.</summary>
+    [Fact]
+    public void TheHeaderNamesWhatTheManagedSideMeans()
+    {
+        var header = File.ReadAllText(Path.Combine(TrackTests.FindRepoRoot(), "physics.native/include/grudgelap_physics.h"));
+        Assert.Matches($@"#define GLP_ABI_VERSION {NativeApi.AbiVersion}\b", header);
+        header = Regex.Replace(header, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        var names = Regex.Matches(header, @"enum\s*\{([^}]*)\}").SelectMany(e => e.Groups[1].Value.Split(',').Select(n => n.Trim())).ToList();
+        void Same<T>(string prefix) where T : struct, Enum =>
+            Assert.Equal(Enum.GetNames<T>().Select(n => prefix + n.ToUpperInvariant()), names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).Select(n => prefix + n[prefix.Length..].Replace("_", "")));
+        Same<RoadsideKind>("GLP_ROADSIDE_");
+        Same<KnockKind>("GLP_KNOCK_");
+        Same<CrashReason>("GLP_CRASH_");
+        Same<RaceEvent>("GLP_EVENT_");
+        Same<PropKind>("GLP_PROP_");
+    }
+
+    /// <summary>
+    /// ABI 13: the host says what stands beside the road, sets the car down before it (its staged tests) and is told what gave way; the
+    /// published library, where built, does the very same.
+    /// </summary>
+    [Fact]
+    public void RoadsideThingsGoInAndWhatGaveWayComesOut()
+    {
+        Assert.Equal(32, sizeof(NativeRoadsideThing));
+        Assert.Equal((4, 16, 28), ((int)Marshal.OffsetOf<NativeRoadsideThing>(nameof(NativeRoadsideThing.Start)), (int)Marshal.OffsetOf<NativeRoadsideThing>(nameof(NativeRoadsideThing.End)),
+            (int)Marshal.OffsetOf<NativeRoadsideThing>(nameof(NativeRoadsideThing.Broken))));
+        Assert.Equal(28, sizeof(NativeRoadsideHit));
+        Assert.Equal((4, 16), ((int)Marshal.OffsetOf<NativeRoadsideHit>(nameof(NativeRoadsideHit.Point)), (int)Marshal.OffsetOf<NativeRoadsideHit>(nameof(NativeRoadsideHit.Velocity))));
+
+        var native = NativeApi.Create(0, 0);
+        NativeApi.ChooseTransmission(native, (int)TransmissionMode.Automatic);
+        Assert.Equal(0, NativeApi.Roadside(native, []));
+        // On the grass inside the lap: a rail fence's bay across the car's way, a marker post behind it and a tree at the end.
+        const float x = 40f, z = 300f;
+        NativeRoadsideThing Thing(RoadsideKind kind, float half, float at)
+        {
+            var thing = new NativeRoadsideThing { Kind = (int)kind, Broken = 1 };
+            (thing.Start[0], thing.Start[1], thing.Start[2]) = (x - half, NativeApi.GroundHeight(native, x - half, at), at);
+            (thing.End[0], thing.End[1], thing.End[2]) = (x + half, NativeApi.GroundHeight(native, x + half, at), at);
+            return thing;
+        }
+        var things = new[] { Thing(RoadsideKind.RailFence, 1.5f, z), Thing(RoadsideKind.Marker, 0f, z + 6f), Thing(RoadsideKind.Tree, 0f, z + 14f) };
+        NativeApi.SetRoadside(native, things);
+        Assert.Throws<ArgumentException>(() => NativeApi.SetRoadside(native, [new NativeRoadsideThing { Kind = 7 }]));
+        var start = new NativeInputs { Gear = DriverInputs.NoGearChange, Ignition = 1 };
+        var roll = new NativeInputs { Gear = DriverInputs.NoGearChange };
+        NativeApi.Step(native, start, Dt);
+        NativeApi.Place(native, x, z - 12f, 0f, 22f);
+
+        var hits = new List<NativeRoadsideHit>();
+        var buffer = new NativeRoadsideHit[4];
+        var steps = 0;
+        for (; steps < 120 && NativeApi.State(native).Phase == (int)SessionPhase.Driving; steps++)
+        {
+            NativeApi.Step(native, roll, Dt);
+            var count = NativeApi.RoadsideHits(native, buffer);
+            Assert.Equal(count > 0, (NativeApi.State(native).Events & (1u << 15)) != 0u);
+            Assert.Equal(count, NativeApi.RoadsideHits(native, []));
+            hits.AddRange(buffer.Take(count));
+        }
+        var state = NativeApi.State(native);
+        Assert.Equal((int)CrashReason.HitTree, state.LastCrash);
+        Assert.Equal([0, 1], hits.Select(h => h.Index));
+        foreach (var hit in hits)
+        {
+            Assert.InRange(hit.Point[2] - (hit.Index == 0 ? z : z + 6f), -0.2f, 0.2f);
+            Assert.InRange(hit.Velocity[2], 18f, 22f);
+            _out.WriteLine($"thing {hit.Index} gave way at {hit.Velocity[2]:F1} m/s");
+        }
+        var standing = new NativeRoadsideThing[3];
+        Assert.Equal(3, NativeApi.Roadside(native, standing));
+        Assert.Equal([1, 1, 0], standing.Select(t => t.Broken));
+        // All but the last number, which says what is broken, is what went in.
+        for (var i = 0; i < 3; i++) Assert.True(MemoryMarshal.AsBytes(things.AsSpan(i, 1))[..28].SequenceEqual(MemoryMarshal.AsBytes(standing.AsSpan(i, 1))[..28]), $"thing {i} came back changed");
+
+        if (FindPublishedLibrary() is not { } path)
+        {
+            _out.WriteLine("the published library is not there: artifacts/physics-native/GrudgeLap.Physics.Native.dll");
+            return;
+        }
+        var library = NativeLibrary.Load(path);
+        try
+        {
+            nint Export(string name) => NativeLibrary.GetExport(library, name);
+            var session = ((delegate* unmanaged[Cdecl]<int, int, nint>)Export("glp_create"))(0, 0);
+            var set = (delegate* unmanaged[Cdecl]<nint, NativeRoadsideThing*, int, int>)Export("glp_set_roadside");
+            var get = (delegate* unmanaged[Cdecl]<nint, NativeRoadsideThing*, int, int>)Export("glp_roadside");
+            var gaveWay = (delegate* unmanaged[Cdecl]<nint, NativeRoadsideHit*, int, int>)Export("glp_roadside_hits");
+            var place = (delegate* unmanaged[Cdecl]<nint, float, float, float, float, int>)Export("glp_place");
+            var step = (delegate* unmanaged[Cdecl]<nint, NativeInputs*, float, int>)Export("glp_step");
+            Assert.Equal(-1, place(session, x, z, 0f, 10f));
+            Assert.Equal(0, ((delegate* unmanaged[Cdecl]<nint, int, int>)Export("glp_choose_transmission"))(session, (int)TransmissionMode.Automatic));
+            fixed (NativeRoadsideThing* list = things)
+            {
+                Assert.Equal(0, set(session, list, 3));
+                Assert.Equal(-1, set(session, list, -1));
+                Assert.Equal(-1, set(session, null, 3));
+                NativeRoadsideThing unknown = new() { Kind = 7 };
+                Assert.Equal(-1, set(session, &unknown, 1));
+            }
+            Assert.Equal(3, get(session, null, 0));
+            Assert.Equal(0, step(session, &start, Dt));
+            Assert.Equal(0, place(session, x, z - 12f, 0f, 22f));
+            var same = new List<NativeRoadsideHit>();
+            var some = stackalloc NativeRoadsideHit[4];
+            for (var i = 0; i < steps; i++)
+            {
+                Assert.Equal(0, step(session, &roll, Dt));
+                var count = gaveWay(session, some, 4);
+                for (var k = 0; k < count; k++) same.Add(some[k]);
+            }
+            Assert.True(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(hits)).SequenceEqual(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(same))), "the library's hits are others");
+            NativeState there;
+            Assert.Equal(0, ((delegate* unmanaged[Cdecl]<nint, NativeState*, int>)Export("glp_get_state"))(session, &there));
+            Assert.True(new ReadOnlySpan<byte>(&there, sizeof(NativeState)).SequenceEqual(new ReadOnlySpan<byte>(&state, sizeof(NativeState))), "the library's car is elsewhere");
+            ((delegate* unmanaged[Cdecl]<nint, void>)Export("glp_destroy"))(session);
+        }
+        finally
+        {
+            NativeLibrary.Free(library);
+        }
     }
 
     [Fact]

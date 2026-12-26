@@ -18,7 +18,8 @@ Import/Cars/parts/<key>.glb   the new cabin in the car's frame: metres, x right,
   Body_<what>       optional: more of the car's body (a trim seen from outside too); joins the body's mesh (number plates and the like: Import/Cars/outside, see outside())
 Import/Cars/parts/<key>.json  "drop": rules for what leaves the old model, each {"node": regex, "material": regex, "box": [[x0, y0, z0], [x1, y1, z1]], "keep_box": [...]}: a
                               triangle goes when its node's or an ancestor's name and its material match (a missing entry matches all) and its middle lies in the box and in no
-                              keep_box; with "whole" (a box too) only pieces of a mesh leave that hang together and lie in it altogether; plus "needles", "live" and "seat"
+                              keep_box; with "whole" (a box too) only pieces of a mesh leave that hang together and lie in it altogether; with "cut": true the triangles are divided along the box's
+                              faces first, for a clean edge where the rest stays in sight; plus "needles", "live" and "seat"
                               (cars_prepare.py)."""
 import glob
 import json
@@ -72,6 +73,48 @@ def names_up(doc, parents, node):
     return out
 
 
+def divided(doc, b, primitive, world, box):
+    """The primitive with its triangles divided along the box's faces ("cut"): then a triangle's middle says of all of it on which side it lies. New corners take what lies between the old ones'."""
+    have = {name: read_accessor(doc, b.blob, i).astype(np.float64) for name, i in primitive["attributes"].items()}
+    index = read_accessor(doc, b.blob, primitive["indices"]).astype(np.int64).reshape(-1, 3)
+    low, high = np.array(box, float)
+    for axis, level in [(axis, side[axis]) for side in (low, high) for axis in range(3)]:
+        place = have["POSITION"] @ world[:3, :3].T + world[:3, 3]
+        off = place[:, axis] - level
+        off[np.abs(off) < 1e-6] = 0.0
+        corners, away = place[index], off[index]
+        near = ((corners.max(axis=1) >= low) & (corners.min(axis=1) <= high)).all(axis=1)
+        crossing = near & (away.min(axis=1) < 0) & (away.max(axis=1) > 0)
+        if not crossing.any():
+            continue
+        out, new, count = [index[~crossing]], [], len(off)
+        def between(p, q):
+            new.append((p, q, off[p] / (off[p] - off[q])))
+            return count + len(new) - 1
+        for triangle in index[crossing]:
+            side = np.sign(off[triangle])
+            # First the corner that is alone on its side, or the one that lies in the face itself; the other two follow in their order, so the triangle keeps its front.
+            first = int(np.flatnonzero(side == 0)[0]) if (side == 0).any() else int(np.flatnonzero(side == -np.sign(side.sum()))[0])
+            p, q, r = np.roll(triangle, -first)
+            if off[p] == 0:
+                m = between(q, r)
+                out.append([(p, q, m), (p, m, r)])
+            else:
+                m, n = between(p, q), between(p, r)
+                out.append([(p, m, n), (m, q, r), (m, r, n)])
+        index = np.concatenate([np.asarray(part, np.int64).reshape(-1, 3) for part in out])
+        a, c, t = np.array([n[0] for n in new]), np.array([n[1] for n in new]), np.array([n[2] for n in new])[:, None]
+        for name, values in have.items():
+            more = values[a] * (1 - t) + values[c] * t
+            if name in ("NORMAL", "TANGENT"):
+                more[:, :3] /= np.maximum(np.linalg.norm(more[:, :3], axis=1, keepdims=True), 1e-9)
+                more[:, 3:] = values[a][:, 3:]
+            have[name] = np.concatenate([values, more])
+    kinds = {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4"}
+    return dict(primitive, attributes={name: b.accessor(v.astype(np.float32), kinds[v.shape[1]], 5126, 34962, name == "POSITION") for name, v in have.items()},
+                indices=b.accessor(index.astype(np.uint32).reshape(-1, 1), "SCALAR", 5125, 34963))
+
+
 def drop(doc, blob, rules):
     """Takes the rules' triangles out of the model; returns how many went by rule."""
     worlds, parents = world_matrices(doc)
@@ -86,6 +129,9 @@ def drop(doc, blob, rules):
         kept, touched = [], False
         for primitive in doc["meshes"][node["mesh"]]["primitives"]:
             material = doc["materials"][primitive["material"]].get("name", "") if "material" in primitive else ""
+            for rule in rules:
+                if rule.get("cut") and any(re.search(rule["node"], n) for n in up):
+                    primitive = divided(doc, b, primitive, worlds[i], rule["box"])
             places, index, middle = middles(doc, blob, primitive, worlds[i])
             leaves = np.zeros(len(index), bool)
             for r, rule in enumerate(rules):

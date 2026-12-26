@@ -47,9 +47,10 @@ FGlpShot FGlpCameraRig::Follow(const FTransform& Car, const FVector& Velocity, f
 	{
 		// A touch of forward lean at speed. Road feel: a few millimetres that grow with speed and on rough ground, as
 		// smooth noise at about 11 Hz (CameraRig 0.36): a fresh random offset every frame shook the whole cabin by a
-		// few pixels a frame and read as trembling shadows (the owner's report of 7 November).
+		// few pixels a frame and read as trembling shadows (the owner's report of 7 November). On asphalt no more than half a millimetre (0.95): with four times that much the cabin still moved by up to
+		// two pixels a frame, never twice the same way, and the upscaler could not settle on the dials' small print.
 		const float Lean = SpeedFactor * 0.06f;
-		const float Jitter = (0.0006f + 0.0018f * SpeedFactor + 0.010f * Roughness) * FMath::Clamp(SpeedMps / 4.f, 0.f, 1.f);
+		const float Jitter = (0.00015f + 0.00045f * SpeedFactor + 0.008f * Roughness) * FMath::Clamp(SpeedMps / 4.f, 0.f, 1.f);
 		VibrationTime += DeltaSeconds;
 		const FVector3f Shake(FMath::PerlinNoise1D(VibrationTime * 11.f) * Jitter, FMath::PerlinNoise1D(VibrationTime * 11.f + 57.f) * Jitter, 0.f);
 		// The head on the neck lags the car by a few centimetres and settles: the cabin seems to move around the

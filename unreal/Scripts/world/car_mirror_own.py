@@ -198,6 +198,12 @@ def slits(cover):
     return (cover < 0.999) & ~spread(np.asarray(sheet) == 128, 2)       # the window's own soft edge stays as it is
 
 
+def wires(cover):
+    """The pixels of a rear window's heating wires: covered, with open window five pixels above and below. A tenth of a millimetre of print, which the models have as rods."""
+    far = np.full((5, cover.shape[1]), 1.0)
+    return (cover > 0) & (np.vstack([far, cover[:-5]]) < 0.34) & (np.vstack([cover[5:], far]) < 0.34)
+
+
 def even_top(row):
     """The header's lower edge as one easy curve that runs along the lowest of what hangs there; above it all is shut, in the header's own tone."""
     open_ = row[..., 3] < 0.5
@@ -287,6 +293,7 @@ def inner(car):
     worn[seen, 0], worn[seen, 1] = np.where(paint, light * (1 - coat), 0), np.where(paint, coat, 0)
     row = shrunk(out, WIDE, TALL)
     row[slits(row[..., 3]), 3] = 1.0                                    # its colour, so far times its coverage, stays: a dark joint
+    row[wires(row[..., 3])] *= 0.3                                      # nine black strings across the Lancia's mirror
     row = even_top(row) if car.key in EVEN else row
     return row, shrunk(worn, WIDE, TALL), f"{wide:.2f} times the glass's own angle, aimed {1000 * at[0]:+.0f} mm across and {1000 * at[1]:+.0f} mm down it, {100 * (1 - row[..., 3].mean()):.0f} % road"
 
@@ -332,7 +339,8 @@ def outer(car, side):
     colour, n, _, facing = surface(car, pick[k], w, middle)
     paint, clear = car.among("paint")[pick[k]], car.among("clear")[pick[k]]
     colour[clear] = 0.02                                                # a side window from outside is dark
-    light = 0.35 + 0.65 * np.clip(n[:, 1] * 0.5 + 0.5, 0, 1)
+    # Bright where the side turns up to the sky, dark where it falls away under the shoulder: with the half as much between them that a matt surface has, the car's side was one flat patch of colour.
+    light = 0.20 + 0.80 * np.clip(n[:, 1] * 0.5 + 0.5, 0, 1) ** 1.8
     tone = colour @ (0.2126, 0.7152, 0.0722)
     out = np.zeros((W * H, 4))
     out[seen, 0], out[seen, 3] = paint, 1

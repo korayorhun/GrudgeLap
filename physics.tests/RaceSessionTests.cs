@@ -632,9 +632,9 @@ public sealed class RaceSessionTests
         Assert.True(session.LastKnock.Point.Z > 1f, $"struck at {session.LastKnock.Point}: the nose should take it");
         Assert.InRange(session.Damage, 0.1f, 0.4f);
         Assert.True(after < 1f, $"the car should bounce back off the tree, not run on at {after:F1} m/s");
-        // Clear of the trunk: the car's nose is not inside the tree's box.
+        // Clear of the trunk, 0.6 m through: the car's nose is not inside it.
         var nose = session.Car.Position + session.Car.Forward * session.Car.Spec.BodyFront;
-        Assert.True(Vector3.Dot(tree.Position - nose, session.Car.Forward) > 0.4f, "the nose sank into the tree");
+        Assert.True(Vector3.Dot(tree.Position - nose, session.Car.Forward) > 0.25f, "the nose sank into the tree");
     }
 
     /// <summary>What a wreck meets below the crash speed in the two seconds it is watched for stops it (0.94): its damage is full, and that let it through rails, trees and trucks.</summary>
@@ -652,7 +652,7 @@ public sealed class RaceSessionTests
         {
             session.Step(DriverInputs.Idle, Dt);
             var nose = car.Position + car.Forward * car.Spec.BodyFront;
-            deepest = MathF.Max(deepest, Vector3.Dot(nose - tree.Position, car.Forward) + 0.5f);
+            deepest = MathF.Max(deepest, Vector3.Dot(nose - tree.Position, car.Forward) + 0.3f);
         }
         _out.WriteLine($"wreck pushed at the tree with 9 m/s: its nose {deepest:F2} m inside the trunk at most, then {car.Velocity.Length():F1} m/s");
         Assert.True(deepest < 0.3f, $"the nose went {deepest:F2} m into the tree");

@@ -18,7 +18,7 @@ that jumps the speed route on that drawbridge, runs the loop and the banked 180 
 is the one you remember, and since 0.90 it stands in the real Jackson Hole: the Teton range at its true distance and
 height, from elevation models and the colours a satellite measured, a photographed sky for every hour and weather, and
 a valley of three quarters of a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
-signs that tip over when you clip them and a level crossing where a train really does come through; by day, at
+signs that tip over when you clip them, ranch fences, gates and letter boxes that break when you drive through them, and a level crossing where a train really does come through; by day, at
 sunrise, at dusk or at night, dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials
 through a steering wheel that turns as you steer, with the road behind you in the mirror, and in the rain the drops
 bead on the windscreen until the wipers sweep them off; or follow the car from behind, or from far back through a
@@ -38,8 +38,8 @@ darbeler (yalnız sert bir çarpma ya da birikenler kaza olur: kaput katlanır, 
 kazadan sonra kendi müziğiyle anlık tekrar, gizli skid pad ve *grudge match*: en iyi turunuzun hayaleti sonraki her turda sizinle yarışır. Manzara
 hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve uydunun
 ölçtüğü renklerle gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, yaprak yaprak büyütülmüş 780
-bin bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar
-ve hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece; kuru, kapalı, ıslak ya da
+bin bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar,
+içinden geçince kırılan çitler, kapılar ve posta kutuları, hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece; kuru, kapalı, ıslak ya da
 yağmurlu. Arabanın kendi kabininde oturur, çalışan göstergeleri dönen direksiyonun içinden okur, arkanızdaki yolu
 aynada görürsünüz; yağmurda damlalar ön camda birikir, silecekler süpürür; ya da arabayı arkadan, ya da uzaktan uzun
 odaklı bir film kamerasıyla izlersiniz. Arabanızı
@@ -55,6 +55,7 @@ kaynak.
 |---|---|
 | ![a thunderstorm at dusk](docs/images/ue-rain.jpg) | ![night](docs/images/ue-night.jpg) |
 | ![the showroom](docs/images/ue-showroom.jpg) | ![in a colour of one's own](docs/images/ue-paint.jpg) |
+| ![through a ranch fence](docs/images/ue-fence.jpg) | ![before the loop](docs/images/ue-loop.jpg) |
 | ![the title](docs/images/ue-title.jpg) | ![a crash, in the replay](docs/images/ue-crash.jpg) |
 
 The name, track and sounds are our own. The ideas come from a game we loved; nothing from it is copied. The cars are

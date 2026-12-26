@@ -114,6 +114,17 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 			{
 				View->Wheels[i] = Part->GetRootComponent();
 				View->WheelRest[i] = Part->GetRootComponent()->GetRelativeTransform();
+				// The scar that a crash leaves on a wall reaches 60 cm before it (FGlpCrash::MoveTraces): it was painted on the front wheel that stood there too.
+				TArray<USceneComponent*> Its;
+				Part->GetRootComponent()->GetChildrenComponents(true, Its);
+				Its.Add(Part->GetRootComponent());
+				for (USceneComponent* One : Its)
+				{
+					if (UPrimitiveComponent* Drawn = Cast<UPrimitiveComponent>(One))
+					{
+						Drawn->SetReceivesDecals(false);
+					}
+				}
 			}
 			if (HasTag(Part, FString::Printf(TEXT("GLP.Spin%d"), i)))
 			{
@@ -771,6 +782,9 @@ void FGlpCarView::SetWheelsAtRest(const glp_car_spec& Spec)
 			Spinner->SetRelativeRotation(SpinnerRest[i].GetRotation());
 		}
 	}
+	// At once, wheel and hands: a car on show is set to rest a single time, and no later call turns its wheel the rest of the way.
+	WheelTime = -1.0;
+	Arms.Rest();
 	TurnSteeringWheel(0.f);
 }
 
@@ -847,7 +861,18 @@ void FGlpCarView::TurnSteeringWheel(float SteerAngle)
 	// with the import's axis swap.
 	if (USceneComponent* Wheel = Steering.Get())
 	{
-		Wheel->SetRelativeRotation(FQuat(FVector::ZAxisVector, SteerAngle * SteeringRatio) * SteeringRest.GetRotation());
+		// A wheel has weight and hands on it: a jump of the steering from one frame to the next comes to it over a tenth of a second (0.95). Of several calls in a frame the last one counts.
+		const double Now = Wheel->GetWorld()->GetTimeSeconds();
+		if (Now != WheelTime)
+		{
+			WheelPassed = static_cast<float>(Now - WheelTime);
+			WheelTime = Now;
+			WheelBefore = WheelShown;
+		}
+		const float Wanted = SteerAngle * SteeringRatio;
+		const float Most = FMath::DegreesToRadians(500.f) * WheelPassed;
+		WheelShown = WheelPassed > 0.f && WheelPassed < 0.25f ? WheelBefore + FMath::Clamp((Wanted - WheelBefore) * (1.f - FMath::Exp(-WheelPassed / 0.045f)), -Most, Most) : Wanted;
+		Wheel->SetRelativeRotation(FQuat(FVector::ZAxisVector, WheelShown) * SteeringRest.GetRotation());
 		const AActor* Root = RootActor.Get();
 		const USceneComponent* Column = Wheel->GetAttachParent();
 		if (Arms.IsTaken() && Root && Column)
@@ -859,7 +884,7 @@ void FGlpCarView::TurnSteeringWheel(float SteerAngle)
 			Arms.Hold(SteeringRest * ColumnInCar, [this, Wheel, &ColumnInCar](float Angle)
 			{
 				return FTransform(FQuat(FVector::ZAxisVector, Angle) * SteeringRest.GetRotation(), Wheel->GetRelativeLocation(), Wheel->GetRelativeScale3D()) * ColumnInCar;
-			}, ToDriver, SteerAngle * SteeringRatio);
+			}, ToDriver, WheelShown);
 		}
 	}
 }

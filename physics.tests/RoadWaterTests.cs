@@ -56,6 +56,31 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
         Assert.True(onTheHill > 100 && onTheLevel > 100, $"the field has {onTheHill} wet points on the hill, {onTheLevel} on the level");
     }
 
+    /// <summary>The next path's field begins anew where one ends: a pool that lay across the joint would be cut off there. The four lengths are the shader's too (road_materials.py reads them from the track's export).</summary>
+    [Fact]
+    public void No_pool_reaches_the_place_where_two_paths_meet()
+    {
+        var track = OriginalInspiredTrack.Build();
+        TrackPath[] paths = [track.Common, track.Speed, track.Stunt, track.Final];
+        int beside = 0, beyond = 0;
+        foreach (var path in paths)
+        {
+            Assert.Contains(RoadWater.Ends, end => MathF.Abs(end - path.Length) < 0.01f);
+            for (var x = -5.4f; x <= 5.4f; x += 0.1f)
+            {
+                for (var s = 0f; s < 20f; s += 0.25f)
+                {
+                    var wet = (RoadWater.Road.At(x, 5.5f, s) > 0f ? 1 : 0) + (RoadWater.Road.At(x, 5.5f, path.Length - s) > 0f ? 1 : 0);
+                    if (s < 2f) beside += wet;
+                    if (s >= 8f) beyond += wet;
+                }
+            }
+        }
+        Assert.Equal(0, beside);
+        // From eight metres on the pools are what they are everywhere: at least one point in twenty.
+        Assert.True(beyond > 4 * 2 * 48 * 109 / 20, $"{beyond} wet points beyond the joints");
+    }
+
     private static float Share(float from, float to)
     {
         int wet = 0, all = 0;

@@ -69,18 +69,25 @@ void FGlpPainter::Frame(float X, float Y, float W, float H, const FLinearColor& 
 
 void FGlpPainter::Line(const FVector2D& A, const FVector2D& B, const FLinearColor& Colour, float Thickness) const
 {
-	FCanvasLineItem Item(Map(A), Map(B));
-	Item.LineThickness = Thickness * Scale;
-	Item.SetColor(Colour);
-	Canvas->DrawItem(Item);
+	// Thinner than a pixel it stays a pixel wide and is as much fainter.
+	const float Pixels = Thickness * Scale;
+	const FVector2D Across = FVector2D(-(B - A).Y, (B - A).X).GetSafeNormal() * (FMath::Max(Pixels, 1.f) / Scale * 0.5f);
+	FLinearColor Seen = Colour;
+	Seen.A *= FMath::Min(Pixels, 1.f);
+	const FVector2D Corners[] = { A + Across, B + Across, B - Across, A - Across };
+	Convex(Corners, Seen);
 }
 
 void FGlpPainter::Circle(const FVector2D& Centre, float Radius, const FLinearColor& Colour) const
 {
 	const int32 Sides = FMath::Clamp(FMath::RoundToInt(Radius * Scale * 0.6f), 16, 96);
-	FCanvasNGonItem Item(Map(Centre), FVector2D(Radius * Scale), Sides, Colour);
-	Item.BlendMode = Blend(Canvas);
-	Canvas->DrawItem(Item);
+	TArray<FVector2D, TInlineAllocator<96>> Corners;
+	for (int32 i = 0; i < Sides; i++)
+	{
+		const float Angle = UE_TWO_PI * i / Sides;
+		Corners.Add(Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius);
+	}
+	Convex(Corners, Colour);
 }
 
 void FGlpPainter::Arc(const FVector2D& Centre, float Radius, float From, float To, int32 Segments, const FLinearColor& Colour, float Width) const
@@ -115,6 +122,59 @@ void FGlpPainter::Triangle(const FVector2D& A, const FVector2D& B, const FVector
 {
 	FCanvasTriangleItem Item(Map(A), Map(B), Map(C), GWhiteTexture);
 	Item.SetColor(Colour);
+	Item.BlendMode = Blend(Canvas);
+	Canvas->DrawItem(Item);
+}
+
+void FGlpPainter::Convex(TConstArrayView<FVector2D> Corners, const FLinearColor& Colour) const
+{
+	const int32 Count = Corners.Num();
+	if (Count < 3)
+	{
+		return;
+	}
+	TArray<FVector2D, TInlineAllocator<96>> At;
+	double Area = 0.0;
+	for (int32 i = 0; i < Count; i++)
+	{
+		At.Add(Map(Corners[i]));
+		Area += FVector2D::CrossProduct(Map(Corners[i]), Map(Corners[(i + 1) % Count]));
+	}
+	// Half a pixel in the shape is still whole, half a pixel outside it is gone. A sharp corner's point is drawn out by no more than a pixel and a half.
+	TArray<FVector2D, TInlineAllocator<96>> Inner, Outer;
+	for (int32 i = 0; i < Count; i++)
+	{
+		const FVector2D Before = (At[i] - At[(i + Count - 1) % Count]).GetSafeNormal(), After = (At[(i + 1) % Count] - At[i]).GetSafeNormal();
+		const FVector2D Out = FVector2D(Before.Y + After.Y, -Before.X - After.X) * (Area > 0.0 ? 1.0 : -1.0);
+		const FVector2D Step = Out * FMath::Min(1.0 / FMath::Max(Out.SizeSquared(), 1e-4), 1.5 / FMath::Max(Out.Size(), 1e-2));
+		Inner.Add(At[i] - Step);
+		Outer.Add(At[i] + Step);
+	}
+	FLinearColor Clear = Colour;
+	Clear.A = 0.f;
+	TArray<FCanvasUVTri> Triangles;
+	Triangles.Reserve(Count * 3);
+	auto Add = [&Triangles](const FVector2D& A, const FLinearColor& Ca, const FVector2D& B, const FLinearColor& Cb, const FVector2D& C, const FLinearColor& Cc)
+	{
+		FCanvasUVTri& Triangle = Triangles.AddDefaulted_GetRef();
+		Triangle.V0_Pos = A;
+		Triangle.V1_Pos = B;
+		Triangle.V2_Pos = C;
+		Triangle.V0_Color = Ca;
+		Triangle.V1_Color = Cb;
+		Triangle.V2_Color = Cc;
+	};
+	for (int32 i = 0; i < Count; i++)
+	{
+		const int32 Next = (i + 1) % Count;
+		if (i > 0 && Next > 0)
+		{
+			Add(Inner[0], Colour, Inner[i], Colour, Inner[Next], Colour);
+		}
+		Add(Inner[i], Colour, Outer[i], Clear, Outer[Next], Clear);
+		Add(Inner[i], Colour, Outer[Next], Clear, Inner[Next], Colour);
+	}
+	FCanvasTriangleItem Item(Triangles, GWhiteTexture);
 	Item.BlendMode = Blend(Canvas);
 	Canvas->DrawItem(Item);
 }

@@ -559,9 +559,16 @@ void AGlpHud::DrawHUD()
 	{
 		if (!bFilm)
 		{
-			// The sky a little darker behind the readouts, fading out, in place of the band that lay over it until 0.90. (0.91: 12 %, from 30: every line has its own dark edge, and
-			// a summer sky is not dark at the top.)
-			P.Shade(0.f, 0.f, Size.X, 110.f, 1, 8, [](float, float Down) { return FLinearColor(0.f, 0.f, 0.f, 0.12f * FMath::Square(1.f - Down)); });
+			// The two corners where the readouts stand are a little darker, fading out to all sides (0.95): a band across the whole sky was either seen itself (0.90, 30 %) or too little for white type on a
+			// white cloud (12 %).
+			for (const bool bRight : { false, true })
+			{
+				P.Shade(bRight ? Size.X - 430.f : 0.f, 0.f, 430.f, 150.f, 16, 10, [bRight](float Across, float Down)
+				{
+					const float Off = bRight ? 1.f - Across : Across;
+					return FLinearColor(0.f, 0.f, 0.f, 0.22f * FMath::SmoothStep(0.f, 1.f, 1.f - Down) * (1.f - FMath::SmoothStep(0.45f, 1.f, Off)));
+				});
+			}
 		}
 		const bool bHurry = S.time_remaining < 10.f && static_cast<int32>(Flash * 4.f) % 2 == 0;
 		P.Text(FString::Printf(TEXT("TIME %04.1f"), FMath::Max(S.time_remaining, 0.f)), 20.f, 44.f, EAlign::Left, -1.f, 34.f, bHurry ? FGlpPainter::Srgb(1.f, 0.3f, 0.25f) : White, true);
@@ -577,7 +584,7 @@ void AGlpHud::DrawHUD()
 		}
 		P.Text(FString::Printf(TEXT("LAP %d  %.1fs"), S.lap, S.lap_time), Size.X - 320.f, 44.f, EAlign::Right, 300.f, 26.f, FGlpPainter::Srgb(0.95f, 0.95f, 0.95f), true);
 		const TCHAR* Route = S.route == GLP_ROUTE_SPEED ? TEXT("SPEED TRACK") : S.route == GLP_ROUTE_STUNT ? TEXT("STUNT TRACK") : TEXT("");
-		P.Text(Route, Size.X - 320.f, 62.f, EAlign::Right, 300.f, 14.f, FGlpPainter::Srgb(0.7f, 0.85f, 1.f), true);
+		P.Text(Route, Size.X - 320.f, 66.f, EAlign::Right, 300.f, 17.f, FGlpPainter::Srgb(0.92f, 0.95f, 1.f), true);
 	}
 	// Under the clock the picture is the sky as often as not, and pale type on a pale sky does not read: every line there has a dark edge
 	// (0.90; plates of the old band's tone from 0.81).

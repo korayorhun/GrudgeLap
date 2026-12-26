@@ -4694,6 +4694,83 @@ itself, so the material compares their depth with the picture's; and nothing smo
 
 **The replay is a film**: no clock, score, lap, route and weather over it; they stood still at the blow's figures. And its camera counts the marker posts along the road when it looks for a gap: one stood across a third of the picture.
 
+### A roadside that gives way, woods by the road, and a fifth round against photographs (0.95.0)
+
+**What looks solid is solid.** Until now a car drove through the fences, the letter boxes, the marker posts and the gates of the level: the simulation knew only the track's own props. The host tells it now what stands beside the road
+(`glp_set_roadside`, ABI 13; `Roadside.cs`, `RaceSession.Roadside.cs`): some 10,000 things with a kind, a foot and an end, out of the level's own instances. A thing gives way when half the car's mass times the square of its speed across it reaches the energy it takes
+to break (a marker post 150 J, a letter box 1.5 kJ, a bay of wire 5 kJ, a gate 8 kJ, a bay of buck and rail 14 kJ); just that energy goes, against the car's own way: taken square to the fence, a car that burst through at 15 degrees and
+130 km/h was spun at 220 degrees a second. Below that a fence leads the car along itself, as a rail does. Poles and trunks hold whatever comes; a tree is solid by its trunk alone, no longer by its crown. A post that covers less than 12 cm
+of the car's corner slides off it: the car's plan has square corners, a car has round ones. A look among the things takes a microsecond, and every car's lap is the same to the last bit with them as without.
+Nothing is cut or bent while the game runs. What a car leaves of each thing was made beforehand (`rural_parts.py`, forty pieces: rails whole and snapped, splinters, bucks, posts torn off at the ground, sagging wire, a gate off its hinges, a crushed letter box and
+its stub, a sawhorse's boards and legs, a marker post bent flat) and lies hidden in the level under tags, with where it stood in the whole and what it weighs. `FGlpRoadside` takes the whole thing away and puts the pieces in its place, each from where it was, so that
+the first picture after the blow still holds together. A piece is a box with its weight spread evenly, moved in steps of a 240th of a second; it meets the ground and the car, which is two rounded bodies there: what comes before them is thrown ahead, lifted over
+the bonnet or turned aside, and is never seen inside. A post that a standing bay still leans on stays. The replay shows it all again. A level without the tags is as before.
+The braced pair of posts at a wire fence's end stands inside the last bay now, beside its wires (`place.py`, `end`): turned outward it had stood in the openings of seven gates, and as a goal without a net at every other end.
+After a crash whose blow the host reckons (a car met faster than 2.5 times the crash speed, a truck, a bus) the wreck in the picture is the host's, and the simulation's own car skids on for two seconds where nobody sees it. It touches nothing more: before that,
+one such crash in three broke fences forty metres from the wreck. The replay shows a second and a half more than the simulation gives a wreck; the view leads it on for that long, and it stops before what still stands there (`FreeWay`).
+A bridge's flank is a wall too (`RaceSession.Decks.cs`). A car that came out of the field had been taken for one on the deck, whose rail moves it back in, and drove on inside the concrete with its roof sticking out of the asphalt. The simulation remembers now
+on which side of the edge a car last stood clear: from beside, the deck's face holds it or turns it along; beneath, it drives through where there is room and stops where its roof meets the concrete. What a car on the deck meets is as before, and all cars' laps
+are the same to the last bit.
+Its sounds (`tools/make-roadside-sounds.py`) are laid together from recordings of the things themselves: panels of an old fence snapped, a lodgepole pine splintering, a country fence's wire twanged, a letter box slammed, gates banged, and in each the car's half
+of the blow.
+
+**Repairs in the asphalt** were frames drawn with a felt pen and plates cut with a razor. A section has one field of its own now, sawn or filled by hand, paler where the wheels have run over it, its joint worn away here and there; the asphalt's edge lies flush with
+the gravel over half its length instead of standing over a black line. In the rain the film in the wheel tracks runs straight and thins out softly, and no pool ends along a ruler where one path of the track goes over into another.
+
+**The banked bend's banks** were two smooth clay ribbons. The strip beside the asphalt is a shape now (`road_edge.py`): rills that rain has cut, clods, a ragged foot and crest with grass hanging over, stones that had been thrown away before, because the
+placing held level distances against distances along the slope. Before and behind the loop the gravel ends in lobes under rusty steel plates.
+
+**The range and the meadow.** By day the woods at the foot of the Tetons are near black behind half the air they had, the rock over them keeps its folds, and the tall grass beyond 60 m takes one colour for a whole stand: with a colour for each blade the far meadow
+was lime with pale pips. The buck fence's rails are hewn where they lap and lie on their bucks: seen along its run it was a plaited rope.
+**Plants give way.** Off the road the sagebrush stood through the floor of the car, between the driver and the dials, and the grass through the bonnet. The plants' shader knows where the player's car stands now (`MPC_Car`, `AGlpGame::LayPlants`,
+`plant_wind.hlsl`): what is under its body lies down the way it goes, and behind it gets up again within a second, last in the two wheel tracks; there by the plant's own height, not by the plane of the car's floor, which swings with every pitch of the body. A trunk that stops the car keeps standing.
+
+**Trees.** The lone cottonwoods had their widest place half way up and stood on a peg like a club; in photographs their skirts hang down to where cattle browse. Limbs bow out and carry leaves down there now, the width at 15 % of the height went from half of the widest to
+nine tenths. The aspen groves were rows of poles to look through: their crowns let half the sky through and nothing grew between the stems. The crowns are a third fuller, and 3,400 suckers and 400 willow bushes stand round their feet as aspens have them. The near
+groves went from 99 of 255 to 56, where the photographs have 37 to 89. The wind reaches as far as one can see it, 45 m for a sucker and 80 m for an aspen: with 120 m for all of them the wood beside the stunt track cost 3 ms more of the card's time than before
+(a lap of the 458 from the seat, 1080p: 24.8 ms in 0.94, 25.9 with the new groves, 24.9 now).
+
+**A wreck leaves traces.** What a car strikes stops now what flies: of the splinters, parts and sparks 95 of 100 had gone through the tower, and what came down lay hidden under the asphalt as it is drawn, up to 6 cm above the ground of the simulation. Three quarters
+fall back from its face, red ones from the tail lamps among them, and lie where the asphalt is. Splinters, what has run out, two tyre marks, scored lines and a scar on what was struck stay (six decals, only after a crash), and at night the steam takes a twelfth of the fire's
+light: it had outshone the flames. Nothing that flies comes through the car's glass or roof into the cabin any more, seen from the seat; only the side windows' own crumbs fall in. By day the burning engine's lamp stands in its flames, not where the ball of the first second had it: over them it made an ember of the trunk. The replay's camera asks which fences still stand between it and the wreck, keeps the car's nose, middle and tail in sight, and looks in under a tree's hanging boughs, not through them (`ChooseStand`, `Hidden`).
+**Cars outside.** The 458's tail lamp is a ring of diodes, the McLaren has its bar of light, the BRZ a tube, and the Testarossa's red glass runs over its whole width down to the bumper. A lamp that is only lit and one that brakes differ again: one glows deep red,
+the other is orange white in the middle. Lacquer seen from its own seat no longer has teeth of light and dark along the wing, the black plastic of sills and chin is a third as bright as the road at dusk instead of more than twice, and the
+printed border of the rear windows is a print under the glass, over which the sky runs on without a step.
+
+**Cabins.** With a low sun on it black leather, wipers and vents turned to brass, because what is left of such a sun is three times as red as blue and the film's curve doubles that near black: blacks answer it cooler and darker now, a colour of its own stays. Black
+gloves are black in the sun. Drawn dials and the radio's small print are filtered softer, so that they hold still on the move (small print on the radio still cannot be read while driving). The mirrors show smooth hills instead of steps, and by night they are no longer
+brighter than the road. The upscaler's own mask for changing figures was tried and taken out again: under Ray Reconstruction a figure's old shape fades as slowly with it as without.
+
+**Woods by the road.** The second half of the stunt lap ran through an empty plain: the nearest tree stood 40 m off, the fences 32 m from the road's middle, and a car at 130 km/h seemed to stand still. Eight stands of conifers, aspens and
+cottonwoods grow along it now (`plan.py`, ROADSIDE), their first trunks 7 m from the asphalt, and the ranchers' fences run 16.5 m (wire) and 22 m (buck and rail) from the road's middle, as along US 89. A stand keeps 4.5 m from the
+power line, and all of it is placed after the older world, with random numbers of its own, so that no tree that stood before has moved.
+
+**The air's colour by direction.** Under a grey deck, at dusk, at sunrise and at night the height fog stands in for the air (0.90, 0.94), and it had one colour for all directions, that of the sky behind the range. A deck is twice as bright on one side as on
+the other: every hill of the dark sides stood paler than the cloud behind it, white paper with a hard edge (two critics, 4 of 5). The photographs are measured all round the horizon now (`sky_photo.py`, `of_the_round`), the domes carry the numbers
+as tags, and the game builds the small cube of colours from them that the engine's fog can look up by direction (`SkyRoundCube`). Under a deck by height too, for 1.5, 4, 7, 11 and 16 degrees, and where a dark cloud stands beside a pale one the dark one's:
+a hill paler than its sky looks cut out, a darker one never does. A clear sky's air keeps one colour for all heights; taken by height, the red of the lowest degrees beside the sun lay at the range's foot as brown smoke. The closed decks drift, a degree in fifty seconds, and the cube turns after them (`TurnSkyRound`).
+
+**Hours.**
+- *Dusk.* The engine's air leaves (1, 0.65, 0.28) of a white sun eight degrees up, and road, verge and cabin lay under sand while the sky over them was white and blue. The sun of that photograph stands behind a cloud's edge: it arrives as
+  (1, 0.74, 0.45) now, 34 000 lux, given on the ground like the moon's. The grass keeps its gold.
+- *Rain at night.* The land's light came from the sky's light alone, two and a half times the photograph's own, and what mirrors the sky mirrored two and a half times the sky: puddles brighter than the clouds. Most of it comes from the wide soft light
+  under the deck now, which has no mirror image. And a stroke of lightning lights it: the light it borrows had been the sky's own, so that at night the land went dark for as long as the clouds flashed.
+- `glp.Look` tries such values in one run of stills (`exec=glp.Look:GroundLux,34000/Colour,1,0.74,0.45`).
+
+**Signs.** With the sun behind the player the green direction signs ahead went blank cream: level with the eye and the sun they lie three degrees beside the sun's mirror image. Under a low sun their film mirrors a tenth of what it does by day.
+
+**The loop's grating** read as dark blue glass from outside, on the side in the shade. The flanks of its bars that the sun reaches give light now, the bars are pale where a pixel holds bars and gaps together and dark close by, its panels have their
+seams, and the veil writes its motion for the upscaler. The power lines do too: in every bend each wire broke up into a row of dashes, because the upscaler took its past from where the sky behind it had been.
+
+**The seat.** Its shake on smooth asphalt, a quarter of what it was, no longer makes the small print crumble; the drawn dials' needles are one shape each instead of a bundle of lines that broke in two, and
+route and score stand on two soft shades instead of melting into the clouds. A hand goes up to a quarter to eleven and stays there while the rim slips through it (`GlpArms.cpp`): over the top it drew its sleeve across the dials, and letting go at
+the limit it was off and on again twice in every bend. In the demo drive the wheel and the hands jumped sixteen times a second: the driver aimed from the nearest of the road's frames, a metre apart, and now aims from the car's own place
+between two of them; what jumps are left reach the wheel over a tenth of a second.
+
+**Spray** hung behind the car as warm brown smoke. It is mist in the car's wake now: neutral, slower to fall, torn along by the car.
+
+**The converter** of the automatic gearbox (the BRZ's) ran away to infinity in a slide at 200 km/h that dropped into a low gear, one wild slide in a hundred, and the game stood still. Past 1500 rad/s its torque grows no more.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

@@ -40,6 +40,13 @@ GROVES = [
     # south-west, round the banked bend
     (-560, -470, 46, 18, 70, "aspen", 3.2), (-360, -640, 60, 20, 0, "mixed", 2.0), (-120, -520, 60, 22, 10, "aspen", 3.2), (-600, -300, 40, 16, 85, "conifer", 1.9), (-170, -560, 14, 10, 0, "conifer", 1.7),
 ]
+# Stands beside the road, as GROVES: their first trunks seven metres from the asphalt, for shade on the road and stems that rush past. They leave the power line its lane.
+ROADSIDE = [
+    # the stunt road: before the banked bend, behind the loop, and a wood on the way back north
+    (-453, -434, 48, 13, 34, "aspen", 3.0), (-92, -404, 40, 13, 164, "mixed", 2.0), (-306, -219, 58, 17, 79, "conifer", 1.9), (-256, -207, 52, 16, 79, "mixed", 2.0),
+    # the speed road: the east sweep, the way up north, the sweep back in the south-west
+    (515, -345, 36, 12, 40, "conifer", 1.9), (410, -378, 46, 12, 5, "mixed", 2.0), (-146, 214, 44, 13, 110, "aspen", 3.0), (-541, -106, 42, 13, -25, "mixed", 2.0),
+]
 # Wet, green ground: x, z, radius along, across, direction, strength.
 MEADOWS = [(-450, 150, 190, 130, 30, 0.75), (560, -40, 210, 120, 10, 0.8), (-690, 110, 130, 110, 90, 0.8), (-300, -330, 90, 60, 20, 0.6), (150, -480, 120, 60, 5, 0.7), (-300, 380, 130, 70, 30, 0.7), (590, -420, 150, 100, 20, 0.7), (320, -80, 60, 45, 90, 0.6)]
 
@@ -247,7 +254,7 @@ def main():
     placed, cells = [], {}
     spacing = {"cottonwood": 6.5, "aspen": 2.0, "conifer": 3.4, "mixed": 3.0}
 
-    def scatter(mask_value, kind, density, box):
+    def scatter(mask_value, kind, density, box, rng=rng, keep_off=keep_off):
         """Dart throwing within a box (rows, columns) by a density mask 0..1."""
         (r0, r1), (c0, c1) = box
         area = (r1 - r0) * (c1 - c0)
@@ -266,20 +273,26 @@ def main():
             placed.append((px, pz, species))
             cells.setdefault((i, j), []).append((px, pz))
 
-    for cx, cz, along, across, direction, kind, density in GROVES:
+    def ellipse(cx, cz, along, across, direction):
+        """A grove's window on the grid and how far inside it each cell lies."""
         reach_m = int(max(along, across) * 1.35) + 4
         r = int(z[0] - cz)
         c = int(cx - x[0])
         r0, r1, c0, c1 = max(r - reach_m, 0), min(r + reach_m, n), max(c - reach_m, 0), min(c + reach_m, n)
         if r1 <= r0 or c1 <= c0:
-            continue
+            return None
         window = (slice(r0, r1), slice(c0, c1))
         a = np.radians(direction)
         u = (X[window] - cx) * np.cos(a) + (Z[window] - cz) * np.sin(a)
         v = -(X[window] - cx) * np.sin(a) + (Z[window] - cz) * np.cos(a)
-        inside = 1.0 - smooth(0.70, 1.15, np.sqrt((u / along) ** 2 + (v / across) ** 2) + 0.10 * mid[window] + 0.05 * small[window])
-        grove[window] = np.maximum(grove[window], inside)
-        scatter(inside, kind, density, ((r0, r1), (c0, c1)))
+        return window, 1.0 - smooth(0.70, 1.15, np.sqrt((u / along) ** 2 + (v / across) ** 2) + 0.10 * mid[window] + 0.05 * small[window])
+
+    for *where, kind, density in GROVES:
+        found = ellipse(*where)
+        if found:
+            (rows, columns), inside = found
+            grove[rows, columns] = np.maximum(grove[rows, columns], inside)
+            scatter(inside, kind, density, ((rows.start, rows.stop), (columns.start, columns.stop)))
     # Cottonwoods and willows along the creek; single trees far out on the flats.
     bank = np.exp(-((creek - 9.0) / 9.0) ** 2) * smooth(-0.6, 0.6, mid)
     count = len(placed)
@@ -289,6 +302,22 @@ def main():
     count = len(placed)
     scatter(lonely, "conifer", 0.012, ((0, n), (0, n)))
     log_lonely = len(placed) - count
+    # The stands by the road come last and draw numbers of their own: every other tree stays where it stood.
+    poles = [t for e in json.load(open(os.path.join(data, "..", "..", "track.json")))["instanced"] if e["group"] == "PowerLines" for t in e["transforms"]]
+    lane = np.full(shape, 1e6, np.float32)
+    for a, b in zip(poles, poles[1:]):
+        if np.hypot(a[9] - b[9], a[11] - b[11]) < 82.0:                 # the longest span strung (place.py)
+            (ax, az), (bx, bz) = (a[9], -a[11]), (b[9], -b[11])
+            box = (slice(max(int(z[0] - max(az, bz)) - 12, 0), int(z[0] - min(az, bz)) + 13), slice(max(int(min(ax, bx) - x[0]) - 12, 0), int(max(ax, bx) - x[0]) + 13))
+            t = np.clip(((X[box] - ax) * (bx - ax) + (Z[box] - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2), 0, 1)
+            lane[box] = np.minimum(lane[box], np.hypot(X[box] - ax - t * (bx - ax), Z[box] - az - t * (bz - az)))
+    off = ndimage.binary_dilation((road < 6.0) | built | (field > 0.3) | (yard > 0.5) | (pads < 8.0) | (track > 0.25) | ~np.isnan(deck) | (lane < 4.5), iterations=1)
+    count, dice = len(placed), np.random.default_rng(SEED + 95)
+    for *where, kind, density in ROADSIDE:
+        (rows, columns), inside = ellipse(*where)
+        grove[rows, columns] = np.maximum(grove[rows, columns], inside * smooth(3.0, 7.0, road[rows, columns]))
+        scatter(inside, kind, density, ((rows.start, rows.stop), (columns.start, columns.stop)), dice, off)
+    print(f"plan: {len(placed) - count} trees in {len(ROADSIDE)} stands by the road")
     willow = np.clip(np.exp(-((creek - 4.0) / 5.0) ** 2) * smooth(-0.9, 0.5, small + 0.4 * mid), 0, 1) * ~keep_off
     # Under the trees: shade, litter, taller and greener growth at the edges.
     shade = np.zeros(shape, np.float32)

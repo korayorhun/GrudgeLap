@@ -73,7 +73,9 @@ void Zones(float d, float near1, float near2, float far1, float far2, out float 
     float e = d + 0.26 * near1 + 0.10 * near2;
     packed = 1.0 - Even(0.10, 0.62 + 0.45 * far1, e);
     float wheel = exp(-(e - 0.95) * (e - 0.95) / 0.07) * Even(0.10, 0.75, far2);    // where cars pull off the road
-    packed = 0.62 * max(packed, 0.92 * wheel);      // the loose stones lie up to the asphalt, among the packed ones
+    // The loose stones lie up to the asphalt, among the packed ones. Above a half the packed scan, which is paler, wins everywhere where the picture is too coarse for single stones (Over):
+    // a smooth, tan ribbon with a sharp border ran beside the asphalt.
+    packed = 0.46 * max(packed, 0.92 * wheel);
     soil = 0.2 * Even(1.30 + 0.45 * far2, 2.10, e + 0.12 * near2);    // a trace: the gravel runs to the strip's end, where the ground's own gravel takes over (0.93; a third colour between the two stood there as an olive rim)
     dust = saturate(0.16 + 0.14 * packed + 0.22 * near2 + 0.20 * far1);
 }
@@ -177,6 +179,7 @@ STRUCT_HLSL = r"""struct FGlpRoad
     float Seed;
     float Span;
     float PathLength;
+    float4 Ends;
     float4 DecksA;
     float4 DecksB;
 """ + COMMON + r"""
@@ -306,9 +309,9 @@ STRUCT_HLSL = r"""struct FGlpRoad
             float side = x < 0.0 ? -1.0 : 1.0;
             Shoulder(abs(x) - 5.5, s, side, dx * float2(side, 1.0), dy * float2(side, 1.0), c, q, b, o, h);
             // Single stones decide where the gravel ends: the map's cover rises over a hand's breadth outside the break, the tallest stones lie on its lowest part, and between them the
-            // break's black crumbs show. There the gravel lies in the asphalt's shade.
+            // break's black crumbs show. There the gravel lies in the asphalt's shade; the stones that have rolled up on the asphalt lie in the light.
             float lies = Even(-0.03 - 2.0 * foot, 0.03 + 2.0 * foot, map.a - 0.72 + 0.90 * (h - 0.5));
-            c *= lerp(0.42, 1.0, Even(0.70, 0.97, map.a));
+            c *= 1.0 - 0.40 * Even(0.64, 0.72, map.a) * (1.0 - Even(0.72, 0.97, map.a));
             base = lerp(base, c, lies);
             rough = lerp(rough, q, lies);
             bump = lerp(bump, b * float2(side, 1.0), lies);
@@ -355,6 +358,15 @@ STRUCT_HLSL = r"""struct FGlpRoad
         return slope * 0.55;
     }
 
+    // 0 where a path ends and the next one begins, 1 from reach metres on. The puddles close there: the noises that shape them count each path's metres from its own start, and where two paths
+    // met a pool was cut off with a ruler. A tyre is told how far along its path it is and not which path it is on (physics/Race/RoadWater.cs keeps the same rule): so the water draws back
+    // round all four paths' lengths, on every one of them.
+    float Inside(float s, float reach)
+    {
+        float4 away = abs(Ends - s);
+        return Even(0.0, reach, min(min(s, min(away.x, away.y)), min(away.z, away.w)));
+    }
+
     // Where water stands: in what the wheels have worn down and along the edges, where the road's crown sends it, here and there more and less; in the hollows and the open
     // cracks first, and never on the stones' tops. (A mask that came again every nine metres lay across the wet road like the rungs of a ladder.)
     // film: the water that lies in the wheel tracks between the puddles, in ragged patches, torn by stones and joints, coming and going along the road (0.93; a smooth curve over
@@ -371,10 +383,11 @@ STRUCT_HLSL = r"""struct FGlpRoad
         // Down a hill it runs in all the tracks alike; on the level it lies in some stretches and not in others.
         float hill = Even(0.015, 0.05, slope);
         float lot = lerp(Even(0.25, 0.80, 0.52 + 1.1 * (wide.w - 0.5) + 0.9 * (streak.w - 0.5) + 0.5 * (fine.w - 0.5)), 0.62, hill);
-        // Drawn out along the road by the wheels and the fall, a hand wide and some metres long; the stones' tops, the joints and the cracks tear it.
-        float4 flow = Noise.SampleGrad(NoiseSampler, float2(at.x / 1.3 + 0.2 * wide.z, at.y / 16.0), float2(dx.x / 1.3, dx.y / 16.0), float2(dy.x / 1.3, dy.y / 16.0));
-        film = Track(at.x + 0.35 * (wide.z - 0.5)) * lot;
-        film = Even(0.05, 0.95, film + (0.20 + film) * (1.2 * (flow.x - 0.5) + 0.7 * (flow.y - 0.5)) - (0.15 + 0.6 * film) * (high - 0.5) - 0.025 * clamp(mm, -6.0, 2.0) - 0.02);
+        // Drawn out along the road by the wheels and the fall, a hand wide and some nine metres long; the stones' tops, the joints and the cracks tear it. Shorter waves, or stronger ones, move the
+        // film's rim to and fro: seen flat a straight track became a zigzag, a vapour trail in the wind. It thins out and thickens instead.
+        float4 flow = Noise.SampleGrad(NoiseSampler, float2(at.x / 1.3 + 0.2 * wide.z, at.y / 70.0), float2(dx.x / 1.3, dx.y / 70.0), float2(dy.x / 1.3, dy.y / 70.0));
+        film = Track(at.x + 0.35 * (wide.z - 0.5)) * lot * lerp(0.62, 1.0, Even(0.28, 0.66, wide.y));
+        film = Even(0.05, 0.95, film + (0.20 + film) * (0.5 * (flow.x - 0.5) + 0.35 * (flow.y - 0.5)) - (0.15 + 0.6 * film) * (high - 0.5) - 0.025 * clamp(mm, -6.0, 2.0) - 0.02);
         // Every path counts its metres from its own start. Where two of them meet the noises do not: a ruled edge lay across the wet road at the start line, the fork and the
         // merge. There the film is the same on both sides.
         film = lerp(0.35 * Track(at.x), film, Even(0.0, 14.0, min(at.y, PathLength - at.y)));
@@ -382,7 +395,7 @@ STRUCT_HLSL = r"""struct FGlpRoad
         float rut = Track(x);
         float field = 0.95 * (wide.x - 0.5) + 0.75 * (fine.y - 0.5) + 0.35 * (fine.z - 0.5) + 0.15 * rut + 0.20 * Even(4.3, 4.9, x) - 0.45 * Even(5.05, 5.4, x);
         // The edge runs out over a few centimetres of damp stone: cut off hard, a puddle was a piece of paper on the road (0.92).
-        field = field - 0.25 - 0.012 * clamp(mm, -6.0, 2.0) - 0.06 * (high - 0.5);
+        field = field - 0.25 - 0.012 * clamp(mm, -6.0, 2.0) - 0.06 * (high - 0.5) - 0.7 * (1.0 - Inside(at.y, 8.0));
         float level = 1.0 - Even(0.015, 0.04, slope);
         float stands = saturate(field * 18.0) * level;
         damp = saturate((field + 0.085) * 12.0) * level * (1.0 - stands);
@@ -423,6 +436,7 @@ R.Noise = Noise; R.NoiseSampler = NoiseSampler;
 R.Seed = Seed;
 R.Span = Span;
 R.PathLength = PathLength;
+R.Ends = Ends;
 R.DecksA = DecksA;
 R.DecksB = DecksB;
 float3 up = normalize(Up);
@@ -753,7 +767,7 @@ shader road_look(point T = 0, float Kind = 0, float X = 0, float S = 0, float Se
         porous = 1.0 - 0.9 * seal;
         paint = DataA;
         float lies = MapA > 0.35 ? Even(-0.03 - 2.0 * foot, 0.03 + 2.0 * foot, MapA - 0.72 + 0.90 * (h - 0.5)) : 0.0;
-        c = c * lerp(0.42, 1.0, Even(0.70, 0.97, MapA));
+        c = c * (1.0 - 0.40 * Even(0.64, 0.72, MapA) * (1.0 - Even(0.72, 0.97, MapA)));
         base = lerp(base, c, lies); rough = lerp(rough, q, lies); bumpX = lerp(bumpX, bx * side, lies); bumpS = lerp(bumpS, bs, lies); open = lerp(open, o, lies);
         porous = lerp(porous, 1.0, lies);
         paint = paint * (1.0 - lies);

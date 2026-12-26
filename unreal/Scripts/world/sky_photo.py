@@ -1,6 +1,7 @@
 """One whole photographed sky for an hour or a weather: Import/World/Sky/<name>.png (rgb: its light) and <name>.json (where its sun or moon stands).
 
 Usage: python sky_photo.py <the .hdr of a "pure sky", upper half used> <name> <out folder> [contrast]
+       python sky_photo.py round <name> <out folder> [clear]        "round" again, of a finished picture; clear: a sky with its sun or moon in it
        python sky_photo.py range <name> <out folder> <degrees>      "horizon" again, of a finished picture: the haze before the range takes the colour of the sky behind it
 degrees: round from the picture's sun or moon to where the range stands. The horizon's whole ring holds the glow about a low sun, which laid cream before mountains that
 stand on the far side of the sky; under a closed deck the ring is even and stays.
@@ -26,6 +27,38 @@ from scipy import ndimage
 import hdr
 
 
+ROUND_UP = (1.5, 4.0, 7.0, 11.0, 16.0)   # degrees
+
+
+def of_the_round(name, out, clear=False, steps=48):
+    """The light of the finished picture round the horizon, for some heights (ROUND_UP) and all the way round from the picture's left side on: what the air before the land gives back in each
+    direction, so that a hill ends in the colour of the very cloud behind it. A little softened; where a dark cloud stands beside a pale one the dark one's, for a hill paler than its sky
+    looks cut out of paper and a darker one never does. A clear sky's air has one colour for all heights, 3 to 9 degrees up: taken by height the red of its lowest degrees beside the sun lay
+    as brown smoke at the range's foot."""
+    heights, half, near, soft = ((6.0,), 3.0, 1, 18.0) if clear else (ROUND_UP, 1.2, 13, 6.0)   # degrees, degrees either way; how far a darker cloud reaches and how soft, half degrees
+    path = os.path.join(out, f"{name}.json")
+    about = json.load(open(path))
+    q = np.asarray(Image.open(os.path.join(out, about["picture"])).convert("RGB"), np.float32) / 255.0
+    h, w, _ = q.shape
+    up = 90.0 - (np.arange(h) + 0.5) / h * 90.0
+    q, up = q[up < max(ROUND_UP) + 2.0], up[up < max(ROUND_UP) + 2.0]
+    q = np.where(q <= 0.04045, q / 12.92, ((q + 0.055) / 1.055) ** 2.4)
+    p = q / np.maximum(1.0 - q, 1e-3)
+    rows = []
+    for height in heights:
+        band = p[np.abs(up - height) < half]
+        row = np.stack([np.median(part.reshape(-1, 3), 0) for part in np.array_split(band, 720, axis=1)])
+        light = row @ np.array([0.2126, 0.7152, 0.0722])
+        least = ndimage.minimum_filter1d(light, near, mode="wrap")
+        row = ndimage.gaussian_filter1d(row * (least / light)[:, None], soft, axis=0, mode="wrap")
+        at = (np.arange(steps) + 0.5) / steps * 720 - 0.5
+        left = np.floor(at).astype(int)
+        rows.append([[round(float(v), 3) for v in one] for one in row[left] + (row[(left + 1) % 720] - row[left]) * (at - left)[:, None]])
+        print(name, f"round, {height:g} degrees up:", " ".join(f"{one[1]:.2f}" for one in rows[-1][::2]))
+    about["round"] = {"up": list(heights), "light": rows}
+    json.dump(about, open(path, "w"), indent=1)
+
+
 def of_the_range(name, out, degrees):
     """The middle light of the finished picture 5 to 10 degrees up, within 40 degrees of where the range stands, in the picture's own unit."""
     path = os.path.join(out, f"{name}.json")
@@ -45,6 +78,9 @@ def of_the_range(name, out, degrees):
 def main():
     if sys.argv[1] == "range":
         of_the_range(sys.argv[2], sys.argv[3], float(sys.argv[4]))
+        return
+    if sys.argv[1] == "round":
+        of_the_round(sys.argv[2], sys.argv[3], "clear" in sys.argv[4:])
         return
     source, name, out = sys.argv[1:4]
     contrast = float(sys.argv[4]) if len(sys.argv) > 4 else 1.0
@@ -84,6 +120,7 @@ def main():
              "colour": colour.round(4).tolist(), "horizon": horizon.round(4).tolist(), "clipped": round(float((q.max(-1) >= 0.992).mean()), 6)}
     json.dump(about, open(os.path.join(out, f"{name}.json"), "w"), indent=1)
     print(name, about)
+    of_the_round(name, out)
 
 
 if __name__ == "__main__":

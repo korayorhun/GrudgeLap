@@ -29,19 +29,37 @@ def leg_z(h):
 
 
 # Where the rails cross a buck. side -1: on the outer face of the leg with its foot at -z, +1: the other leg's. Two rails lap at every
-# buck, one above the other: `start` is the height on the leg of the rail that begins there, `end` of the one that ends there.
-SLOTS = [dict(kind="top", start=1.165, end=1.262), dict(side=-1, start=0.245, end=0.345), dict(side=-1, start=0.585, end=0.485),
-         dict(side=-1, start=0.74, end=0.835), dict(side=1, start=0.47, end=0.37)]
+# buck: `start` is the height on the leg of the rail that begins there, `end` of the one that ends there, outside the first. Both come to lie at
+# one height and are hewn flat where they meet (hew). Nailed one above the other, each bay climbed ten centimetres and fell back at the next buck,
+# and a fence seen along its length was a braided rope; in photographs its rails are straight lines from buck to buck.
+SLOTS = [dict(kind="top", start=1.200, end=1.200), dict(side=-1, start=0.300, end=0.285), dict(side=-1, start=0.545, end=0.530),
+         dict(side=-1, start=0.795, end=0.780), dict(side=1, start=0.430, end=0.415)]
+LAP = 0.128                                           # from the leg's axis to the flat in which two lapped rails meet
+APART = 0.014                                         # from that flat to the axis of the outer rail; the top rails lie this far to either side of the line
 
 
 def slot(k, which, r):
     """The rail's axis at a buck: (y, z)."""
     s = SLOTS[k]
     if s.get("kind") == "top":
-        return np.array([s[which] + (r - 0.05) * 0.8, 0.012 if which == "start" else -0.010])
+        return np.array([s[which] + (r - 0.05) * 0.8, APART if which == "start" else -APART])
     h = s[which]
-    y, z = np.array([h, leg_z(h)]) + OUTWARD[1:] * (FACE + r)
-    return np.array([y, -s["side"] * z * (1 if s["side"] < 0 else 1)]) if s["side"] < 0 else np.array([y, -z])
+    y, z = np.array([h, leg_z(h)]) + OUTWARD[1:] * (FACE + r if which == "start" else LAP + APART)
+    return np.array([y, z if s["side"] < 0 else -z])
+
+
+def hew(blocks, k, which):
+    """Takes off what a rail's end has beyond the flat it shares with the rail it laps, and lets the cut run out along the rail."""
+    side = SLOTS[k].get("side")
+    n = np.array([0, 0, -1.0]) if side is None else np.array([0, OUTWARD[1], OUTWARD[2] * (1 if side < 0 else -1)])
+    flat = 0.0 if side is None else LAP + n @ np.array([0, 0, leg_z(0.0) * (1 if side < 0 else -1)])
+    out = 1.0 if which == "start" else -1.0           # the wood that goes: the inner rail's outer side, the outer rail's inner side
+    for b in blocks:
+        x = b["p"][:, 0]
+        run = 0.35 * np.clip(x - 0.26 if which == "start" else 2.76 - x, 0, None)
+        cut = np.clip((b["p"] @ n - flat) * out - run, 0, None)
+        b["p"] = b["p"] - n * (cut * out)[:, None]
+        b["n"] = np.where((cut > 0.002)[:, None], n * out, b["n"])
 
 
 def nail(m, at, normal, rng):
@@ -66,7 +84,7 @@ def buck(m, rng, tones=(BROWN, BROWN), bark=(0.35, 0.2), lean=0.0, at=0.0, twist
     for i, side in enumerate((-1, 1)):
         x = at + (0.045 if i == 0 else -0.045)
         r0, r1 = rng.uniform(0.060, 0.070), rng.uniform(0.044, 0.052)
-        hs = np.array([-0.14, 0.15, 0.5, 0.95, 1.3, 1.56 + rng.uniform(-0.10, 0.10)])
+        hs = np.array([-0.14, 0.15, 0.5, 0.95, 1.25, 1.42 + rng.uniform(-0.07, 0.07)])
         pts = []
         dx0, dx1 = rng.normal(0, 0.035), rng.normal(0, 0.05) + lean
         for h in hs:
@@ -84,7 +102,7 @@ def buck(m, rng, tones=(BROWN, BROWN), bark=(0.35, 0.2), lean=0.0, at=0.0, twist
     m.merge(part if not twist else part.moved(matrix(rotation((0, 0, 1), twist))))
 
 
-def rail(m, rng, k, tone, r=(0.055, 0.044), flat=None, bark=0.0, sag=0.03, over=(0.22, 0.24), bow=0.03, drop=None, ends=("saw", "saw"), nails=True, stop=None):
+def rail(m, rng, k, tone, r=(0.055, 0.044), flat=None, bark=0.0, sag=0.01, over=(0.22, 0.24), bow=0.01, drop=None, ends=("saw", "saw"), nails=True, stop=None):
     """The rail of slot k from this panel's buck to the next. drop: where its far end has come down to, (y, z). stop: it ends broken there (x)."""
     r0, r1 = r
     a, b = slot(k, "start", r0), slot(k, "end", r1)
@@ -100,7 +118,11 @@ def rail(m, rng, k, tone, r=(0.055, 0.044), flat=None, bark=0.0, sag=0.03, over=
     y = y - sag * belly
     z = z + bow * belly * np.sign(z.mean() if abs(z.mean()) > 0.02 else rng.normal())
     pts = np.stack([xs, y + rng.normal(0, 0.004, len(xs)) * (belly > 0.1), z + rng.normal(0, 0.006, len(xs)) * (belly > 0.1)], 1)
+    made = len(m.blocks)
     log(m, pts, r0, r1, rng, sides=18, step=0.032, checks=int(rng.integers(1, 3)), knots=1.0, tone=np.array(tone) * rng.uniform(0.93, 1.07), bark=bark, flat=flat, ends=ends, lumps=0.05, spiral=rng.normal(0, 0.25), ground=0.0 if drop is not None else None)
+    hew(m.blocks[made:], k, "start")
+    if drop is None and not stop:
+        hew(m.blocks[made:], k, "end")
     if nails:
         spots = []
         for x, p, rr, there in ((0.045, a, r0, True), (3.045, b, r1, drop is None and not stop)):
@@ -108,7 +130,7 @@ def rail(m, rng, k, tone, r=(0.055, 0.044), flat=None, bark=0.0, sag=0.03, over=
                 continue
             side = SLOTS[k].get("side")
             n = np.array([0, 1.0, 0]) if side is None else np.array([0, OUTWARD[1], OUTWARD[2] * (1 if side < 0 else -1)])
-            q = np.array([x + rng.normal(0, 0.012), *p]) + n * (rr * 0.98)
+            q = np.array([x + rng.normal(0, 0.012), *p]) + n * (rr * 0.98 if side is None or x > 1 else min(rr * 0.98, LAP - FACE - rr))
             nail(m, q, n, rng)
             spots.append(q)
         stain(m, spots)
@@ -155,12 +177,12 @@ def end_extra(m, rng):
 
 
 BUCKS = {
-    "fence_buck_1": (101, dict(tones=(BROWN, DARK), rails=[dict(tone=PALE, r=(0.058, 0.045)), dict(tone=SILVER, split=True, sag=0.035), dict(tone=SILVER, bark=0.10), dict(tone=PALE, sag=0.02), dict(tone=BROWN, sag=0.05)])),
-    "fence_buck_2": (102, dict(tones=(DARK, BROWN), lean=0.05, rails=[dict(tone=SILVER, bark=0.22, sag=0.05), dict(tone=TAN, r=(0.052, 0.040)), dict(tone=PALE, split=True), dict(tone=SILVER, sag=0.045, bow=0.05), None])),
-    "fence_buck_3": (103, dict(tones=(BROWN, BROWN), bark=(0.6, 0.5), rails=[dict(tone=ORANGE, bark=0.35, sag=0.025), dict(tone=SILVER, sag=0.03), dict(tone=SILVER, r=(0.060, 0.048), drop=(0.045, -0.72), over=(0.2, 0.10), sag=0.0, bow=0.0), dict(tone=PALE), dict(tone=SILVER, split=True)])),
-    "fence_buck_4": (104, dict(tones=(DARK, DARK), lean=-0.06, rails=[dict(tone=PALE, split=True, sag=0.045), dict(tone=BROWN, bark=0.45), dict(tone=SILVER, sag=0.055, bow=0.045), dict(tone=TAN, split=True, sag=0.025), dict(tone=PALE, r=(0.048, 0.038))])),
-    "fence_buck_5": (105, dict(tones=(BROWN, SILVER), bark=(0.3, 0.0), rails=[dict(tone=SILVER, r=(0.052, 0.040), sag=0.06, bow=0.05), dict(tone=PALE, sag=0.02), dict(tone=ORANGE, bark=0.2, sag=0.03), dict(tone=SILVER, split=True, sag=0.03), dict(tone=DARK, bark=0.55, sag=0.02)])),
-    "fence_buck_6": (106, dict(tones=(SILVER, BROWN), bark=(0.1, 0.5), lean=0.03, rails=[dict(tone=TAN, r=(0.062, 0.050), sag=0.02), dict(tone=SILVER, r=(0.050, 0.038), sag=0.05), dict(tone=PALE, sag=0.035), None, dict(tone=SILVER, split=True, sag=0.04)])),
+    "fence_buck_1": (101, dict(tones=(BROWN, DARK), rails=[dict(tone=PALE, r=(0.058, 0.045)), dict(tone=SILVER, split=True, sag=0.012), dict(tone=SILVER, bark=0.10), dict(tone=PALE, sag=-0.006), dict(tone=BROWN, sag=0.016)])),
+    "fence_buck_2": (102, dict(tones=(DARK, BROWN), lean=0.05, rails=[dict(tone=SILVER, bark=0.22, sag=0.016), dict(tone=TAN, r=(0.052, 0.040)), dict(tone=PALE, split=True), dict(tone=SILVER, sag=0.014, bow=0.016), None])),
+    "fence_buck_3": (103, dict(tones=(BROWN, BROWN), bark=(0.6, 0.5), rails=[dict(tone=ORANGE, bark=0.35, sag=0.008), dict(tone=SILVER, sag=0.010), dict(tone=SILVER, r=(0.060, 0.048), drop=(0.045, -0.72), over=(0.2, 0.10), sag=0.0, bow=0.0), dict(tone=PALE), dict(tone=SILVER, split=True)])),
+    "fence_buck_4": (104, dict(tones=(DARK, DARK), lean=-0.06, rails=[dict(tone=PALE, split=True, sag=0.014), dict(tone=BROWN, bark=0.45), dict(tone=SILVER, sag=0.018, bow=0.015), dict(tone=TAN, split=True, sag=-0.008), dict(tone=PALE, r=(0.048, 0.038))])),
+    "fence_buck_5": (105, dict(tones=(BROWN, SILVER), bark=(0.3, 0.0), rails=[dict(tone=SILVER, r=(0.052, 0.040), sag=0.018, bow=0.016), dict(tone=PALE, sag=0.006), dict(tone=ORANGE, bark=0.2, sag=-0.010), dict(tone=SILVER, split=True, sag=0.010), dict(tone=DARK, bark=0.55, sag=0.006)])),
+    "fence_buck_6": (106, dict(tones=(SILVER, BROWN), bark=(0.1, 0.5), lean=0.03, rails=[dict(tone=TAN, r=(0.062, 0.050), sag=0.006), dict(tone=SILVER, r=(0.050, 0.038), sag=0.016), dict(tone=PALE, sag=0.012), None, dict(tone=SILVER, split=True, sag=0.013)])),
     "fence_buck_broken": (107, dict(tones=(DARK, BROWN), lean=0.10, twist=-5, rails=[dict(tone=PALE, stop=1.62, drop=(0.50, 0.24), sag=0.02, ends=("saw", "broken")), dict(tone=SILVER, sag=0.03), dict(tone=BROWN, bark=0.3, drop=(0.05, -0.66), over=(0.25, 0.05), sag=-0.02, bow=0),
                                                                                        dict(tone=SILVER, split=True, drop=(0.40, -0.44), over=(0.2, 0.16), sag=0.02), None], extra=broken_extra)),
     "fence_buck_end": (108, dict(tones=(BROWN, BROWN), bark=(0.3, 0.4), rails=[None] * 5, extra=end_extra)),

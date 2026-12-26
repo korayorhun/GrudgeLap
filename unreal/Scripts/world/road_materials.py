@@ -63,6 +63,7 @@ def surface_inputs(m, maps):
         "Seed": ue.scalar(m, "Seed", 0.0, -900, -400),
         "Span": ue.scalar(m, "Span", 88.0, -900, -350),
         "PathLength": ue.scalar(m, "PathLength", 1.0e6, -900, -325),
+        "Ends": (ue.vector(m, "Ends", (1.0e6, 1.0e6, 1.0e6, 1.0e6), -900, 1850), "RGBA"),
         "Relief": ue.scalar(m, "Relief", 1.0, -900, -300),
         "Tint": (ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, -200), "RGBA"),
         "DecksA": (ue.vector(m, "DecksA", (-1.0, -1.0, -1.0, -1.0), -900, -50), "RGBA"),
@@ -222,10 +223,11 @@ def materials():
     road, shoulder, paint = road_material(maps), shoulder_material(maps), paint_material(maps)
     pad(maps)
     made = {"stone": stone_material()}
+    ends = [whole(path) or 1.0e6 for path in PATHS]                                       # physics/Race/RoadWater.cs keeps the same four numbers
     for seed, path in enumerate(PATHS):
         d, long, length = decks(path), span(path), whole(path) or 1.0e6
         log(f"road: {path} is {length:.1f} m, its sections lie {long:.2f} m long")
-        common = dict(scalars={"Seed": float(seed), "Span": long, "PathLength": length}, vectors={"DecksA": d[:4], "DecksB": d[4:]})
+        common = dict(scalars={"Seed": float(seed), "Span": long, "PathLength": length}, vectors={"DecksA": d[:4], "DecksB": d[4:], "Ends": ends})
         made["Road", path] = ue.instance("Road", f"MI_Road_{path}", road, **common)
         made["Shoulder", path] = ue.instance("Road", f"MI_RoadShoulder_{path}", shoulder, scalars={"Seed": float(seed)})
         made["Lines", path] = ue.instance("Road", f"MI_RoadPaint_{path}", paint, scalars={**common["scalars"], "Edge": 0.0}, vectors=common["vectors"])

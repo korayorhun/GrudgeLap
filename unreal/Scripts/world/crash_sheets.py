@@ -26,6 +26,7 @@ TILES = {"burst": (512, 512, 2), "engine": (512, 1024, 4), "puff": (256, 256, 1)
 NARROW = {"burst": 0.30, "puff": 0.50, "dirt": 0.38}      # what grows is drawn through a window that grows with it: the first picture's share of the last one's size, on the ground's middle
 GROWS = 0.85
 TOP = {"engine": 0.40, "burst": 0.16, "steam": 0.30, "puff": 0.14, "dirt": 0.14}      # what rises out of the picture thins out over this share of its height, or the card's edge cuts it off
+SIDE = {"puff": 0.25, "steam": 0.18, "dirt": 0.18}      # the same to the sides, else 0.07: the wind carries them out of their picture, and the card's edge stood in the night, lit by the fire, as a ruled line. Not the ball: its flames went pale
 
 
 def resized(picture, wide, high, share=1.0):
@@ -36,11 +37,11 @@ def resized(picture, wide, high, share=1.0):
     return np.stack([np.asarray(Image.fromarray(picture[..., k].astype(np.float32)).resize((wide, high), Image.Resampling.BOX if shrink else Image.Resampling.BICUBIC, box=box)) for k in range(n)], -1)
 
 
-def faded(wide, high, top):
+def faded(wide, high, top, aside=0.07):
     """1 inside, 0 at the rim: above over a share of the height, at the sides over a little, at the foot over a few pixels (a filtered tile must not show its neighbour)."""
     step = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
     x, y = (np.arange(wide) + 0.5) / wide, (np.arange(high) + 0.5) / high
-    side = step((np.minimum(x, 1 - x) - 0.008) / 0.07)
+    side = step((np.minimum(x, 1 - x) - 0.008) / aside)
     return (step((y - 0.008) / top) * step((1 - y - 0.004) / 0.012))[:, None] * side[None, :]
 
 
@@ -90,12 +91,12 @@ def sheet(name, source):
         motion = near[..., :2] / np.maximum(near[..., 2:], 1e-9)
         big = resized(s[..., :4], tw, th, window)
         glow = np.maximum(big[..., 1:4], 0.0) * 1000.0
-        edge = faded(tw, th, TOP[name])
+        edge = faded(tw, th, TOP[name], SIDE.get(name, 0.07))
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 0] = np.clip(big[..., 0], 0, 1) * edge
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 1] = np.clip(glow[..., 0] * edge / GLOW, 0, 1) ** 0.25
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 2] = np.clip(2.0 * glow[..., 1] / np.maximum(glow[..., 0], 1.0), 0, 1)
         a[y * th:(y + 1) * th, x * tw:(x + 1) * tw, 3] = 1.0
-        lit = np.clip(resized(l, tw // half, th // half, window) * share, 0, 1) * faded(tw // half, th // half, TOP[name])[..., None]
+        lit = np.clip(resized(l, tw // half, th // half, window) * share, 0, 1) * faded(tw // half, th // half, TOP[name], SIDE.get(name, 0.07))[..., None]
         cut = (slice(y * th // half, (y + 1) * th // half), slice(x * tw // half, (x + 1) * tw // half))
         b[cut] = lit[..., [0, 1, 2, 3]]
         c[cut] = np.concatenate([np.clip(motion / MOTION * 0.5 + 0.5, 0, 1), lit[..., [4, 5]]], -1)
@@ -393,8 +394,97 @@ def bits():
     print("crash_bits.glb: a splinter of", len(index), "triangles")
 
 
+def traces():
+    """What a wreck leaves on the road and on what it struck, laid on them as decals (crash.py, TRACE_HLSL). litter.png, 4.4 m a side: red where a splinter lies, green what it is (0 black plastic, half
+    the car's paint, 1 glass), blue when it has come to lie there, alpha the dust of glass and dry mud between them. spill.png, 3 m a side: red when the water and the oil from the torn front reach a
+    place (they run down the picture), green how deep they stand there; blue a tyre's black, drawn out along the picture; alpha the scores of what drags on the road. scar.png, 2 by 0.8 m: red the
+    car's paint rubbed off on what it struck, green the black of its bumper, blue where the blow has gone through that one's own paint."""
+    rng = np.random.default_rng(41)
+    n, metres = 2048, 4.4
+    px = n / metres
+    many = 16000
+    # Thick before the nose, thin two metres on, and more to the sides than back along the car.
+    far, angle = np.abs(rng.normal(0, 0.70, many)) + rng.exponential(0.28, many), rng.uniform(0, 2 * np.pi, many)
+    x, y = n / 2 + far * np.cos(angle) * 1.25 * px, n / 2 + far * np.sin(angle) * 0.95 * px
+    kind = rng.choice([1.0, 0.0, 0.5], many, p=[0.62, 0.27, 0.11])
+    size = np.where(kind > 0.9, rng.uniform(0.0036, 0.0095, many), 0.005 + 0.034 * rng.random(many) ** 3.4) * px          # half of it
+    big = 2
+    layers = [Image.new("F", (n * big, n * big), v) for v in (0.0, 0.0, 1.0)]
+    pens = [ImageDraw.Draw(layer) for layer in layers]
+    when = np.clip(0.10 + 0.30 * far + rng.uniform(0, 0.35, many), 0.05, 0.96)
+    for k in np.argsort(size):
+        corners = int(rng.integers(4, 8))
+        turn = np.sort(rng.uniform(0, 2 * np.pi, corners))
+        reach = size[k] * big * rng.uniform(0.55, 1.0, corners)
+        shape = [(x[k] * big + r * math.cos(t), y[k] * big + 0.8 * r * math.sin(t)) for r, t in zip(reach, turn)]
+        for pen, value in zip(pens, (rng.uniform(0.75, 1.0), kind[k], when[k])):
+            pen.polygon(shape, fill=float(value))
+    lies, what, late = (np.asarray(layer.resize((n, n), Image.Resampling.BOX), np.float32) for layer in layers)
+    # The kind and the time of a splinter reach a little past its rim, or a filtered edge reads as plastic that has always lain there.
+    from scipy.ndimage import distance_transform_edt
+    near = distance_transform_edt(lies < 0.5, return_distances=False, return_indices=True)
+    what, late = what[tuple(near)], late[tuple(near)]
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / n - 0.5
+    grit = waves(n, 420, 6, 51, fall=1.2)
+    away = np.hypot(xx / 1.2, yy) * metres
+    dust = np.clip(1.25 * np.exp(-(away / 0.75) ** 2) - 0.9 * grit, 0, 1) * (0.4 + 0.6 * waves(n, 9, 2, 52))
+    rim = np.clip((0.5 - np.maximum(np.abs(xx), np.abs(yy))) / 0.03, 0, 1)
+    Image.fromarray(np.round(np.clip(np.stack([lies * rim, what, late, dust * rim], -1), 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "litter.png"))
+    # The spill: the time at which it gets to a place, by the ground's own unevenness; more of it down the slope, in a few tongues, drops beside it.
+    n, metres = 1024, 2.2                  # its own unit is 1.36 m
+    yy, xx = ((np.mgrid[0:n, 0:n] + 0.5) / n - 0.5) * metres
+    broad, fine = waves(n, 420, 3, 61, fall=1.6), waves(n, 60, 4, 62, fall=1.3)
+    xx, yy = xx + 0.42 * (waves(n, 330, 3, 67, fall=1.5) - 0.5), yy + 0.36 * (waves(n, 300, 3, 68, fall=1.5) - 0.5)
+    down = yy + 0.42                       # where it comes out: above the middle
+    tongues = sum(a * np.exp(-((xx - x0 - 0.10 * np.sin(4.0 * yy + p)) / w) ** 2) for x0, w, a, p in ((-0.26, 0.10, 0.75, 0.3), (0.05, 0.14, 1.0, 1.9), (0.34, 0.08, 0.55, 4.0)))
+    reach = np.where(down > 0, np.hypot(xx * 1.25, down / (1.0 + 1.05 * tongues)), np.hypot(xx * 1.25, down * 1.35))
+    straight = ((np.mgrid[0:n, 0:n] + 0.5) / n - 0.5) * metres
+    late = np.clip(reach / 0.82 + 0.30 * (broad - 0.5) + 0.055 * (fine - 0.5), 0.02, None) + 1.6 * np.clip(np.maximum(straight[0] - 0.62, -straight[0] - 0.68) / 0.40, 0, 1) ** 2
+    depth = np.clip(1.1 - late, 0, 1) * (0.55 + 0.45 * waves(n, 160, 4, 63, fall=1.4))
+    drops = Image.new("F", (n * 2, n * 2), 9.0)
+    pen = ImageDraw.Draw(drops)
+    for _ in range(420):
+        r, t, s = 0.30 + abs(rng.normal(0, 0.36)), rng.uniform(0, 2 * np.pi), 0.003 + 0.016 * rng.random() ** 3
+        cx, cy = r * math.cos(t), -0.42 * 0.6 + r * math.sin(t)
+        q = [((cx + s * dx) / metres + 0.5) * 2 * n for dx in (-1, 1)] + [((cy + s * dy) / metres + 0.5) * 2 * n for dy in (-0.8, 0.8)]
+        pen.ellipse([q[0], q[2], q[1], q[3]], fill=float(0.12 + 0.35 * r))
+    drops = np.asarray(drops.resize((n, n), Image.Resampling.BOX), np.float32)
+    late = np.minimum(late, drops)
+    late = np.where(np.abs(straight).max(0) > 0.485 * metres, 9.0, late)
+    # A tyre pressed over the road while the arm that held it folded: ribs along the way, thickest where it was let go, torn at both ends.
+    u, v = np.meshgrid((np.arange(n) + 0.5) / n, (np.arange(n) + 0.5) / n)      # across, along
+    ribs = 0.80 + 0.10 * np.cos((u - 0.5) * 2 * np.pi * 5.0) + 0.35 * (np.repeat(waves(n, 90, 5, 69, stretch=(1.0, 0.0), fall=0.7)[:1], n, 0) - 0.5) + 0.12 * np.clip((np.abs(u - 0.5) - 0.34) / 0.08, 0, 1)
+    streaks = np.repeat(waves(n, 40, 4, 64, stretch=(1.0, 0.0), fall=0.6)[:1], n, 0)
+    ends = np.clip((v - 0.03 - 0.10 * streaks) / 0.10, 0, 1) * np.clip((0.97 - 0.14 * streaks - v) / 0.16, 0, 1)
+    rubber = ribs * np.clip((0.47 - np.abs(u - 0.5)) / 0.05, 0, 1) * ends * (0.55 + 0.45 * streaks) * (0.70 + 0.30 * waves(n, 12, 3, 65))
+    # Scores along the way of a wreck that slides on its sill: sheaves of thin pale lines, each from somewhere to somewhere.
+    scores = Image.new("F", (n * 2, n * 2), 0.0)
+    pen = ImageDraw.Draw(scores)
+    for sheaf in range(26):
+        at = float(np.clip(rng.normal(0.5, 0.17), 0.06, 0.94))
+        for line in range(int(rng.integers(2, 9))):
+            c, a = at + rng.normal(0, 0.012), rng.uniform(-0.2, 0.75)
+            b = a + rng.uniform(0.15, 0.9)
+            pen.line([(c * 2 * n, a * 2 * n), ((c + rng.normal(0, 0.004)) * 2 * n, b * 2 * n)], fill=float(rng.uniform(0.35, 1.0)), width=int(rng.choice([1, 2, 2, 3, 5])))
+    scores = np.asarray(scores.resize((n, n), Image.Resampling.BOX), np.float32) * (0.45 + 0.55 * waves(n, 30, 3, 66, stretch=(1.0, 0.25)))
+    Image.fromarray(np.round(np.clip(np.stack([late / 1.25, depth, rubber, scores], -1), 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "spill.png"))
+    # What the front leaves on a column: a band where the bumper pressed, a thinner one where the bonnet's edge did, drawn out sideways, with scores in it.
+    wide, high = 1024, 512
+    yy, xx = (np.mgrid[0:high, 0:wide] + 0.5) / np.array([high, wide])[:, None, None] - 0.5
+    cut = lambda made: made[:high, :wide]
+    broad, fine, grain = cut(waves(1024, 210, 5, 71, fall=1.25)), cut(waves(1024, 150, 6, 72, stretch=(7.0, 1.0), fall=0.9)), cut(waves(1024, 14, 3, 73))
+    band = lambda at, half: np.exp(-(np.abs(yy - at - 0.05 * np.sin(4.0 * xx + 0.6)) / half) ** 2.2)
+    sides = np.clip((0.48 - np.abs(xx + 0.02)) / 0.18, 0, 1) ** 0.8
+    rubbed = lambda pressed, a, b, soft: np.clip((pressed * 1.25 - 0.62 * a - 0.55 * b - 0.14 * grain) / soft, 0, 1)
+    paint = rubbed((band(0.12, 0.17) + 0.8 * band(-0.27, 0.07)) * sides, broad, fine, 0.30) * (0.55 + 0.45 * fine)
+    black = rubbed((band(0.27, 0.10) + 0.75 * band(-0.05, 0.06)) * sides, np.roll(broad, 131, 1), np.roll(fine, 77, 0), 0.30)
+    deep = rubbed(0.80 * band(0.14, 0.10) * np.clip((0.34 - np.abs(xx)) / 0.2, 0, 1), np.roll(broad, 300, 1), np.roll(fine, 211, 1), 0.12)
+    Image.fromarray(np.round(np.clip(np.stack([paint, black, deep, np.ones_like(paint)], -1), 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "scar.png"))
+    print("litter.png, spill.png, scar.png: what a wreck leaves behind")
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    source, names = sys.argv[1], sys.argv[2:] or [*TILES, "paint", "glass", "flames", "bits"]
+    source, names = sys.argv[1], sys.argv[2:] or [*TILES, "paint", "glass", "flames", "bits", "traces"]
     for what in names:
-        {"paint": paint, "glass": glass, "flames": flames, "bits": bits}[what]() if what in ("paint", "glass", "flames", "bits") else sheet(what, source)
+        {"paint": paint, "glass": glass, "flames": flames, "bits": bits, "traces": traces}[what]() if what in ("paint", "glass", "flames", "bits", "traces") else sheet(what, source)

@@ -192,6 +192,36 @@ public sealed class TerrainField
     }
 
     /// <summary>
+    /// The lowest deck of a bridge or a ramp (not the loop's) whose footprint, widened by <paramref name="margin"/> on each side, covers (x, z) (0.95): its frame
+    /// beside the point, how far the point is to the right of its middle, and the height of its road there, that of its edge for a point beside it.
+    /// </summary>
+    internal bool DeckBy(float x, float z, float margin, out RoadFrame frame, out float lateral, out float height)
+    {
+        (frame, lateral, height) = (default, 0f, float.MaxValue);
+        var (cx, cz) = CellOf(x, z);
+        for (var dz = -1; dz <= 1; dz++)
+        {
+            for (var dx = -1; dx <= 1; dx++)
+            {
+                if (!_deckCells.TryGetValue((cx + dx, cz + dz), out var list)) continue;
+                foreach (var f in list)
+                {
+                    var det = f.Tangent.X * f.Lateral.Z - f.Tangent.Z * f.Lateral.X;
+                    if (f.Kind == SegmentKind.Loop || MathF.Abs(det) < 0.2f) continue;
+                    var ddx = x - f.Origin.X;
+                    var ddz = z - f.Origin.Z;
+                    var along = (ddx * f.Lateral.Z - ddz * f.Lateral.X) / det;
+                    var aside = (f.Tangent.X * ddz - f.Tangent.Z * ddx) / det;
+                    if (MathF.Abs(along) > 0.6f || MathF.Abs(aside) > f.HalfWidth + margin) continue;
+                    var y = f.Origin.Y + along * f.Tangent.Y + MathUtil.Clamp(aside, -f.HalfWidth, f.HalfWidth) * f.Lateral.Y;
+                    if (y < height) (frame, lateral, height) = (f, aside, y);
+                }
+            }
+        }
+        return height < float.MaxValue;
+    }
+
+    /// <summary>
     /// A span of a deck for <see cref="DeckCeiling"/>: two consecutive frames, the clearance the ground keeps under each
     /// (none at a road on earth) and whether the ceiling carries on past either end (where no deck span adjoins it).
     /// </summary>

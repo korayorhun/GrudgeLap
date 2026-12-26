@@ -33,6 +33,8 @@ struct FGlpPainter
 	/** A band of the given width along the circle of Radius, from angle From to To (radians, clockwise from +x as on screen). */
 	void Arc(const FVector2D& Centre, float Radius, float From, float To, int32 Segments, const FLinearColor& Colour, float Width) const;
 	void Triangle(const FVector2D& A, const FVector2D& B, const FVector2D& C, const FLinearColor& Colour) const;
+	/** A convex shape, its edge faded over a pixel: the canvas smooths nothing by itself, and thin things drawn over the picture stood in steps beside the smooth type. */
+	void Convex(TConstArrayView<FVector2D> Corners, const FLinearColor& Colour) const;
 	/**
 	 * A rectangle shaded by a function of the place in it (0.79, the colour picker's square and its bar of hues): Colour
 	 * is asked at the corners of Columns x Rows cells (across and down, each 0 to 1) and the canvas runs between them.

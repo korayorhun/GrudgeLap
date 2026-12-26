@@ -350,12 +350,13 @@ def make(key, to):
     for folder in ("parts", "outside"):                                                 # what the makers of the cabin and the outside take out of the model is not there either
         path = os.path.join(IMPORT, "Cars", folder, f"{key}.json")
         if os.path.exists(path):
-            car.rules += [r for r in json.load(open(path, encoding="utf-8")).get("drop", []) if set(r) <= {"node", "material", "box", "keep_box"}]
+            car.rules += [r for r in json.load(open(path, encoding="utf-8")).get("drop", []) if set(r) <= {"node", "material", "box", "keep_box", "cut"}]
     car._shell = None
     pane, edge = windscreen(car, *said["glass"]), cowl(car, eye)
     log(f"{key}: {100 * pane.share:.0f} % of the windscreen lies within {1000 * pane.miss:.1f} mm of a smooth surface; its lower edge at y {edge[0]:.4f}, z {edge[1]:.4f}; eyes {np.round(eye, 4).tolist()}")
-    car.material("C_WiperArm", "plastic_fine", 0.032, rough=1.0, bump=0.4)
-    car.material("C_WiperRubber", "rubber", 0.030)
+    # Out in the sun, square to a low one: as black as the cabin's plastics (0.032, and the rubber with all of its colour in the body) they were lighter than the road at sunrise, like varnished wood.
+    car.material("C_WiperArm", "plastic_fine", 0.022, rough=1.12, bump=0.4, specular=0.20, lean=0.52, sheen=0.3)
+    car.material("C_WiperRubber", "rubber", 0.022, specular=0.20, lean=0.52, sheen=0.3)
     pair, rows, record = {}, [], {}
     for i, side in enumerate("LR"):
         x, y = said[side]["pivot"]

@@ -21,6 +21,7 @@ enum class EGlpStruck : uint8
 	Wall,     // a barn's side, the ground, a rail along the flank
 	Car,      // another car's bumper: as wide as a car, no higher than its bonnet
 	Cow,      // something soft and heavy
+	Rail,     // a fence, a gate, a letter box: wood and thin sheet that breaks on the bumper, and strikes no sparks
 };
 
 /** One blow, in the car's own frame (cm: x right, the nose at -y, z up). */
@@ -95,6 +96,7 @@ public:
 	{
 		FString Kind;
 		FBox3f Box = FBox3f(ForceInit);              // in the car's frame, cm
+		bool bRed = false;                           // a tail lamp's
 	};
 	TArray<FPane> TakePanes();
 

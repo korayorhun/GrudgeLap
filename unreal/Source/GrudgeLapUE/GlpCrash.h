@@ -11,6 +11,7 @@
 class AActor;
 class FGlpCarView;
 class FGlpLibrary;
+class UDecalComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialParameterCollection;
@@ -35,6 +36,14 @@ struct FGlpCrashLight
 	bool bSun = true;                          // a light with a direction; false under a closed deck
 	float Ev = 14.f;                           // the hour's exposure, EV100
 	float Shutter = 0.1f;                      // the share of a thirtieth of a second
+};
+
+/** A bay of a fence that stands: its ends on the ground, cm, and how high its top rail is over them. */
+struct FGlpFence
+{
+	FVector From, To;
+	double Top = 0.0;
+	bool bRails = false;
 };
 
 /**
@@ -82,6 +91,12 @@ public:
 	bool Wrecked() const { return bWrecked; }
 	/** The replay is on screen. */
 	bool Replays() const { return bReplays; }
+	/** The recorded time that is on screen, s: the drive's own, or where the replay stands. */
+	double Moment() const { return bReplays ? Shown : Clock; }
+	/** The recorder's own time, which stands at its end while the replay runs. */
+	double Recorded() const { return Clock; }
+	/** How much time passes on screen in one of the clock's seconds: less in the replay's slow one, none where nothing was recorded. */
+	float Pace() const;
 	/** The state to draw: in the replay the recorded car. */
 	void Fill(glp_state& State) const;
 	/** The others as they were (the replay); false: ask the simulation. */
@@ -98,6 +113,11 @@ public:
 	bool TakeThrow(FVector3f& Push, float& Speed);
 	/** True once when the replay has come to the blow: it is heard again. */
 	bool TakeBang();
+	/** Dust from the ground and splinters where something beside the road breaks: the way it goes on (cm/s), how much dust there is (0..1), how many splinters and their colour (linear). */
+	void Shatter(const FVector& At, const FVector& Goes, float Dust, int32 Count, const FLinearColor& Colour);
+	/** What that costs the car: a dent and its paint where it was struck. Velocity: the car's there, cm/s; Depth: cm. */
+	void Scuff(const FVector& At, const FVector& Velocity, float Depth);
+
 	/** What is heard of the frame that Tick has just moved. What sounds once is told once. */
 	void TakeSound(FGlpCrashHeard& Out);
 
@@ -122,6 +142,19 @@ public:
 	TFunction<FGlpCarView*(int32 Drone, FGlpCarView*& Like)> AskDrone;
 	/** The same for a truck or a bus, of which AskDrone knows nothing. */
 	TFunction<FGlpCarView*(int32 Drone, FGlpCarView*& Like)> AskHeavy;
+	/** What stands beside the road (FGlpRoadside): the foot of the pole, or of the tree, near a place, both in the simulation's coordinates; what a place in its list is, GLP_ROADSIDE_*. */
+	TFunction<bool(const FVector& Here, bool bTree, FVector& Foot)> AskTrunk;
+	TFunction<int32(int32 Index)> AskRoadside;
+	/** The wreck stands on one of the level's instances: true when that is a marker post, which has been laid flat and will be stood up again. */
+	TFunction<bool(const UStaticMeshComponent* Rows, int32 Index, const FVector& Goes)> LayPost;
+	/** Whether a place in the car's frame is inside its body, cm: a fence's splinters end there, or they would lie on the dashboard. */
+	TFunction<bool(const FVector& Local)> AskInCar;
+	/** Whether a place in the car's frame is behind its glass or under its roof; the way out (car's frame) and how far it is, cm. */
+	TFunction<bool(const FVector& Local, FVector& Out, double& Deep)> AskInCabin;
+	/** How far ahead of a place, m, something beside the road still stands within Wide to both sides of a way (simulation's axes). */
+	TFunction<double(const FVector& Place, const FVector& Way, double Wide)> AskFreeWay;
+	/** The fences that stand near a place, cm: the replay's camera does not look through them. */
+	TFunction<void(const FVector& Centre, double Radius, TArray<struct FGlpFence>& Out)> AskFences;
 	/** This drone was struck by the crash on screen: its lamps are out (a truck's or a bus's only when it was struck on its front). */
 	bool DroneHit(int32 Drone) const { return (Hit.bShown || Hit.bDark) && Hit.Drone == Drone; }
 
@@ -188,6 +221,8 @@ private:
 		float Rough = 0.5f, Bounce = 0.35f, Age = 0.f;
 		bool bRests = false;
 		bool bGlass = false;                       // heard when it lands
+		bool bSplinter = false;                    // of a fence: the oldest go when there are too many, so that a crash has its own
+		bool bOutside = true;                      // the cabin keeps it out; a side window's crumbs fall into it
 	};
 	/**
 	 * The drone that was struck. The simulation keeps it in its lane and has it drive on after the crash (a drone has no other motion); a car hit at such a speed slides, turns and
@@ -266,12 +301,47 @@ private:
 		bool bPressed = false;
 	};
 
+	/**
+	 * What the car ran into, as it is seen to stand there: what flies is stopped by it, and its face takes the car's paint. A truck or a bus takes its box along with it. World space, cm.
+	 */
+	struct FStopper
+	{
+		bool bKnown = false, bRound = false, bMoves = false;
+		FVector Foot = FVector::ZeroVector;        // the middle of its foot
+		FQuat Turn = FQuat::Identity;
+		FVector Half = FVector::ZeroVector;        // half its width both ways; Z: the whole of its height
+		double Radius = 0.0;                       // a round one's
+		double Flare = 0.0, FlareTall = 1.0;       // how much wider that one stands on the ground, and how high up it has lost that
+		double Clear = 0.0;                        // what lies lower passes under it
+		FVector Out = FVector::ZeroVector;         // level, from its struck face to the car
+		FVector Face = FVector::ZeroVector;        // the struck place on it
+		FVector Velocity = FVector::ZeroVector;
+		double Back = 0.0;                         // cm/s along Out: how fast the car itself is taken back by it
+	};
+
+	/** What a wreck leaves on the road and on what it struck (crash.py, M_CrashTrace): there from the blow on, in the wreck's two seconds and again in the replay. */
+	enum EMark : int32 { Litter, Spill, RubberLeft, RubberRight, Scored, Scar, Marks };
+	struct FTraces
+	{
+		bool bLaid = false, bNose = false;
+		float Age = 0.f, Rests = 0.f;              // s since the blow; since the wreck came to a stand
+		float Much = 1.f;                          // how hard it was
+		double Side = 1.0;                         // of the car the water runs off to where the road is flat: 1 its right
+		FTransform Car;                            // the car as it was struck
+		FVector Away = FVector::ZeroVector;        // level, from what was struck to the car
+		FVector Place = FVector::ZeroVector;       // the litter's middle
+		FVector Spring = FVector::ZeroVector, Runs = FVector::ZeroVector;      // where the water comes down, and the way it runs off
+		FLinearColor Paint = FLinearColor::Black;
+		double Long[3] = {};                       // cm: how far the front tyres and the nose have come over the road
+		float Told[Marks] = {};                    // what each decal has been told last
+	};
+
 	void LoadSheets();
 	void FindRows();
 	void FindPlants(const FVector& From, const FVector& To);
 	void PressPlants();
 	void RaisePlants(bool bForget);
-	double Hidden(const FVector& Eye, const FVector& Seen) const;
+	double Hidden(const FVector& Eye, const FVector& Seen, const TArray<struct FGlpFence>& Fences) const;
 	FVector ChooseStand(double First, double Final, bool bEnd) const;
 	void Record(const glp_state& State, float DeltaSeconds);
 	void GoOn();
@@ -316,7 +386,20 @@ private:
 	void LeaveDrone();
 	void MoveParts(float DeltaSeconds);
 	void MoveBits(float DeltaSeconds);
+	/** What flies against the windscreen, the side glass or the roof goes off them again: they are still there. */
+	void OffCabin(FVector& Position, FVector& Velocity) const;
 	void MoveSparks(float DeltaSeconds, const FGlpShot& Eye, const FGlpCrashLight& Light);
+	void FindStopper(const FGlpBlow& Blow, const glp_state& State);
+	void PlaceStopper();
+	double StopperRadius(double Height) const;
+	bool StoppedBy(FVector& Place, FVector& Velocity, double Thick, double Bounce) const;
+	FVector OffFace(const FVector& Velocity) const;
+	FLinearColor PaintNow() const;
+	void WipeTraces();
+	void LeaveTraces(const FGlpBlow& Blow, const FTransform& Car);
+	void MoveTraces(float Passes);
+	void LayMark(EMark Which, const FVector& Middle, const FVector& Along, double HalfWide, double HalfLong, float Amount);
+	void ShowMark(EMark Which, const FTransform& Where, float Amount);
 	void MoveClouds(float DeltaSeconds, const FGlpShot& Eye, bool bInside, const FGlpCrashLight& Light);
 	void Smoulder(float DeltaSeconds, const FGlpCrashLight& Light);
 	void Shine(float DeltaSeconds, const FGlpCrashLight& Light);
@@ -367,6 +450,10 @@ private:
 	TArray<FPart> Parts;
 	TStrongObjectPtr<UInstancedStaticMeshComponent> SparkMesh, ShardMesh, CrumbMesh;
 	TStrongObjectPtr<UPointLightComponent> FireLight;
+	FStopper Stopper;
+	bool bHeld = false;                  // what is being thrown comes off a car that something has stopped
+	FTraces Traces;
+	TStrongObjectPtr<UDecalComponent> MarkCards[Marks];
 	TStrongObjectPtr<UMaterialParameterCollection> Collection;
 	FRandomStream Chance;
 	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> PlantRows;     // the level's bushes and grass
@@ -390,6 +477,8 @@ private:
 	float ThrowSpeed = 0.f;
 	FVector CarVelocity = FVector::ZeroVector;   // cm/s, of the car on screen
 	double DeckHeight = -1e9;
+	double Raised = 0.0;                         // cm: how much higher than the land's own height what is seen of the road lies where the car was struck
+	TArray<FBox> Slabs;                          // the level's paved places that are one flat slab, world, cm
 	FVector Site = FVector::ZeroVector;          // where the car was struck, cm
 	bool bShardsShown = false, bSparksShown = false;
 

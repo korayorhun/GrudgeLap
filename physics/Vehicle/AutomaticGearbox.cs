@@ -209,7 +209,10 @@ internal static class TorqueConverter
     /// </summary>
     public static (float Pump, float Turbine, float PumpSlope) Torques(AutomaticGearbox gearbox, float capacity, float pump, float turbine)
     {
-        pump = MathF.Max(pump, 0f);
+        // The torques grow with the square of the speeds, and the wheels' side takes them explicitly: past some 2200 rad/s, where only a car that slides into
+        // a low gear at 200 km/h drags its engine, a step overshot and the speeds ran away to infinity.
+        pump = MathUtil.Clamp(pump, 0f, 1500f);
+        turbine = MathF.Min(turbine, 1500f);
         if (turbine <= pump)
         {
             if (pump <= 0f) return (0f, 0f, 0f);

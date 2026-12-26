@@ -342,7 +342,7 @@ def gauges():
     car.needle("oil_temp", shifted(F, x, 0.0215), dot(0.0139), [[40, 188.0], [140, 330.0]])
     car.needle("water", shifted(F, x, 0.0215), dot(0.0139), [[40, 172.0], [130, 30.0]])
     car.needle("fuel", shifted(F, x, -0.0130), dot(0.0139), [[0, -180.0], [1, 90.0]])
-    car.live("speed", shifted(F, 0.0112, -0.0008, 0.0006), 0.0260, 0.0130, "white")
+    car.live("speed", shifted(F, 0.0112, -0.0008, 0.0006), 0.0260, 0.0130, "large")                                 # white, half as large again as the other cars' (GlpInstruments.cpp): the real one fills the ring
     car.live("gear", shifted(F, 0.0345, -0.0215, 0.0006), 0.0125, 0.0125, "amber")
     car.live("odo", shifted(F, -0.1010, 0.0145, 0.0006), 0.0250, 0.0036, "white")
 

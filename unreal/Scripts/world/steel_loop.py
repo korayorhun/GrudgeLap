@@ -3,7 +3,8 @@ the point on the ground under the loop's centre (ORIGIN below, printed at the en
 
 What carries what: two plate girders beside the deck with the kerb rails on them, floor beams between them under the grating (which is not
 drawn here), outside each girder a bent pipe chord tied to it by a truss, frames across from chord to chord, posts to the ground where the
-loop is low, thrust blocks where the chords run into the earth, two lattice masts that hold the upright quarters, and guys."""
+loop is low, thrust blocks where the chords run into the earth, two lattice masts that hold the upright quarters, and guys. Where the asphalt ends at
+the grating's first bar a chequered steel plate covers the joint (Ends)."""
 import json, math, os, sys
 import numpy as np
 from steel_kit import *
@@ -277,6 +278,46 @@ for side, w in ((-1, -18.2), (1, 35.7)):
     for phi, u in ((152.0, 13.5), (208.0, -13.5)): guy(crown(SC(phi), side), u, w, 500 + int(phi) + side)
 for k, (u, w) in enumerate(((31.0, -7.5), (22.5, -17.0))): guy(place(19.4, 2.85, 23.6) + (FWD if k == 0 else -RIGHT) * 0.66, u, w, 520 + k)
 for k, (u, w) in enumerate(((-31.0, 25.0), (-22.5, 34.5))): guy(place(-19.4, 14.65, 23.6) + (-FWD if k == 0 else RIGHT) * 0.66, u, w, 530 + k)
+
+
+# ---- the landing plates ------------------------------------------------------------------------------------------------------------------------
+DECK = (float(P["s"][_f[0] - 1]), float(P["s"][_f[-1] + 1]))      # where the export's asphalt stops and its grating begins
+
+
+def landing(end):
+    """Four chequered plates side by side over the joint, screwed down through countersunk holes, with dirt packed along the edge the wheels come from. The simulation knows nothing of
+    them: nine millimetres high with their edges planed off, or the wheels would be seen to sink into a step."""
+    A.group = "Ends"; rg = np.random.default_rng(560 + end); way = -1 if end == 0 else 1; TOP = 0.0085; LONG = 0.44        # way: from the grating towards the asphalt
+
+    def at_(u, lat, h):
+        """Points u metres from the joint on the asphalt's side, lat across, h above; the outward, onward and sideways directions there."""
+        u, lat, h = np.broadcast_arrays(np.asarray(u, float), np.asarray(lat, float), np.asarray(h, float)); s, back = np.unique(np.round(u.ravel(), 5), return_inverse=True); F_ = [fr(DECK[end] + way * q) for q in s]
+        o, t, n, l = (np.array([f[k] for f in F_])[back].reshape(u.shape + (3,)) for k in range(4)); return o + l * lat[..., None] + n * h[..., None], t * way, n, l
+
+    def worn(u, lat, seed):
+        """Steel dulled and rusted, scoured bright where the tyres run and black with their rubber in streaks. -> tint, rust"""
+        track = np.exp(-(np.abs(np.abs(np.abs(lat) - 2.75) - 0.76) / 0.24) ** 2); noise_ = lambda f, pu, pl, more: f(np.stack([u * pu, lat * pl, np.full_like(u, seed + more)], -1).reshape(-1, 3)).reshape(u.shape); patchy = noise_(lambda q: fbm(q, 4, seed), 5.0, 1.7, 0.0); streak = noise_(lambda q: vnoise(q, seed), 1.1, 6.5, 3.0)
+        c = lerp(np.array([0.23, 0.205, 0.18]), np.array([0.50, 0.49, 0.475]), (track * (0.60 + 0.25 * patchy))[..., None]); c = c * (1 - 0.62 * smooth(0.05, 0.75, streak) * (0.35 + 0.65 * track))[..., None]
+        return c, np.clip((0.34 + 0.30 * patchy) * (1 - 0.85 * track) + 0.30 * smooth(LONG - 0.07, LONG, u), 0, 0.8)
+    # keep: a corner of the plate's grid that lies under a lug would be baked black, and its blot spread to the next corners.
+    profile = [(-0.052, -0.004), (-0.047, 0.004), (-0.034, TOP), (LONG - 0.024, TOP), (LONG, 0.0006), (LONG + 0.001, -0.005)]; edges = np.linspace(-5.475, 5.475, 5)
+    for k in range(4):
+        a, b = edges[k] + 0.004, edges[k + 1] - 0.004; lift = rg.uniform(-0.0006, 0.0008); m = 64; lat = np.linspace(a, b, m + 1)
+        for (u0, h0), (u1, h1) in zip(profile[:-1], profile[1:]):
+            cuts = np.linspace(0, 1, 12 if u1 - u0 > 0.1 else 2); U, X = np.meshgrid(lerp(u0, u1, cuts), lat, indexing="ij"); V, t, n, l = at_(U, X, lerp(h0, h1, cuts)[:, None] + lift); slope = unit(n * (u1 - u0) - t * (h1 - h0)); i = (np.arange(len(cuts) - 1)[:, None] * (m + 1) + np.arange(m)).ravel(); c, w = worn(U, X, 40 + k)
+            A.add(Part(V, slope, np.stack([X + 3.1 * k, U], -1), np.concatenate([np.stack([i, i + 1, i + m + 2], 1), np.stack([i, i + m + 2, i + m + 1], 1)]), np.full(U.shape, float(u1 - u0 < 0.1))), "W_Steel_Galv", c.reshape(-1, 3), w.ravel(), keep=True)
+        # The chequers: lens-shaped lugs a good millimetre high, their long axes at right angles to each other by turns.
+        P_ = 0.047; gu, gx = np.meshgrid(np.arange(-0.012, LONG - 0.045, P_), np.arange(a + 0.03, b - 0.02, P_), indexing="ij"); odd = (np.add(*np.indices(gu.shape)) % 2).ravel(); gu, gx = gu.ravel(), gx.ravel(); screws = np.array([(q, x) for q in (0.045, LONG - 0.075) for x in np.linspace(a + 0.12, b - 0.12, 6)])
+        free = np.min(np.hypot(gu[:, None] - screws[None, :, 0], gx[:, None] - screws[None, :, 1]), 1) > 0.030; gu, gx, odd = gu[free], gx[free], odd[free]; lens = np.array([(-1, 0, 0), (-0.45, -0.75, 0), (0.45, -0.75, 0), (1, 0, 0), (0.45, 0.75, 0), (-0.45, 0.75, 0), (-0.55, 0, 1), (0.55, 0, 1)]); turn = np.where(odd == 1, 1, -1) * math.pi / 4
+        e, f_ = lens[None, :, 0] * 0.0185, lens[None, :, 1] * 0.0060; du, dx = e * np.cos(turn)[:, None] - f_ * np.sin(turn)[:, None], e * np.sin(turn)[:, None] + f_ * np.cos(turn)[:, None]; U, X = gu[:, None] + du, gx[:, None] + dx; V, t, n, l = at_(U, X, TOP + lift - 0.0004 + 0.0017 * lens[None, :, 2])
+        N_ = unit(n + 0.75 * (t * du[..., None] + l * dx[..., None]) / 0.0185 * (1 - lens[None, :, 2:])); tri = np.array([(0, 1, 6), (1, 2, 7), (1, 7, 6), (2, 3, 7), (3, 4, 7), (4, 5, 6), (4, 6, 7), (5, 0, 6)]); c, w = worn(U, X, 40 + k); A.add(Part(V, N_, np.stack([X, U], -1), (tri[None] + np.arange(len(gu))[:, None, None] * 8).reshape(-1, 3)), "W_Steel_Galv", np.clip(c * 1.28, 0, 0.8).reshape(-1, 3), 0.55 * w.ravel(), keep=True)
+        V, t, n, l = at_(screws[:, 0], screws[:, 1], TOP + lift - 0.0006); A.add(join([lathe([(0.0165, 0.0), (0.0150, 0.0011), (0.0060, 0.0011), (0.0050, 0.0002), (0.0, 0.0002)], 14).moved(v, unit(a_), unit(np.cross(n_, a_)), n_) for v, a_, n_ in zip(V, t, n)]), "W_Steel_Galv", (0.30, 0.27, 0.24), 0.35, keep=True)
+    # What the wheels bring lies along the plates' edge, a finger to a hand wide.
+    lat = np.linspace(-5.47, 5.47, 420); wide = 0.030 + 0.085 * smooth(-0.5, 1.0, fbm(np.stack([lat * 2.2, lat * 0, lat * 0 + end], 1), 4, 570)) ; U = LONG - 0.012 + np.array([0.0, 0.012, 0.35, 0.75, 1.0])[:, None] * np.array([0, 1, 1, 1, 1])[:, None] * np.where(np.arange(5)[:, None] == 1, 1.0, wide[None]); X = np.broadcast_to(lat, U.shape); H = np.array([0.0055, 0.0048, 0.0036, 0.0022, -0.0025])[:, None] + 0.0010 * vnoise(np.stack([U * 40, X * 40, X * 0], -1).reshape(-1, 3), 571).reshape(U.shape)
+    V, t, n, l = at_(U, X, H); i = (np.arange(4)[:, None] * 420 + np.arange(419)).ravel(); A.add(Part(V, unit(n + 0.12 * t), np.stack([X, U], -1), np.concatenate([np.stack([i, i + 1, i + 421], 1), np.stack([i, i + 421, i + 420], 1)])), "W_Steel_Concrete", np.array([0.085, 0.052, 0.032]) * (1 + 0.35 * vnoise(np.stack([U * 25, X * 9, X * 0], -1).reshape(-1, 3), 572))[:, None], keep=True)
+
+
+for end in (0, 1): landing(end)
 
 if __name__ == "__main__":
     json.dump(LINES, open(os.path.join(OUT, "ropes_loop.json"), "w")); json.dump(RODS, open(os.path.join(OUT, "ropes_loop_rods.json"), "w"))

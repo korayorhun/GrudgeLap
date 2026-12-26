@@ -500,6 +500,7 @@ void FGlpDamage::Fetched()
 		Shown->SetVisibility(false);
 		Shown->BoundsScale = 1.3f;                          // the folds stand out of the box the mesh was made with
 		Shown->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Always;
+		Shown->bReceivesDecals = false;                     // the splinters on the road lie under it, not on it
 		Shown->bVisibleInRayTracing = false;                // the ray tracing scene would hold the sound car: its rays would start inside it
 		Shown->SetupAttachment(Actor->GetRootComponent());
 		Shown->RegisterComponent();
@@ -835,13 +836,15 @@ void FGlpDamage::Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell)
 		float Contact = 0.f;
 		const bool bReached = Give(B, In(Centre), Move, nullptr, &Contact);
 		const float Moves = bReached ? Move.Size() * 100.f : 0.f;
+		// What is only shaken off goes on the way the car went, so from the far end it would fly over the whole of the car: after a nose blow a tail lamp sailed over the roof.
+		const float Behind = (Centre - Box.GetCenter()) | Blow.Push;
 		if (Piece->bPart)
 		{
 			// What the blow has moved by a hand's breadth, or struck, has lost its clips. A hard crash shakes some of the others loose, the mirrors first.
 			float Odds = 0.f;
 			if (Blow.bCrash)
 			{
-				Odds = Contact > 0.3f || Moves > 9.f ? 0.8f : Moves > 3.f ? 0.35f : Blow.Speed > 18.f && Size.GetMax() < 45.f ? 0.12f : 0.f;
+				Odds = Contact > 0.3f || Moves > 9.f ? 0.8f : Moves > 3.f ? 0.35f : Blow.Speed > 18.f && Size.GetMax() < 45.f && Behind < 0.f ? 0.12f : 0.f;
 			}
 			else if (Contact > 0.3f || Moves > 4.f)
 			{
@@ -850,11 +853,19 @@ void FGlpDamage::Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell)
 			if (Chance.FRand() < Odds)
 			{
 				// A lamp does not fly off whole: it goes to splinters where it is.
-				const bool bLamp = FMath::Min(Centre.Y - Box.Min.Y, Box.Max.Y - Centre.Y) < 45.f && FMath::Abs(Centre.X) > 30.f && Size.GetMin() > 13.f && Size.GetMax() < 60.f;
+				bool bGlows = false, bRed = false;
+				for (const FStaticMaterial& Slot : Piece->Mesh->GetStaticMaterials())
+				{
+					// The crash files keep the names of each car's own materials. A flat lamp, two centimetres of red plastic, is told by nothing else.
+					const FString Name = Slot.MaterialSlotName.ToString() + (Slot.MaterialInterface ? Slot.MaterialInterface->GetName() : FString());
+					bRed |= Name.Contains(TEXT("Brake")) || Name.Contains(TEXT("backight"));
+					bGlows |= bRed || Name.Contains(TEXT("Lens")) || Name.Contains(TEXT("amp")) || Name.Contains(TEXT("Amber")) || Name.Contains(TEXT("LIGNO"));
+				}
+				const bool bLamp = FMath::Min(Centre.Y - Box.Min.Y, Box.Max.Y - Centre.Y) < 45.f && FMath::Abs(Centre.X) > 30.f && (bGlows || Size.GetMin() > 13.f) && Size.GetMax() < 60.f;
 				Piece->bGone = true;
 				if (bTell && bLamp)
 				{
-					Broken.Add({ TEXT("lamp"), Piece->Box });
+					Broken.Add({ TEXT("lamp"), Piece->Box, bRed && Centre.Y > Box.GetCenter().Y });
 				}
 				else if (bTell)
 				{
@@ -884,7 +895,7 @@ void FGlpDamage::Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell)
 				Piece->bGone = true;
 			}
 		}
-		else if (Moves > 2.5f || (Blow.bCrash && Blow.Speed > 24.f && Chance.FRand() < 0.35f))
+		else if (Moves > 2.5f || (Blow.bCrash && Blow.Speed > 24.f && Behind < 40.f && Chance.FRand() < 0.35f))
 		{
 			// Toughened glass is gone at once, in crumbs.
 			Piece->bGone = true;

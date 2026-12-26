@@ -55,6 +55,10 @@ bool FGlpLibrary::Load()
 	Resolve(Train, TEXT("glp_train"));
 	Resolve(Cows, TEXT("glp_cows"));
 	Resolve(Props, TEXT("glp_props"));
+	Resolve(SetRoadside, TEXT("glp_set_roadside"));
+	Resolve(Roadside, TEXT("glp_roadside"));
+	Resolve(RoadsideHits, TEXT("glp_roadside_hits"));
+	Resolve(Place, TEXT("glp_place"));
 	Resolve(BestLap, TEXT("glp_best_lap"));
 	Resolve(LoadBestLap, TEXT("glp_load_best_lap"));
 	Resolve(EngineCreate, TEXT("glp_engine_create"));

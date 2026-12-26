@@ -14,11 +14,13 @@ import sys
 
 import numpy as np
 from PIL import Image
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial import cKDTree
 
 BAY = 3.0
 CROSSING, LINE = 1640.0, (-344.5, 174.0)   # OriginalInspiredTrack.CrossingDistance on the Speed route; Train.LineFrom and LineTo
 RAIL = 2.4                                 # a module of track
+EXPORTED, NEAR = 32.0, (22.0, 16.5)        # metres from the road's middle to a fence: in the export, and here (buck and rail, wire)
 WIRE_HEIGHT, WIRE_SPREAD, WIRE_SAG, SPAN = 9.72, 1.05, 0.9, 82.0   # PowerLineBuilder: the insulators, the sag and the longest span strung
 
 
@@ -65,6 +67,35 @@ def crossings(line, far, path):
         for i in np.flatnonzero((np.abs(cross) > 1e-9) & (s >= 0) & (s < 1) & (t >= 0) & (t < 1)):
             found.append(float(far[i] + s[i] * (far[i + 1] - far[i])))
     return found
+
+
+def nearer(line, target, routes):
+    """A fence the export strung EXPORTED metres beside a road, strung target metres beside it instead, as the pieces that stand beside that road. From the road a right of way in this country is some twenty
+    metres wide on either side, often less: at thirty-two the posts hardly went by. routes: the points of every way round, in order, each with how far it banks (0 to 1): beside a banked bend the fence stays
+    outside its bank, where it was."""
+    def along(route):
+        """The route's point each of the line's points stands beside. Where two roads meet the nearest one may be the other road's: from the first sure one on only the next few metres are looked at."""
+        d = np.linalg.norm(line[:, None] - route[None, :, :2], axis=2)
+        best = np.abs(d.min(1) - EXPORTED)
+        start = int(np.argmin(best))
+        found = np.zeros(len(line), int)
+        found[start] = int(np.argmin(d[start]))
+        for steps in (range(start + 1, len(line)), range(start - 1, -1, -1)):
+            last = found[start]
+            for i in steps:
+                low = max(last - 12, 0)
+                last = found[i] = low + int(np.argmin(d[i, low:last + 13]))
+        far = d[np.arange(len(line)), found]
+        beside = (far > 0.75 * EXPORTED) & (far < EXPORTED + 1.5)      # measured level, a banked road's own thirty-two metres are fewer
+        return beside.mean(), found, far, beside
+    chosen = max(range(len(routes)), key=lambda i: along(routes[i])[0])
+    share, found, far, beside = along(routes[chosen])
+    if share < 0.6:
+        return [line]
+    foot = routes[chosen][found]
+    moved = foot[:, :2] + (line - foot[:, :2]) * ((target + (far - target) * foot[:, 2]) / far)[:, None]
+    cuts = np.flatnonzero(np.diff(np.r_[False, beside, False].astype(int)))
+    return [moved[a:b] for a, b in zip(cuts[::2], cuts[1::2]) if b - a > 1]
 
 
 def main():
@@ -142,11 +173,19 @@ def main():
                     continue
                 left.remove(i)
         lines.append(line)
+    columns = world["frames"]["columns"]
+    frames = np.fromfile(os.path.join(data, "frames.f32"), np.float32).reshape(-1, len(columns))
+    ways = {p["name"]: np.abs(frames[frames[:, 0] == i][:, [columns.index("x"), columns.index("z"), columns.index("ly")]] * (0.0, 0.0, 1.0)) + frames[frames[:, 0] == i][:, [columns.index("x"), columns.index("z"), 0]] * (1.0, -1.0, 0.0)
+            for i, p in enumerate(world["paths"])}
+    routes = [np.vstack([ways["Common"], ways[middle_part], ways["Final"]]) for middle_part in ("Speed", "Stunt")]
+    for route in routes:                                   # a row a metre: the fence draws away from the road over some thirty metres before the bank and comes back after it
+        route[:, 2] = gaussian_filter1d(maximum_filter1d(np.clip((route[:, 2] - 0.04) / 0.06, 0.0, 1.0), 41), 9.0)
+    lines = [(k, part) for k, line in enumerate(lines) for part in nearer(line, NEAR[k % 2], routes)]
 
     # Where a farm's track goes through a fence lies a cattle guard; here and there on a long line hangs a gate. The line is cut to their widths.
     drives = json.load(open(os.path.join(source, "World", "Plan", "drives.json")))["drives"]
     guards, gates, pieces = [], [], []
-    for k, line in enumerate(lines):
+    for k, line in lines:
         far = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
         at = lambda s: np.array([np.interp(s, far, line[:, 0]), np.interp(s, far, line[:, 1])])
         cuts = []
@@ -180,8 +219,8 @@ def main():
         thing(("gate_steel", "gate_wood")[i % 2], x, z, yaw, level=True)
 
     def open_ground(x, z):
-        """No fence stands on asphalt or gravel, nor on the rails."""
-        if layer(road, x, z) < 3.0:
+        """No fence stands on asphalt or gravel, in a car's way beside another road, in a yard or on a forecourt, in a wood, against a trunk or a wall, nor on the rails."""
+        if layer(road, x, z) < 7.5 or layer("yard", x, z) > 0.3 or layer("grove", x, z) > 0.3 or not free(x, z):
             return False
         ox, oz = x - middle[0], z - middle[1]
         along, off = ox * way[0] + oz * way[1], ox * way[1] - oz * way[0]
@@ -189,9 +228,13 @@ def main():
     tables = {"fence_buck": [], "fence_wire": [], "fence_buck_end": [], "fence_wire_end": []}
     skipped = 0
 
-    def end(kind, x0, z0, x1, z1):
-        """The post a stretch ends at."""
-        tables[kind + "_end"].append((x1, height(x1, z1), z1, math.degrees(math.atan2(z1 - z0, x1 - x0)), 1.0, 0.0, 0.0, 0.5, 0.5))
+    def end(kind, x1, z1):
+        """
+        The post a stretch ends at, by the last bay laid. A wire fence's is braced against a second one 2.1 m back along the fence, beside its wires and on that bay's slope: turned outward the pair stood in
+        the gates, and as a goal without a net at every other end. A buck fence's prop does lean outward.
+        """
+        _, _, _, yaw, _, nx, nz, *_ = tables[kind][-1]
+        tables[kind + "_end"].append((x1, height(x1, z1), z1, *((yaw + 180.0, 1.0, nx, nz) if kind == "fence_wire" else (yaw, 1.0, 0.0, 0.0)), 0.5, 0.5))
     for k, line in pieces:
         kind = "fence_buck" if k % 2 == 0 else "fence_wire"
         far = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
@@ -204,7 +247,7 @@ def main():
             if not clear[i]:
                 skipped += 1
                 if i > 0 and clear[i - 1]:
-                    end(kind, x[i - 1], z[i - 1], x[i], z[i])
+                    end(kind, x[i], z[i])
                 continue
             dx, dz = x[i + 1] - x[i], z[i + 1] - z[i]
             length = math.hypot(dx, dz)
@@ -212,12 +255,14 @@ def main():
             # Six sound bays and a broken one now and then, never the same twice running.
             choice = 6 if rng.random() < 0.025 and last != 6 else int(rng.choice([c for c in range(6) if c != last]))
             last = choice
+            if length < 1.0:      # where two runs met the line doubles back on itself
+                continue
             # The bay runs along the mesh's x; its up leans along the line by the slope between its posts, never across it.
             slope = (h1 - h0) / max(length, 0.1)
             nx, nz = -slope * dx / max(length, 0.1), -slope * dz / max(length, 0.1)
             tables[kind].append((x[i], h0, z[i], math.degrees(math.atan2(dz, dx)), length / BAY, nx, nz, 0.5, (choice + 0.5) / 7.0))
         if clear[-1]:
-            end(kind, x[-2], z[-2], x[-1], z[-1])
+            end(kind, x[-1], z[-1])
     for name, rows in tables.items():
         write(name, rows)
     print(f"{len(runs)} runs in {len(lines)} lines, {sum(len(v) for v in tables.values())} pieces, {skipped} bays left out at roads and rails")

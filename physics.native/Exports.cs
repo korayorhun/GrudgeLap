@@ -93,6 +93,25 @@ public static unsafe class Exports
     public static int Props(nint session, NativeProp* output, int capacity) =>
         Guarded(() => NativeApi.Props(Resolve(session), new Span<NativeProp>(output, Math.Max(capacity, 0))));
 
+    [UnmanagedCallersOnly(EntryPoint = "glp_set_roadside", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SetRoadside(nint session, NativeRoadsideThing* things, int count) => Guarded(() =>
+    {
+        if (things == null && count > 0) throw new ArgumentNullException(nameof(things));
+        NativeApi.SetRoadside(Resolve(session), new ReadOnlySpan<NativeRoadsideThing>(things, count));
+    });
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_roadside", CallConvs = [typeof(CallConvCdecl)])]
+    public static int Roadside(nint session, NativeRoadsideThing* output, int capacity) =>
+        Guarded(() => NativeApi.Roadside(Resolve(session), new Span<NativeRoadsideThing>(output, Math.Max(capacity, 0))));
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_roadside_hits", CallConvs = [typeof(CallConvCdecl)])]
+    public static int RoadsideHits(nint session, NativeRoadsideHit* output, int capacity) =>
+        Guarded(() => NativeApi.RoadsideHits(Resolve(session), new Span<NativeRoadsideHit>(output, Math.Max(capacity, 0))));
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_place", CallConvs = [typeof(CallConvCdecl)])]
+    public static int Place(nint session, float x, float z, float headingDegrees, float speed) =>
+        Guarded(() => NativeApi.Place(Resolve(session), x, z, headingDegrees, speed));
+
     [UnmanagedCallersOnly(EntryPoint = "glp_best_lap", CallConvs = [typeof(CallConvCdecl)])]
     public static int BestLap(nint session, byte* buffer, int capacity) => Guarded(() =>
     {

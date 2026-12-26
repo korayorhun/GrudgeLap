@@ -171,6 +171,7 @@ public sealed partial class RaceSession
     public void Step(DriverInputs input, float dt)
     {
         _events.Clear();
+        _roadsideHits.Clear();
         switch (Phase)
         {
             case SessionPhase.SelectTransmission:
@@ -193,7 +194,7 @@ public sealed partial class RaceSession
                         // Out of gear, the brakes on: a wreck's wheels are jammed, it skids to a stop where the blow threw it
                         // (rolling free, it ran back six metres from the tree at a walking pace).
                         Car.Step(new DriverInputs { Gear = 0, Clutch = 1f, Brake = 1f }, piece);
-                        Knocks();   // the wreck bounces off what it meets; a second blow is a knock, the car is wrecked already
+                        if (!_wreckUnseen) Knocks();   // the wreck bounces off what it meets; a second blow is a knock, the car is wrecked already
                     }
                     Elapsed += dt;
                     RecordReplay(dt);
@@ -629,6 +630,7 @@ public sealed partial class RaceSession
         // A crash wrecks the car whatever it had taken before; it is repaired when it is set down again.
         Damage = 1f;
         LastCrash = reason;
+        _wreckUnseen = reason == CrashReason.HitTraffic && _blowIsTheHosts;
         CrashCount++;
         Phase = SessionPhase.Replay;
         ReplayTime = 0f;
@@ -728,6 +730,8 @@ public enum RaceEvent
     Knocked,
     /// <summary>A cow mooed on its own (<see cref="Herd.Mooed"/>).</summary>
     CowMooed,
+    /// <summary>Something beside the road gave way: a post, a fence's bay, a gate (<see cref="RaceSession.RoadsideHits"/>).</summary>
+    RoadsideHit,
 }
 
 /// <summary>Difficulty table from the cabinet's custom game options (seconds). Medium is the factory setting.</summary>

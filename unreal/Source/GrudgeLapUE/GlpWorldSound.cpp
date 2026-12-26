@@ -147,6 +147,12 @@ FGlpWorldSound::FBankPtr FGlpWorldSound::LoadBank(const FString& Directory)
 	Several(TEXT("glass-pane"), Set->Panes);
 	Several(TEXT("glass-bit"), Set->Crumbs);
 	Several(TEXT("part"), Set->Parts);
+	Several(TEXT("roadside_wood_"), Set->Woods);
+	Several(TEXT("roadside_wire_"), Set->Wires);
+	Several(TEXT("roadside_post_"), Set->Posts);
+	Several(TEXT("roadside_box_"), Set->Boxes);
+	Several(TEXT("roadside_planks_"), Set->Planks);
+	Several(TEXT("roadside_gate_"), Set->Gates);
 	UE_LOG(LogGlpWorldSound, Log, TEXT("the world's recordings read in %.0f ms"), (FPlatformTime::Seconds() - From) * 1000.0);
 	return Set;
 }

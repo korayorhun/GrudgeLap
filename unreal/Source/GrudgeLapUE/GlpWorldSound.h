@@ -153,6 +153,8 @@ public:
 		GlpSound::FTake Idles[Heavies], Airs[Heavies];
 		// A crash's (GlpCrashSound): the petrol going off, the fire's roar and its crackle, steel over a road and over earth, glass, what lands, steam.
 		GlpSound::FTake Blazes[2], Roar, Crackle, Steel, Earth, Hiss, Panes[3], Screen, Parts[5], Crumbs[8];
+		// What gives way beside the road: a bay of rails, one of wire, a marker post, a letter box, a sawhorse's planks, a gate.
+		GlpSound::FTake Woods[4], Wires[3], Posts[3], Boxes[2], Planks[3], Gates[2];
 	};
 
 private:

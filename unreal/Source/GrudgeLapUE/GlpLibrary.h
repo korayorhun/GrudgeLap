@@ -45,6 +45,10 @@ public:
 	decltype(&glp_train) Train = nullptr;
 	decltype(&glp_cows) Cows = nullptr;
 	decltype(&glp_props) Props = nullptr;
+	decltype(&glp_set_roadside) SetRoadside = nullptr;
+	decltype(&glp_roadside) Roadside = nullptr;
+	decltype(&glp_roadside_hits) RoadsideHits = nullptr;
+	decltype(&glp_place) Place = nullptr;
 	decltype(&glp_best_lap) BestLap = nullptr;
 	decltype(&glp_load_best_lap) LoadBestLap = nullptr;
 	decltype(&glp_engine_create) EngineCreate = nullptr;

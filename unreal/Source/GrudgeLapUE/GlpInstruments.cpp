@@ -60,9 +60,11 @@ namespace
 		const FVector2D Across(-Along.Y, Along.X);
 		// Its tip four units wide: drawn to a point it thinned away to nothing just where it is read.
 		const FVector2D Tail = Centre - Along * 24.f, Tip = Centre + Along * (Radius - 14.f);
-		P.Triangle(Tail + Across * 5.f, Tip + Across * 2.f, Tail - Across * 5.f, FGlpPainter::Srgb(1.f, 0.42f, 0.12f));
-		P.Triangle(Tip + Across * 2.f, Tip - Across * 2.f, Tail - Across * 5.f, FGlpPainter::Srgb(1.f, 0.42f, 0.12f));
-		P.Circle(Centre, 13.f, FGlpPainter::Srgb(0.12f, 0.12f, 0.13f));
+		const FVector2D Needle[] = { Tail + Across * 5.f, Tip + Across * 2.f, Tip - Across * 2.f, Tail - Across * 5.f };
+		P.Convex(Needle, FGlpPainter::Srgb(1.f, 0.42f, 0.12f));
+		// Its cap, paler than the disc: in the disc's own tone it was not to be seen, and the needle's tail lay beyond a gap as a crumb of its own.
+		P.Circle(Centre, 15.f, FGlpPainter::Srgb(0.46f, 0.46f, 0.47f));
+		P.Circle(Centre, 12.5f, FGlpPainter::Srgb(0.27f, 0.27f, 0.28f));
 	}
 
 	void Readout(const FGlpPainter& P, const FVector2D& Centre, const FString& Text, float Size)
@@ -161,6 +163,11 @@ void UGlpInstruments::Paint(const FGlpPainter& P, bool bOver) const
 	{
 		P.Rect(474.f, 120.f, 76.f, 76.f, FGlpPainter::Srgb(0.01f, 0.03f, 0.02f));
 		P.Frame(474.f, 120.f, 76.f, 76.f, FGlpPainter::Srgb(0.3f, 0.3f, 0.32f), 2.f);
+	}
+	else
+	{
+		// A ground of its own, as the dials have: the yellow figure went under on the road's yellow line.
+		P.Circle(FVector2D(512.f, 154.f), 48.f, FGlpPainter::Srgb(0.f, 0.f, 0.f, 0.42f));
 	}
 	P.Text(Gear, 474.f, 196.f - 14.f, EAlign::Centre, 76.f, bOver ? 84.f : 54.f, FGlpPainter::Srgb(1.f, 0.75f, 0.2f), bOver);
 	const TCHAR* Mode = State.transmission == GLP_AUTOMATIC ? TEXT("AUTO") : State.transmission == GLP_MANUAL_AUTO_CLUTCH ? TEXT("STICK") : TEXT("CLUTCH");
@@ -290,8 +297,9 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 	// What the picture would show, to the fineness the eye could tell: it is drawn again when that changes.
 	const FString Shows = Kind == TEXT("odo") ? FString::Printf(TEXT("%.2f"), Odometer) : Kind == TEXT("trip") ? FString::Printf(TEXT("%.2f"), Away) : Kind == TEXT("gear") ? GearText
 		: Kind == TEXT("speed") ? FString::FromInt(Figures) : FString::Printf(TEXT("%s %s %.1f"), *GearText, *Clock, Odometer);
-	// A digital speedometer holds its figures long enough to be read, as the real ones do.
-	const bool bHeld = Kind == TEXT("speed") && Picture.Since >= 0.0 && ClockRun >= Picture.Since && ClockRun - Picture.Since < 0.2;
+	// A digital speedometer holds its figures long enough to be read, as the real ones do. At 0.2 s two of them stood on top of each other for half of the time: the upscaler, which is not
+	// told that a picture on a surface has changed, takes some frames to let go of the old one.
+	const bool bHeld = Kind == TEXT("speed") && Picture.Since >= 0.0 && ClockRun >= Picture.Since && ClockRun - Picture.Since < 0.4;
 	if (Shows == Picture.Shown || !Picture.Target || bHeld)
 	{
 		return;
@@ -323,7 +331,9 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 		}
 		else if (Kind == TEXT("speed"))
 		{
-			P.Text(FString::FromInt(Figures), 0.f, H * 0.76f, FGlpPainter::EAlign::Centre, W, H * 0.72f, Ink);
+			// "large": as high as the quad allows, the McLaren's, whose real display has nothing larger in its middle.
+			const bool bLarge = Colour == TEXT("large");
+			P.Text(FString::FromInt(Figures), 0.f, H * (bLarge ? 0.87f : 0.76f), FGlpPainter::EAlign::Centre, W, H * (bLarge ? 1.04f : 0.72f), Ink);
 		}
 		else
 		{

@@ -19,6 +19,12 @@ struct FGlpCrashHeard
 		Slam,      // the body comes down on the ground
 		Part,      // a bumper, a lid, a mirror lands
 		Crumb,     // a piece of glass lands
+		Wood,      // a fence's bay of rails bursts (FGlpRoadside, as all of these)
+		Wire,      // posts snap off and the wire between them whips free
+		Post,      // a marker post is slapped flat
+		Box,       // a letter box goes off its post
+		Planks,    // a sawhorse flies apart
+		Gate,      // a gate is thrown off its hinges
 	};
 	struct FOnce
 	{
@@ -101,6 +107,7 @@ private:
 	FVector3f RailAt = FVector3f::ZeroVector;
 	float SinceCrumb = 1.f;
 	int32 LastBlaze = INDEX_NONE, LastPane = INDEX_NONE, LastCrumb = INDEX_NONE, LastPart = INDEX_NONE;
+	int32 LastWood = INDEX_NONE, LastWire = INDEX_NONE, LastPost = INDEX_NONE, LastBox = INDEX_NONE, LastPlanks = INDEX_NONE, LastGate = INDEX_NONE;
 	bool bAwake = false;
 	FGlpCrashHeard Told;
 	int32 Started = 0;            // of what sounds once, since the game began

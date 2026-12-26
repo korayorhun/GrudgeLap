@@ -985,7 +985,10 @@ def make(key):
     done.material("C_DriverSuit", "cloth_a", look["suit"], fuzz=0.45, bump=1.0)
     done.material("C_DriverBand", "lining_cloth", look["band"], fuzz=0.35)
     done.material("C_DriverKnit", "lining_cloth", np.maximum(np.asarray(look["suit"]) * 0.8, 0.030), fuzz=0.5)
-    done.material("C_DriverGlove", "leather_seat", look["leather"], rough=1.0, bump=2.0, specular=0.40)
+    # Black leather stays near black in the sun, with small glints on its creases: as shiny as the brown pair it stood there silver grey, twice as light as the black lid beside it. Its body keeps to
+    # itself what a dull skin's does (cabin_lib.py, DULL), but it mirrors a little more sharply, or the creases go flat.
+    how = {"rough": 1.1, "specular": 0.22, "lean": 0.65, "sheen": 0.2} if max(look["leather"]) < lib.DARK else {"rough": 1.0, "specular": 0.40}
+    done.material("C_DriverGlove", "leather_seat", look["leather"], bump=2.0, **how)
     done.material("C_DriverThread", "thread", look["thread"])
     done.material("C_DriverSewing", "thread", np.asarray(look["suit"]) * 1.7 + 0.008)
     done.material("C_DriverStud", "metal_satin", 0.30)

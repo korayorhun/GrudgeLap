@@ -1,6 +1,6 @@
 """Where the shoulder's real stones lie: gravel patches along the strip, single stones on the asphalt's rim, rocks on the outer verge.
 Usage: python road_place.py
-Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz and Terrain/heights.npz; writes into Import/World/Road:
+Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz, Terrain/heights.npz and Road/shaped.npz (road_edge.py); writes into Import/World/Road:
   place_<mesh>.f32     rows of 9 floats as scatter.py's: x east, height, z south, yaw (degrees), scale, normal x, normal z, tint 0..1, variant 0..1; metres
   placements.json      for every mesh its .glb, its table, how far it is drawn (metres) and whether it throws the sun's shadow
 Nothing lies on bridges, ramps and the loop, nor on another road's asphalt where two part. What stands higher than a hand keeps eight metres from the asphalt:
@@ -37,17 +37,17 @@ def main():
     stony = [np.clip(1.0 + 0.55 * noise1(rng, metres_of_road, 9.0, 3), 0.25, 2.2) for _ in (0, 1)]
     tables = {}
 
-    def spots(per_metre, distance, side_factor=True):
-        """Points along both sides: frame, metres on, side, metres out from the asphalt's edge."""
+    def spots(per_metre, distance, side_factor=True, share=None, dice=rng):
+        """Points along both sides: frame, metres on, side, metres out from the asphalt's edge. share: a factor for every metre of the left side and of the right one."""
         got = []
         for k, side in enumerate((-1.0, 1.0)):
-            rate = per_metre * (stony[k] if side_factor else 1.0)
-            count = rng.poisson(rate, metres_of_road)
+            rate = per_metre * (stony[k] if side_factor else 1.0) * (1.0 if share is None else share[k])
+            count = dice.poisson(rate, metres_of_road)
             i = np.repeat(np.arange(metres_of_road), count)
-            got.append((i, rng.random(len(i)), np.full(len(i), side), distance(len(i))))
+            got.append((i, dice.random(len(i)), np.full(len(i), side), distance(len(i))))
         return [np.concatenate(a) for a in zip(*got)]
 
-    def put(meshes, where, scale, sink=0.0, on_strip=True, clear=0.03):
+    def put(meshes, where, scale, sink=0.0, on_strip=True, clear=0.03, dice=rng):
         i, on, side, d = where
         f = frames[i]
         p, t, n, r = f[:, 1:4], f[:, 4:7], f[:, 7:10], f[:, 10:13]
@@ -60,10 +60,15 @@ def main():
         if not on_strip:
             gz, gx = (look(g, x, z) for g in np.gradient(drawn))
             y, normal = np.where(d < STRIP, np.maximum(y, soil), soil), np.stack([-gx, np.ones_like(gx), -gz], 1)
-        free = look(road, x, z) > np.where(d < 0, d - 0.25, np.minimum(clear, d - 0.02))     # not on the other road where two part
+        # Not on the other road where two part. The plan measures on the level: beside a banked road the edge lies nearer to the middle there than the road is wide.
+        own_way = (f[:, 14] + d) * np.hypot(r[:, 0], r[:, 2]) - f[:, 14]
+        free = look(road, x, z) > np.where(d < 0, own_way - 0.25, np.minimum(clear, own_way - 0.02) if clear < 1.0 else clear)
         keep = inside & free
         size = np.broadcast_to(scale, x.shape)
-        rows = np.stack([x, y - np.broadcast_to(sink, x.shape), z, rng.uniform(0, 360, len(x)), size, normal[:, 0] / normal[:, 1], normal[:, 2] / normal[:, 1], rng.random(len(x)), rng.random(len(x))], 1)[keep].astype(np.float32)
+        rows = np.stack([x, y - np.broadcast_to(sink, x.shape), z, dice.uniform(0, 360, len(x)), size, normal[:, 0] / normal[:, 1], normal[:, 2] / normal[:, 1], dice.random(len(x)), dice.random(len(x))], 1)[keep].astype(np.float32)
+        add(meshes, rows)
+
+    def add(meshes, rows):
         pick = np.minimum((rows[:, 8] * len(meshes)).astype(int), len(meshes) - 1)
         for k, name in enumerate(meshes):
             tables[name] = np.concatenate([tables[name], rows[pick == k]]) if name in tables else rows[pick == k]
@@ -101,6 +106,68 @@ def main():
     put([f"stone_{a}_l" for a in "abcdef"], where, rng.uniform(0.55, 0.95, len(where[0])), 0.002)
     where = spots(0.8, lambda n: rng.uniform(0.30, 0.80, n))
     put(patches, where, rng.uniform(0.75, 1.15, len(where[0])), rng.uniform(-0.012, -0.009, len(where[0])))
+
+    # The banked bend's slopes stand before the driver like a cut bank: gravel in their rills, stones that have come to rest on them, more of them at the foot, which on the bend's outer side is
+    # the asphalt's edge. No rock here is larger than a fist, for a wheel can reach all of it and the simulation knows none of them. All of this has numbers of its own.
+    own = np.random.default_rng(2695)
+    lean = np.hypot(frames[:, 7], frames[:, 9]) / frames[:, 8]
+    steep = smoothstep(0.12, 0.40, lean)
+    # The side whose outward way (r times the side) goes down with the normal's lean is the bend's inner one.
+    down = np.sign((frames[:, 7] * frames[:, 10] + frames[:, 9] * frames[:, 12]))
+    inner, outer = ([steep * (down * side == way) for side in (-1.0, 1.0)] for way in (1.0, -1.0))
+    both, rocks, big = [steep, steep], [f"rock_{k}" for k in (1, 2, 4, 5)], [f"stone_{a}_l" for a in "abcdef"]
+
+    def slope(meshes, per_metre, share, distance, low, high, sink=0.0):
+        where = spots(per_metre, distance, share=share, dice=own)
+        put(meshes, where, own.uniform(low, high, len(where[0])), sink, on_strip=False, dice=own)
+    slope(patches, 1.2, both, lambda n: np.clip(own.normal(1.7, 0.6, n), 0.6, 2.9), 0.7, 1.1, 0.004)
+    slope(patches, 0.8, inner, lambda n: np.clip(own.normal(3.2, 0.45, n), 2.3, 4.4), 0.7, 1.1, 0.006)
+    slope(patches, 0.5, outer, lambda n: own.uniform(2.4, 4.0, n), 0.7, 1.1, 0.006)
+    slope(big, 2.2, both, lambda n: own.uniform(0.5, 3.6, n), 0.8, 1.9, 0.003)
+    slope(big, 2.4, inner, lambda n: np.clip(own.normal(3.1, 0.4, n), 2.0, 4.4), 0.9, 2.1, 0.004)
+    slope(big, 2.0, outer, lambda n: 0.10 + np.minimum(own.exponential(0.20, n), 0.8), 0.6, 1.3, 0.002)
+    slope(rocks, 0.26, both, lambda n: own.uniform(1.0, 3.6, n), 0.30, 0.55, 0.010)
+    slope(rocks, 0.45, inner, lambda n: np.clip(own.normal(3.2, 0.45, n), 2.2, 4.6), 0.34, 0.61, 0.012)
+    slope(rocks, 0.12, outer, lambda n: own.uniform(0.30, 0.9, n), 0.28, 0.46, 0.006)
+
+    # Where the strips end in fans (beside the loop's ramps, before the drawbridge) gravel lies on them, and single stones have rolled on ahead.
+    shaped = np.load(os.path.join(OUT, "shaped.npz"))
+    points, normals, place = (shaped[k].astype(np.float64) for k in ("points", "normals", "place"))
+    fan = shaped["kind"] == list(shaped["kinds"]).index("fan")
+    for part in np.unique(shaped["part"][fan]):
+        mine = np.flatnonzero(shaped["part"] == part)
+        columns = np.flatnonzero(np.abs(place[mine, 1] - place[mine[0], 1]) > 1e-3)[0]             # the fan is a grid: a row across the strip, then the next one further on
+        start = points[mine[1]]                                                                  # at the asphalt's edge
+        ahead, aside = ((points[mine[k]] - points[mine[0]]) * (1, 0, 1) for k in (columns, columns - 1))
+        ahead, aside = ahead / np.linalg.norm(ahead), aside / np.linalg.norm(aside)
+        for meshes, count, reach, low, high in ((patches, 5, 1.3, 0.55, 0.95), (big, 34, 3.4, 0.6, 1.5), (small[:3] + [f"stone_{a}_m" for a in "abcdef"], 60, 2.6, 0.7, 1.4), (rocks, 3, 3.0, 0.35, 0.6)):
+            far, wide = reach * own.random(count) ** 1.6 + 0.1, own.uniform(0.45, STRIP + 0.3, count)
+            q = start + ahead * far[:, None] + aside * wide[:, None]
+            soil = look(drawn, q[:, 0], q[:, 2])
+            add(meshes, np.stack([q[:, 0], soil, q[:, 2], own.uniform(0, 360, count), own.uniform(low, high, count), 0.0 * far, 0.0 * far, own.random(count), own.random(count)], 1).astype(np.float32))
+
+    # What lies on ground that road_edge.py has shaped lies on its rills and fans: small things on the very spot, a patch a metre wide on the mean of what is under it and a little
+    # into it, so that its stones show in the hollows and not as a sheet over them.
+    from scipy.spatial import cKDTree
+    firm = np.flatnonzero((place[:, 0] * STRIP > 0.06) & (points[:, 1] > look(drawn, points[:, 0], points[:, 2]) - 0.02))
+    points, normals = points[firm], normals[firm]
+    tree = cKDTree(points[:, [0, 2]])
+    seated = 0
+    for name, rows in tables.items():
+        gap, nearest = tree.query(rows[:, [0, 2]].astype(np.float64), distance_upper_bound=0.13)
+        for i in np.flatnonzero(np.isfinite(gap)):
+            at, up = points[nearest[i]], normals[nearest[i]]
+            if name.startswith("gravel"):
+                under = tree.query_ball_point(rows[i, [0, 2]].astype(np.float64), 0.32 * float(rows[i, 4]))
+                up = normals[under].mean(0) if under else up
+                rest = points[under] - rows[i, [0, 1, 2]] if under else at[None] - rows[i, [0, 1, 2]]
+                height = np.quantile(rest[:, 1] + (rest[:, 0] * up[0] + rest[:, 2] * up[2]) / up[1], 0.40)
+                rows[i, 1] += height
+            else:
+                rows[i, 1] = at[1] - ((rows[i, 0] - at[0]) * up[0] + (rows[i, 2] - at[2]) * up[2]) / up[1] - 0.004
+            rows[i, 5], rows[i, 6] = up[0] / up[1], up[2] / up[1]
+            seated += 1
+    print(f"  {seated} set on the shaped ground of road_edge.py")
 
     how = {"gravel": (70, True), "stone_s": (22, False), "stone_m": (40, True), "stone_l": (60, True), "rock": (220, True)}
     entries, triangles = {}, 0

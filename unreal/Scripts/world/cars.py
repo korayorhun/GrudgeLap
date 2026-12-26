@@ -29,9 +29,14 @@ Specular = lerp(Shine, 0.18, saturate(Fuzz)) * lerp(0.35, 1.0, Vertex.a);
 // A sun a few degrees up lies along lids and pillars. There the engine's lobe rises to its full height for all but the smallest Specular (F_Schlick: 50 x F0 at the grazing end), a rough skin throws it
 // back as one broad sheet, and black plastic was brass, twice as light as the road (0.93). Glass as raked as a windscreen lets half of such a sun in, and a real grain stands in its own shadow: a fifth
 // is left, a glare near the pane, under the light of the road beside it. The view's own sun and the road's own measure of it (road_shaders.py): by day, by moonlight and under a deck nothing changes.
-Specular *= lerp(1.0, 0.2, 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z)));
+float low = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
+Specular *= lerp(1.0, 0.2, low);
+// What is left of such a sun is three times as red as blue, and the film's curve, which treats each colour by itself, doubles that difference near black: rubber and black plastic came out as brass and
+// varnished wood, where a photograph has a dark warm grey. A neutral black gives its body's light back that much cooler, at the same brightness, and leans like a dull skin if it did not already.
+float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b));
+float black = low * (1.0 - smoothstep(0.06, 0.12, most)) * (1.0 - smoothstep(0.15, 0.35, 1.0 - least / max(most, 0.0001)));
 // Lean: little light comes out of a black skin's body, most of what one sees of it lies on its grain (CABIN_FILL_HLSL). With all of its colour in the body it stood in the sun like clay (0.93).
-Body = c * (1.0 - Lean);
+Body = c * (1.0 - max(Lean, 0.45 * black)) * lerp(float3(1.0, 1.0, 1.0), float3(0.80, 1.05, 1.62), black);
 return c;"""
 
 
@@ -167,6 +172,7 @@ def again(key, car, master):
             if isinstance(look, unreal.MaterialInstanceConstant) and look.get_name().startswith("MI_C_"):
                 worn[look.get_name().removeprefix("MI_")] = look
     if worn and os.path.exists(path):
+        soften_faces(worn, path)
         package = next(iter(worn.values())).get_path_name().removeprefix(f"{ue.GAME}/").split("/Materials/")[0]
         if changed := surfaces(package, path, master, worn):
             log(f"cars: {key} stays, {len(changed)} surface(s) with other numbers: {', '.join(sorted(changed))}")
@@ -344,6 +350,22 @@ def fine_normals(car):
     return len(done)
 
 
+def soften_faces(looks, path):
+    """The drawn faces (dials, radios, screens: one metre to the sheet) from slightly blurred smaller copies, as the number plates have them. From plain ones the fine strokes come and go with the
+    upscaler's jitter, and on the move, where it never settles, small print crumbled: double strokes, an 0 like a D. Worked out on the sheets themselves: half the unrest, a tenth less sharp."""
+    soft = unreal.TextureMipGenSettings.TMGS_BLUR1
+    table = json.load(open(os.path.join(CABIN, "surfaces.json"), encoding="utf-8"))
+    drawn = {e.get("name", "") for e in ue.glb_names(path)[1].get("materials", []) if table.get(e.get("extras", {}).get("surface"), {}).get("metres") == 1.0 and table[e["extras"]["surface"]].get("base")}
+    changed = 0
+    for name in drawn & set(looks):
+        picture = mel.get_material_instance_texture_parameter_value(looks[name], "Base")
+        if picture is not None and picture.get_editor_property("mip_gen_settings") != soft:
+            picture.set_editor_property("mip_gen_settings", soft)
+            eal.save_loaded_asset(picture, False)
+            changed += 1
+    return changed
+
+
 def soften_plates(car):
     """The number plate stands in the middle of the chase picture, its strokes there a pixel or two wide: from plain mip levels the letters come and go with every frame, from slightly blurred
     ones they hold still. It stays whole in the card's memory: streamed, the Testarossa's was drawn from the smallest level, a grey smear beside the sharp ones of the other cars (0.94)."""
@@ -382,7 +404,7 @@ def mirrors():
     record, pictures = os.path.join(CABIN, "mirrors.json"), [os.path.join(CABIN, "Textures", f"mirror_{name}.png") for name in ("own", "flank")]
     if not all(os.path.exists(path) for path in (record, *pictures)):
         return
-    recipe = "|".join([*(stale.stamp(path) for path in pictures), str(zlib.crc32("".join((scene.MIRROR_HLSL, scene.MIRROR_LAND_HLSL, scene.MIRROR_OWN_HLSL, scene.MIRROR_FLANK_HLSL, scene.MIRROR_GLASS_HLSL)).encode()))])
+    recipe = "|".join([*(stale.stamp(path) for path in pictures), str(zlib.crc32("".join((scene.MIRROR_HLSL, scene.MIRROR_SOFT_HLSL, scene.MIRROR_LAND_HLSL, scene.MIRROR_OWN_HLSL, scene.MIRROR_FLANK_HLSL, scene.MIRROR_GLASS_HLSL)).encode()))])
     path = "/Game/GrudgeLap/Materials/M_MirrorView"
     if not eal.does_asset_exist(path) or eal.get_metadata_tag(eal.load_asset(path), "GlpMirrors") != recipe:
         glass = scene.mirror_view_material(*(ue.texture("Cabin", f"T_mirror_{name}", file, kind) for name, file, kind in zip(("own", "flank"), pictures, ("colour", "linear"))))
@@ -460,6 +482,7 @@ def cars():
         stale.save(record)
         ready(car, copies)
         soften_plates(car)
+        soften_faces(looks, path)
         settle_spares(package, master)
         log(f"cars: {key} as {label} ({tag}), {parts} cabin part(s), {dressed} surface(s) of {len(looks)}, dials: {', '.join(dials) or 'none'}, arms: {held}, {fine} glass mesh(es) with fine normals")
     mirrors()

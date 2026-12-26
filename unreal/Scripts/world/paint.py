@@ -1,4 +1,4 @@
-"""The cars' outsides in a level that stands (dress.py's step paint): build_scene.py's three paint materials made again in place, every car's own paint after its table,
+"""The cars' outsides in a level that stands (dress.py's step paint): build_scene.py's three paint materials and its lamp lens made again in place, every car's own paint and lamps after its table,
 and one material for what a model gives one flat value (trim, rubber, rims, discs), which brings the road's film and dust and a tyre's own black."""
 import os
 import re
@@ -19,15 +19,23 @@ film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
 float low = Turns > 0.5 ? 0.62 : saturate(1.0 - (Local.z + 45.0) / 42.0);
 float lies = saturate(Dust * (low * low * (0.65 + 0.35 * film.x) + 0.03 * film.x + (0.05 + 0.4 * low) * film.y));
 lies *= 1.0 - 0.80 * Wet;
+// With the sun low, upright black plastic stands square to it while the road beside it takes it at a slant, ten times weaker: the chin, the grille and the sills were lighter than the asphalt, tan like
+// clay with the dust that lies on them. In life the grain's own shadows and the thin film keep them black. The measure of a low sun is the road's (road_shaders.py); metal and what is wet stay.
+float low_sun = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
+float3 own = Colour.rgb * Vertex;
+float black = low_sun * (1.0 - Metal) * (1.0 - Wet) * (1.0 - smoothstep(0.05, 0.11, max(own.r, max(own.g, own.b))));
+lies *= 1.0 - 0.60 * black;
+own *= 1.0 - 0.45 * black;
+// And cooler: what is left of such a sun is three times as red as blue, and the film's curve doubles that near black, so that grey plastic was brass (cars.py, CABIN_HLSL). A colour of its own stays.
+own *= lerp(float3(1.0, 1.0, 1.0), float3(0.80, 1.05, 1.62), black * (1.0 - smoothstep(0.15, 0.35, 1.0 - min(own.r, min(own.g, own.b)) / max(max(own.r, max(own.g, own.b)), 0.0001))));
 Metallic = Metal * (1.0 - lies);
 Roughness = clamp(lerp(Rough * lerp(0.84, 1.18, film.x), 0.88, lies), 0.05, 1.0);
 // With the sun low ahead of the car rough black sent it back at the eye behind as strongly as a smooth plastic does, up to five times the light of the road beside it, and stood there cream white: its
-// grain shades itself in light so flat. The measure of a low sun is the road's (road_shaders.py); by day, on smooth plastic, on metal and in the rain everything mirrors as ever.
-float low_sun = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z));
+// grain shades itself in light so flat. By day, on smooth plastic, on metal and in the rain everything mirrors as ever.
 Specular = 0.5 * lerp(1.0, 0.12, low_sun * smoothstep(0.45, 0.70, Rough) * (1.0 - Metal) * (1.0 - Wet));
 // Under rain plastic and rubber drink the light and shine.
 Roughness = lerp(Roughness, min(Roughness, 0.24 + 0.10 * film.x), 0.9 * Wet);
-return lerp(Colour.rgb * Vertex, float3(0.17, 0.155, 0.135), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
+return lerp(own, float3(0.17, 0.155, 0.135), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
 
 TYRE_HLSL = """// A tyre with pictures of its own (car_outside.py's CarTyre, the McLaren's tire-low). With the sun low it hardly mirrors (TRIM_HLSL); by day it does as any plastic, for in the car's shade that is half of the
 // light it has, and without it the tyre was a black hole. Wet it is darker and shines.
@@ -35,7 +43,8 @@ float low_sun = 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDir
 Roughness = lerp(Orm.g, min(Orm.g, 0.34), 0.9 * Wet);
 Specular = lerp(0.5, 0.08, low_sun * (1.0 - Wet));
 Occlusion = Orm.r;
-return Base * lerp(1.0, 0.75, Wet);"""
+// Cooler and a fifth darker under such a sun, as every black (TRIM_HLSL): a parked car's tyres at sunrise looked like wooden barrels.
+return Base * lerp(1.0, 0.75, Wet) * lerp(float3(1.0, 1.0, 1.0), 0.80 * float3(0.80, 1.05, 1.62), low_sun);"""
 
 TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
 # Finishes a model has wrong, by the car's stem and the start of the material's name: colour, metallic, roughness, dust. The McLaren's tail and the BRZ's lower bumper are satin black, which
@@ -43,7 +52,10 @@ TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
 # A material named here is dressed even if it has a picture (the McLaren's is one even grey).
 FINISH = {("v8", "plastic_black"): ((0.020, 0.020, 0.022), 0.0, 0.36, 0.20), ("v8", "McLaren_black"): ((0.020, 0.020, 0.022), 0.0, 0.36, 0.20),
           ("brz", "black_car_material"): ((0.022, 0.022, 0.024), 0.0, 0.42, 0.20),
-          ("brz", "metal"): ((1.25, 1.25, 1.30), 1.0, 0.34, 0.18)}       # its rims, black holes in the wheels until 0.92; times the 0.36 that their mesh has as its vertex colour
+          ("brz", "metal"): ((1.25, 1.25, 1.30), 1.0, 0.34, 0.18),       # its rims, black holes in the wheels until 0.92; times the 0.36 that their mesh has as its vertex colour
+          # The Testarossa's chin, grilles, louvres and sills: at the model's 0.035 the louvres before the engine were mid-grey wires in the sun. And its silencer, which shone through them like chain
+          # mail: a rusty thing in the dark behind black slats (the plates behind the brake discs have the same name and go dark with it).
+          ("flat12", "black_blactec"): ((0.016, 0.016, 0.017), 0.0, 0.80, 0.12), ("flat12", "metel"): ((0.030, 0.026, 0.023), 0.0, 0.85, 0.30)}
 
 
 def finish_of(car, material):
@@ -152,10 +164,28 @@ def trims():
     log(f"paint: {dressed} flat trims in {len(made)} looks, {tyres} of them tyres; {new} tyres with pictures of their own")
 
 
+def lamps():
+    """The lamps' lenses: their material as build_scene.py has it now, and on every car's lens how red its glass is (scene.LENS_FULL)."""
+    scene.brake_lamp_material()
+    lenses = 0
+    for data in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path("/Game", recursive=True):
+        name = str(data.asset_name)
+        if not name.startswith("MI_Brake_"):
+            continue
+        instance = data.get_asset()
+        label = name[len("MI_Brake_"):].rsplit("_", 1)[0]
+        mel.set_material_instance_scalar_parameter_value(instance, "Full", scene.LENS_FULL.get(scene.car_stem(label), 0.30))
+        mel.update_material_instance(instance)
+        eal.save_loaded_asset(instance, False)
+        lenses += 1
+    log(f"paint: {lenses} lamp lenses")
+
+
 def paint():
     scene.paint_material()
     scene.paint_solid_material()
     scene.paint_textured_material()
+    lamps()
     real = left = 0
     for data in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path("/Game", recursive=True):
         name = str(data.asset_name)

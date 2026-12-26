@@ -201,6 +201,11 @@ private:
 	TArray<FTransform> WheelRest;
 	TArray<FTransform> SpinnerRest;
 	FTransform SteeringRest;
+	/** The steering wheel's angle as it is shown, radians, clockwise for the driver; what it was a frame ago; the time of that and how long the frame took (s). */
+	float WheelShown = 0.f;
+	float WheelBefore = 0.f;
+	double WheelTime = -1.0;
+	float WheelPassed = 0.f;
 	FTransform DialsRest;
 	struct FNeedle
 	{

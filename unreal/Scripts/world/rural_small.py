@@ -58,7 +58,10 @@ def mailbox(seed, colour, number, flag=0, ajar=0.0, dent=0.012, share=0.05, scal
         o = np.array([rng.choice([-1, 1]) * w, rng.uniform(0.3, 0.9) * h, rng.uniform(-0.8, 0.8) * half])
         d = np.exp(-((p - o) ** 2).sum(1) / (0.055 * scale) ** 2)
         p = p - np.stack([np.sign(o[0]) * d * dent * rng.uniform(0.5, 1.6), 0.3 * d * dent, 0 * d], 1)
-    loft(m, PAINT, p.reshape(sec.shape), paint(p).reshape(len(zs), len(ring), 3), caps=False, hard=(0, len(arch) - 1), flip=True, tag="box")
+    loft(m, PAINT, p.reshape(sec.shape), paint(p).reshape(len(zs), len(ring), 3), caps=False, hard=(0, len(arch) - 1), tag="box")
+    if ajar:                                               # the sheet's other side, seen through the open door
+        q = (p - (0, h / 2, 0)) * (1 - 0.0005 / w, 1 - 0.0010 / h, 1) + (0, h / 2, 0)
+        loft(m, PAINT, q.reshape(sec.shape), 0.7 * paint(p).reshape(len(zs), len(ring), 3), caps=False, hard=(0, len(arch) - 1), flip=True, tag="box")
     face = lambda k: np.stack([ring[:, 0] * k, (ring[:, 1] - h / 2) * k + h / 2], 1)
     n = len(m.blocks)
     extrude(m, PAINT, face(0.995), 0, 0.004, frame=FRONT(-1), at=(0, 0, -half + 0.006), bevel=0.002, step=0.02, inner=0.018, tag="box")
@@ -134,25 +137,25 @@ def mail(name, seed, kind):
         a = np.linspace(0, TAU, 25)
         for r, inward in ((0.060, False), (0.0575, True)):
             sec = np.stack([np.stack([0.135 + r * np.cos(a), 0.900 + r * 0.92 * np.sin(a), np.full(25, z)], 1) for z in np.linspace(-0.23, 0.23, 14)])
-            loft(m, PAINT, sec, (0.10, 0.17, 0.27) if not inward else (0.03, 0.05, 0.08), close=False, caps=False, flip=not inward, tag="tube")
+            loft(m, PAINT, sec, (0.10, 0.17, 0.27) if not inward else (0.03, 0.05, 0.08), close=False, caps=False, flip=inward, tag="tube")
         for z in (-0.23, 0.23):
             tube(m, PAINT, np.stack([0.135 + 0.0588 * np.cos(a), 0.900 + 0.0541 * np.sin(a), np.full(25, z)], 1), 0.0022, 5, (0.10, 0.17, 0.27), up=(0, 0, 1), caps=False, tag="tube")
         extrude(m, PAINT, np.stack([0.057 * np.cos(a[:-1]), 0.053 * np.sin(a[:-1])], 1), 0, 0.002, frame=FRONT(1), at=(0.135, 0.900, -0.20), bevel=0.0, c=(0.03, 0.05, 0.08), step=0.02, tag="tube")
         box(m, RUST, (0.10, 0.028, 0.004), (0.055, 0.945, -0.05), 0.001, (0.8, 0.7, 0.6), tag="tube")
     settle_dust(m, seed, 0.35, 0.30)
     # A little heap of earth at the foot.
-    collar(m, rng, 0.0 if kind != 2 else None, 0.10 if kind != 3 else 0.20)
+    collar(m, rng, 0.0 if kind != 2 else None, 0.10 if kind != 3 else 0.20, z=-0.20 if kind == 1 else 0.0)
     m.bake_ao(cell=0.012, reach=0.25, strength=0.7, floor=0.3)
     write_glb(os.path.join(OUT, name + ".glb"), m)
 
 
-def collar(m, rng, x, r, wide=0.20, high=0.035):
+def collar(m, rng, x, r, wide=0.20, high=0.035, z=0.0):
     """Earth heaped where a post goes in."""
     for cx in ((x,) if x is not None else (-0.42, 0.46)):
         a, t = np.linspace(0, TAU, 25), np.linspace(0, 1, 7)
         A, T = np.meshgrid(a, t, indexing="ij")
         q = r * 0.45 + (r * 0.55 + wide) * T
-        p = np.stack([cx + q * np.cos(A), high * (1 - T) ** 1.6 - 0.018 * T, q * np.sin(A)], -1).reshape(-1, 3)
+        p = np.stack([cx + q * np.cos(A), high * (1 - T) ** 1.6 - 0.018 * T, z + q * np.sin(A)], -1).reshape(-1, 3)
         p[:, 1] += 0.010 * noise(p, (14, 1, 14), int(rng.integers(999)), 3) * (1 - T.ravel())
         f = grid_faces(25, 7)
         n = normals_of(p, f)

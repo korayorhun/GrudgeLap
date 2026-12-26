@@ -1,8 +1,10 @@
 """The black edge of a car's windows (0.93), for prepare_model_car.py: the band printed on the glass, or on the older cars the rubber round it.
 
 Most of the models end their glass at the paint, and from behind, where every chase picture looks, the rear window was a hole cut into coloured card. Here a window gets a ring along the edge
-that one sees: where the paint, a frame or the glass's own end stops the light. The ring lies half a millimetre over the glass and follows it, with the glass's own smooth normals (car_panes.py),
-so that what the pane mirrors runs on over it as over a print; seen from the seat it is black too. It goes into the glass's mesh: what breaks the pane takes its print along (crash_prepare.py).
+that one sees: where the paint, a frame or the glass's own end stops the light. A print lies half a millimetre under the glass, as in life, and mirrors nothing itself: the pane over it does, so what
+the pane mirrors runs on over the band without a step (over the glass, with a mirror of its own, it stood there two to six times as bright as the pane, and in blotches: the steps of its normals in the
+picture's buffers). Where it laps over the paint it lies over that; a rubber lies over the glass, and so does the 458's rear print, with a mirror of its own (on_top). From the seat it is black too. It goes
+into the glass's mesh: what breaks the pane takes its print along (crash_prepare.py).
 
 rings(key, ...) makes them after BANDS; needs scipy, which Blender's Python has not: prepare_model_car.py loads this module in main()."""
 import math
@@ -12,7 +14,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
 CELL = 0.002          # metres: the maps in which a window is measured
-LIFT = 0.0005         # the ring over the glass
+LIFT = 0.0005         # the ring over the glass, a print under it
 STEP = 0.012          # between two corners along the ring
 EVEN = 0.022          # the inner edge evened along its way: a printed edge has no kinks, and its corners are round
 OVERHANG = 0.030      # what stands farther than this over the glass (a spoiler) does not end the window
@@ -20,15 +22,16 @@ ARMS = 0.026          # half the width of what may lie across a window without e
 
 # The windows that lack it, by the end or side they look to. wide: the band's width; sides: its width at the two upright sides, where that is another; rubber: a seal (dull, rounded) in place of a
 # print; lap: how far it lies out over the paint, where glass and paint cut through each other at a flat angle and their line is a saw; bar: how long the upper edge runs straight at least (under a
-# spoiler, whose hollows would end the window higher in its middle).
+# spoiler, whose hollows would end the window higher in its middle); on_top: the print lies over the glass and mirrors by itself: under the 458's rear pane it showed the pane's own mirror of the plates
+# beside it, black and in teeth, which the print's rougher one keeps soft.
 BANDS = {
     "hothatch": {"rear": dict(wide=0.026, rubber=True), "front": dict(wide=0.018, rubber=True), "side": dict(wide=0.012, rubber=True)},
     "brz": {"rear": dict(wide=0.028, lap=0.008), "front": dict(wide=0.022)},
     "turbohatch": {"rear": dict(wide=0.030, lap=0.008, bar=0.44), "front": dict(wide=0.022)},
-    "458": {"rear": dict(wide=0.028, sides=0.060), "front": dict(wide=0.025)},
+    "458": {"rear": dict(wide=0.028, sides=0.060, on_top=True), "front": dict(wide=0.025)},
     "v8": {"front": dict(wide=0.025)},
 }
-LOOKS = {"print": ((0.0045, 0.0045, 0.0048), 0.07), "rubber": ((0.0140, 0.0138, 0.0135), 0.52)}      # colour (linear), roughness
+LOOKS = {"print": ((0.0045, 0.0045, 0.0048), 0.07), "top": ((0.0045, 0.0045, 0.0048), 0.07), "rubber": ((0.0140, 0.0138, 0.0135), 0.52)}      # colour (linear), roughness
 
 
 def looks_to(middle, way):
@@ -118,7 +121,7 @@ def outline(m, inside, even):
     return line
 
 
-def ring(corners, way, at, solid, wide, sides=None, rubber=False, lap=0.0, bar=0.0, even=0.008):
+def ring(corners, way, at, solid, wide, sides=None, rubber=False, lap=0.0, bar=0.0, on_top=False, even=0.008):
     """The band of one pane: positions, normals, triangles; and how long its edge is. at: the pane's smooth surface (car_panes.surface)."""
     m = Map(corners, way, solid)
     inside = m.seen(bar)
@@ -167,15 +170,21 @@ def ring(corners, way, at, solid, wide, sides=None, rubber=False, lap=0.0, bar=0
         # Over the paint too, as far as it stands no more than that over the glass.
         ground = np.where((m.solid > m.level) & (m.solid < m.level + 0.007), m.solid, m.level)
     flat = np.concatenate(rows)
-    high = m.at(ground, flat) + LIFT
-    # The panes are cut into flat faces: where one's edge stands between two corners of the ring it came through the black. The corners round it rise until none does.
+    # Which corners lie under the glass: a print's, but for those of its outer edge that lie on the paint.
+    under = np.zeros(len(flat), bool) if rubber or on_top else np.r_[(reach < 0.01) if lap else np.ones(count, bool), np.ones(count * (len(rows) - 1), bool)]
+    high = m.at(ground, flat) + np.where(under, -LIFT, LIFT)
+    # The panes are cut into flat faces: where one's edge stands between two corners of the ring it came through the black (or the black through it). The corners round it rise until none does; a print's
+    # sink until no face of the glass lies under them.
     u, v = (q.ravel() for q in np.meshgrid(np.linspace(0, 1, 7), np.linspace(0, 1, 7)))
     w = np.stack([1 - u - v, u, v], 1)[u + v < 1.001]
+    sunk = under[t].all(1)
     for _ in range(4):
-        short = m.at(ground, np.einsum("sk,tkc->tsc", w, flat[t]).reshape(-1, 2)).reshape(len(t), -1) + 0.6 * LIFT - high[t] @ w.T
+        there = m.at(ground, np.einsum("sk,tkc->tsc", w, flat[t]).reshape(-1, 2)).reshape(len(t), -1) - high[t] @ w.T
         rise = np.zeros(len(flat))
-        np.maximum.at(rise, t.ravel(), np.repeat(np.clip(short.max(1), 0, 0.004), 3))
-        high += rise
+        np.maximum.at(rise, t[~sunk].ravel(), np.repeat(np.clip((there + 0.6 * LIFT).max(1), 0, 0.004)[~sunk], 3))
+        sink = np.zeros(len(flat))
+        np.maximum.at(sink, t[sunk].ravel(), np.repeat(np.clip((0.6 * LIFT - there).max(1), 0, 0.004)[sunk], 3))
+        high += np.where(under, -sink, rise)
     raised = np.repeat([0.0, 0.0010, 0.0014, 0.0] if rubber else np.zeros(len(rows)), count)
     points, normals = [], []
     for k, (q, z) in enumerate(zip(rows, np.split(high + raised, len(rows)))):
@@ -210,7 +219,7 @@ def rings(key, panes, solid):
         if found is None:
             continue
         p, n, t, long = found
-        made.setdefault("rubber" if rule.get("rubber") else "print", []).append((p, n, t))
+        made.setdefault("rubber" if rule.get("rubber") else "top" if rule.get("on_top") else "print", []).append((p, n, t))
         said.append(f"{kind} window: {long:.2f} m of black edge, {1000 * rule['wide']:.0f} mm wide{', %.0f at its sides' % (1000 * rule['sides']) if 'sides' in rule else ''}, {len(t)} triangles")
     out = {}
     for look, parts in made.items():

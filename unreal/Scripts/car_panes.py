@@ -16,6 +16,9 @@ TERMS = [(i, j) for i in range(5) for j in range(5 - i)]
 SIDEWAYS = 0.6                     # a pane that looks out to the side by more than this is bent one way only, as rolled glass is: a surface of the fourth degree changed the direction of its bend
                                    # inside the Testarossa's door window, and the straight tubes of a gantry ran through it as snakes
 WHOLE = 0.97                       # unless so much of it does not lie on such a surface: the McLaren's door glass runs on round the corner behind it
+BACK = 0.5                         # a pane that looks back by more than this is bent one way too, and laid on such a surface even where it stands off it by BACK_NEAR and turned from it by BACK_BEND, if
+BACK_NEAR, BACK_WHOLE = 0.050, 0.80   # BACK_WHOLE of it is so near: the Golf's rear window is flat across its middle half in the model and turns 44 degrees at its ends, and clouds in it were drawn out
+BACK_BEND = math.cos(math.radians(55))   # to smoke. Only its normals change.
 
 
 def pieces(positions, triangles):
@@ -83,7 +86,9 @@ def smooth(positions, normals, triangles, panes=None):
             left = np.setdiff1d(left, sheet)
             if size[sheet].sum() < LEAST:
                 continue
-            for degree in (2, 4) if abs(way[0]) > SIDEWAYS else (4,):
+            back_ = way[2] > BACK
+            for degree in (2, 4) if abs(way[0]) > SIDEWAYS or back_ else (4,):
+                near, bend, whole = (BACK_NEAR, BACK_BEND, BACK_WHOLE) if back_ and degree == 2 else (NEAR, BEND, WHOLE)
                 good = sheet
                 for _ in range(5):
                     used, back = np.unique(t[good], return_inverse=True)
@@ -94,11 +99,11 @@ def smooth(positions, normals, triangles, panes=None):
                     at = surface(np.vstack([p[used], between]), np.r_[weight, np.tile(size[good], 4)], way, degree)
                     off, there = at(corner[sheet])
                     flat = np.einsum("ij,ij->i", at(corner[sheet].mean(1))[1], face[sheet])
-                    good = sheet[(np.abs(off) < NEAR).all(1) & (flat > BEND)]
+                    good = sheet[(np.abs(off) < near).all(1) & (flat > bend)]
                     if size[good].sum() < 0.5 * size[sheet].sum():
                         break
                 share = size[good].sum() / size[sheet].sum()
-                if share > WHOLE:
+                if share > whole:
                     break
             if share < 0.5:
                 said.append(f"{size[sheet].sum():.2f} m2 left as it is, only {100 * share:.0f} % of it on one surface")

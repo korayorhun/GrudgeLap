@@ -1,5 +1,6 @@
 #include "GlpCrash.h"
 
+#include "Components/DecalComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -39,6 +40,7 @@ namespace
 	constexpr int32 SparkCount = 420;
 	constexpr int32 ShardCount = 220;
 	constexpr int32 CrumbCount = 420;
+	constexpr int32 SplinterCount = 160;          // of the two together, a fence's
 	constexpr double LowPlant = 22.0;             // cm: shorter than the car's floor is high, nothing needs to be done about it
 	constexpr float TreeTall = 280.f;             // and this one is a tree
 	// Soot is black: what a petrol fire's smoke sends back of the light on it, against the white smoke the sheets are lit as.
@@ -96,6 +98,7 @@ namespace
 		Made->bVisibleInReflectionCaptures = false;
 		Made->bAffectDynamicIndirectLighting = false;
 		Made->bAffectDistanceFieldLighting = false;
+		Made->bReceivesDecals = false;      // what lies on the splinters' decal is not painted over by it
 		Made->SetUsingAbsoluteLocation(true);
 		Made->SetUsingAbsoluteRotation(true);
 		Made->SetUsingAbsoluteScale(true);
@@ -271,6 +274,27 @@ void FGlpCrash::LoadSheets()
 	Light->SetupAttachment(Game->GetRootComponent());
 	Light->RegisterComponent();
 	FireLight.Reset(Light);
+	static const TCHAR* const MarkNames[Marks] = { TEXT("MI_Crash_litter"), TEXT("MI_Crash_spill"), TEXT("MI_Crash_rubber"), TEXT("MI_Crash_rubber"), TEXT("MI_Crash_scored"), TEXT("MI_Crash_scar") };
+	for (int32 i = 0; i < Marks; i++)
+	{
+		UMaterialInterface* Look = Material(MarkNames[i]);
+		if (!Look)
+		{
+			continue;
+		}
+		UDecalComponent* Card = NewObject<UDecalComponent>(Game, *FString::Printf(TEXT("CrashMark%d"), i));
+		Card->SetDecalMaterial(Look);
+		Card->DecalSize = FVector(100.0);      // half its size: the rest is the component's scale, which moves without a new proxy
+		Card->SetFadeScreenSize(0.f);
+		Card->SetSortOrder(i == Litter ? 1 : 0);      // splinters lie on the wet, not under it
+		Card->SetUsingAbsoluteLocation(true);
+		Card->SetUsingAbsoluteRotation(true);
+		Card->SetUsingAbsoluteScale(true);
+		Card->SetVisibility(false);
+		Card->SetupAttachment(Game->GetRootComponent());
+		Card->RegisterComponent();
+		MarkCards[i].Reset(Card);
+	}
 	UE_LOG(LogGlpCrash, Log, TEXT("%d of %d sheets of fire, smoke and dust%s"), Found, static_cast<int32>(Sheets), bSheets ? TEXT("") : TEXT(": this level's crash has none (Scripts/world/crash.py)"));
 }
 
@@ -288,6 +312,7 @@ void FGlpCrash::Begin(glp_session InSession, int32 Car, FGlpCarView* InView, con
 	Replayed = 0;
 	bWrecked = bReplays = bWasReplay = bWasOver = false;
 	Wreck = FWreck();
+	Stopper = FStopper();
 	Nod = 0.0;
 	Gauge = KnockFlash = Dark = LastDamage = 0.f;
 	Stand.Reset();
@@ -334,6 +359,7 @@ void FGlpCrash::Clear(bool bAll)
 	{
 		FireLight->SetVisibility(false);
 	}
+	WipeTraces();
 	if (bSparksShown)
 	{
 		bSparksShown = false;
@@ -380,6 +406,16 @@ void FGlpCrash::FindRows()
 	bRowsKnown = true;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
+		It->ForEachComponent<UStaticMeshComponent>(false, [this](UStaticMeshComponent* Mesh)
+		{
+			// A level slab about as wide as it is long; a piece of the road is long, and the land's tiles lie under the land's own height.
+			const FBox Box = Mesh->Bounds.GetBox();
+			const FVector Size = Box.GetSize();
+			if (Mesh->IsVisible() && !Mesh->IsA<UInstancedStaticMeshComponent>() && Size.Z > 2.0 && Size.Z < 14.0 && Size.GetMin() == Size.Z && FMath::Min(Size.X, Size.Y) > 600.0 && FMath::Max(Size.X, Size.Y) < 1.5 * FMath::Min(Size.X, Size.Y))
+			{
+				Slabs.Add(Box);
+			}
+		});
 		It->ForEachComponent<UInstancedStaticMeshComponent>(false, [this](UInstancedStaticMeshComponent* Rows)
 		{
 			// Scripts/world/dress.py, plants: trees and bushes are Woody's and Conifers', grass and flowers Cover's; the patches that stand in for them far off begin some way from the eye.
@@ -453,7 +489,7 @@ void FGlpCrash::PressPlants()
 	const FBox3f Body = Metal.Body();
 	for (FPlant& Plant : Plants)
 	{
-		if (Plant.bPressed || Plant.Tall > TreeTall)
+		if (Plant.bPressed || Plant.Index < 0 || Plant.Tall > TreeTall)
 		{
 			continue;
 		}
@@ -461,6 +497,11 @@ void FGlpCrash::PressPlants()
 		UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
 		if (!Rows || FMath::Abs(At.X) > Body.Max.X + 10.0 || At.Y < Body.Min.Y + 25.0 || At.Y > Body.Max.Y + 10.0 || FMath::Abs(At.Z) > 200.0)
 		{
+			continue;
+		}
+		if (LayPost && LayPost(Rows, Plant.Index, CarVelocity))
+		{
+			Plant.Index = INDEX_NONE;      // the roadside's from now on, in the replay too
 			continue;
 		}
 		// As low as the car's floor, and spread; in its place, so that the engine need not sort the rows anew.
@@ -472,11 +513,27 @@ void FGlpCrash::PressPlants()
 }
 
 /** How much of what stands at a place the plants keep from an eye: 0 nothing, 1 a bush before it, more for a tree's branches, much for a trunk. */
-double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen) const
+double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen, const TArray<FGlpFence>& Fences) const
 {
 	const FVector2D From(Eye), Way = FVector2D(Seen) - From;
 	const double Long = FMath::Max(Way.SizeSquared(), 1.0);
 	double Sum = 0.0;
+	for (const FGlpFence& Fence : Fences)
+	{
+		const FVector2D To = FVector2D(Fence.From) - From, Along = FVector2D(Fence.To) - FVector2D(Fence.From);
+		if (const double Cross = Way ^ Along; FMath::Abs(Cross) > 1.0)
+		{
+			const double Share = (To ^ Along) / Cross, There = (To ^ Way) / Cross;
+			if (Share > 0.0 && Share < 1.0 && There > -0.05 && There < 1.05 && FMath::Lerp(Eye.Z, Seen.Z, Share) < FMath::Lerp(Fence.From.Z, Fence.To.Z, There) + Fence.Top + 10.0)
+			{
+				Sum += Fence.bRails ? 1.6 : 0.5;
+			}
+		}
+		if (FMath::PointDistToSegment(FVector(From, 0.0), FVector(Fence.From.X, Fence.From.Y, 0.0), FVector(Fence.To.X, Fence.To.Y, 0.0)) < 130.0)
+		{
+			Sum += 2.5;      // the lens among the rails
+		}
+	}
 	for (const FPlant& Plant : Plants)
 	{
 		if (Plant.Tall < 75.f)
@@ -505,6 +562,11 @@ double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen) const
 		if (Plant.Tall > TreeTall)
 		{
 			Sum += Off < 45.0 ? 15.0 : Off < 0.7 * Plant.Wide ? 3.0 * (1.0 - Off / (0.7 * Plant.Wide)) : 0.0;
+			// Its boughs hang down to where cattle browse: one sees in under them only.
+			for (double Part = 0.1; Part < 0.95; Part += 0.2)
+			{
+				Sum += (To - Way * Part).Size() < 0.9 * Plant.Wide && FMath::Lerp(Eye.Z, Seen.Z, Part) > Plant.Foot.Z + 125.0 ? 0.5 : 0.0;
+			}
 		}
 		else if (Off < 0.75 * Plant.Wide)
 		{
@@ -589,6 +651,8 @@ void FGlpCrash::Record(const glp_state& State, float DeltaSeconds)
 		Frame.Velocity = Wreck.Speed;
 		Frame.Speed = static_cast<float>(Wreck.Speed | Wreck.Turn.RotateVector(FVector::ZAxisVector));
 		Settle(Frame.Travel, 1.0 - FMath::Exp((Struck - Clock) / 0.1));
+		// The ground of the blow, not what the simulation's own car, which nobody sees, has skidded on to: the wreck on the asphalt raised a meadow's dust and scraped without sparks.
+		Frame.Soil = Ring[(Next + RingSize - 2) % RingSize].Soil;
 	}
 	Frame.Plain = Frame.Position;
 	Frame.PlainTurn = Frame.Turn;
@@ -669,6 +733,11 @@ double FGlpCrash::BrakeFor(const FVector& Place, const FVector& Speed) const
 		{
 			Free = FMath::Min(Free, FMath::Max(Along - Half - 2.2, 0.05));
 		}
+	}
+	// The fences, poles and trunks beside the road too: the simulation, which would have broken them, has done with the wreck by then.
+	if (AskFreeWay)
+	{
+		Free = FMath::Min(Free, FMath::Max(AskFreeWay(Place, Way, 0.85) - 2.4, 0.05));
 	}
 	return FMath::Max(7.0, 0.5 * (Speed.X * Speed.X + Speed.Z * Speed.Z) / Free);
 }
@@ -1293,13 +1362,24 @@ FGlpBlow FGlpCrash::FindBlow(const glp_state& State, int32& Drone)
 				Near = Point;
 			}
 		}
-		Blow.Struck = bTree ? EGlpStruck::Trunk : FMath::Abs(Blow.Push.X) < 0.45f || FMath::Abs(Blow.Push.Y) < 0.45f ? EGlpStruck::Wall : EGlpStruck::Corner;
-		Blow.Depth = bTree ? FMath::Clamp(Blow.Speed * 2.3f, 12.f, 64.f) : FMath::Clamp(Blow.Speed * 1.7f, 8.f, 46.f);
+		// A pole beside the road is a building to the simulation, and a tree's trunk to the car.
+		bool bTrunk = bTree;
+		if (FVector Foot; AskTrunk && AskTrunk(Here, bTree, Foot))
+		{
+			if (const double Distance = FVector::Dist2D(FVector(Foot.X, Foot.Z, 0.0), FVector(Here.X, Here.Z, 0.0)); Distance < Best)
+			{
+				Best = Distance;
+				Near = Foot;
+				bTrunk = true;
+			}
+		}
+		Blow.Struck = bTrunk ? EGlpStruck::Trunk : FMath::Abs(Blow.Push.X) < 0.45f || FMath::Abs(Blow.Push.Y) < 0.45f ? EGlpStruck::Wall : EGlpStruck::Corner;
+		Blow.Depth = bTrunk ? FMath::Clamp(Blow.Speed * 2.3f, 12.f, 64.f) : FMath::Clamp(Blow.Speed * 1.7f, 8.f, 46.f);
 		if (Best < 8.0)
 		{
 			const FVector3f At = Local(Near);
 			Across = FMath::Abs(Blow.Push.Y) >= FMath::Abs(Blow.Push.X) ? At.X : At.Y;
-			bKnown = bTree;
+			bKnown = bTrunk;
 		}
 		break;
 	}
@@ -1726,6 +1806,7 @@ void FGlpCrash::Watch(const glp_state& State, float DeltaSeconds)
 		Surge = SimQuat(State.orientation).RotateVector(FVector(-Crash.Push.X, -Crash.Push.Z, Crash.Push.Y)) * (Crash.Depth * 0.01 * Share);
 		SurgeSeconds = FMath::Clamp(0.02f * Crash.Depth / FMath::Max(Crash.Speed, 5.f), 0.045f, 0.10f);
 		TakeWreck(Crash, State, Was);
+		FindStopper(Crash, State);
 		static const bool bRolls = FParse::Param(FCommandLine::Get(), TEXT("GlpRoll"));
 		if (bRolls)
 		{
@@ -1766,6 +1847,11 @@ void FGlpCrash::Watch(const glp_state& State, float DeltaSeconds)
 				const int32 Kind = Props[State.knock_index].kind;
 				Knock.Struck = Kind == GLP_PROP_TREE ? EGlpStruck::Trunk : Kind == GLP_PROP_SIGNPOST || Kind == GLP_PROP_GATE || Kind == GLP_PROP_PIER ? EGlpStruck::Post : EGlpStruck::Wall;
 			}
+		}
+		else if (State.knock_kind == GLP_KNOCK_ROADSIDE && AskRoadside)
+		{
+			const int32 Kind = AskRoadside(State.knock_index);
+			Knock.Struck = Kind == GLP_ROADSIDE_TREE || Kind == GLP_ROADSIDE_POLE ? EGlpStruck::Trunk : EGlpStruck::Rail;   // of wood: no sparks, no screech of steel
 		}
 		// A landing is the springs' and the sump's: nothing of it shows on the body.
 		Knock.Depth = State.knock_kind == GLP_KNOCK_LANDING ? 0.f : FMath::Clamp(Knock.Speed * 1.15f, 1.f, 15.f);
@@ -1857,6 +1943,7 @@ void FGlpCrash::Watch(const glp_state& State, float DeltaSeconds)
 		Next = Held = 0;
 		Struck = -1.0;
 		Wreck = FWreck();
+		Stopper = FStopper();
 		Replayed = 0;
 		Stand.Reset();
 	}
@@ -1919,6 +2006,28 @@ void FGlpCrash::Take(const FGlpBlow& Blow, bool bAgain)
 	// Only a car that stood on its wheels, clearly over the land, tells where a deck is: beside a falling verge, on its roof or in the air what flies came to rest on nothing.
 	const bool bStood = Now.Contact[0] || Now.Contact[1] || Now.Contact[2] || Now.Contact[3];
 	DeckHeight = bStood && Foot.Z > Land(Now.Position, 1e6) * 100.0 + 60.0 ? Foot.Z : -1e9;
+	// The road lies some centimetres over the land's own height, by which Floor goes: whatever came down there came to rest under it, and a second after every crash the road was swept. The wheels
+	// tell how high; a centimetre more, for a splinter is thinner than they are exact.
+	Raised = 0.0;
+	if (bStood && DeckHeight < -1e8)
+	{
+		Raised = FMath::Clamp(100.0 * (Blow.bCrash ? LiftAt(Now.Position, 0.0) : OverLand(Now.Position, Now.Travel)), 0.0, 15.0) + 1.0;
+		// The skid pad round the water tower is a disc whose top is drawn six centimetres over what the simulation drives on: there the wheels know nothing of it.
+		const double Low = Land(Now.Position, 0.0) * 100.0;
+		for (const FBox& Slab : Slabs)
+		{
+			const FVector Half = Slab.GetExtent(), Off = Site - Slab.GetCenter();
+			if (const double Top = Slab.Max.Z - Low; Top > Raised && Top < 15.0 && FMath::Square(Off.X / Half.X) + FMath::Square(Off.Y / Half.Y) < 1.0)
+			{
+				Raised = Top + 0.3;
+			}
+		}
+	}
+	if (Blow.bCrash && !bAgain)
+	{
+		UE_LOG(LogGlpCrash, Log, TEXT("what flies comes down %.1f cm over the land; %s, the car goes on %.0f cm to it"), Raised,
+			!Stopper.bKnown ? TEXT("nothing stands there") : Stopper.bMoves ? TEXT("a truck or a bus stops it") : Stopper.bRound ? TEXT("something round stops it") : TEXT("a wall stops it"), FVector::Dist2D(Site, Stopper.bKnown ? Stopper.Face : Site));
+	}
 	if (Blow.Depth > 0.f)
 	{
 		// Fifteen metres a second stopped over half a metre of folding steel: seven hundredths of a second.
@@ -1934,6 +2043,7 @@ void FGlpCrash::Take(const FGlpBlow& Blow, bool bAgain)
 			Theirs.Strike(Hit.Blow, SurgeSeconds);
 		}
 	}
+	PlaceStopper();
 	Play(Blow);
 }
 
@@ -1977,7 +2087,7 @@ double FGlpCrash::Floor(const FVector& Point) const
 	{
 		return DeckHeight;
 	}
-	return Ground;
+	return FVector::DistSquared2D(Point, Site) < FMath::Square(4000.0) ? Ground + Raised : Ground;
 }
 
 // ---- what flies ---------------------------------------------------------------------------------------------
@@ -2007,7 +2117,7 @@ void FGlpCrash::Play(const FGlpBlow& Blow)
 	const FVector Up = FVector::UpVector;
 	if (!Blow.bCrash)
 	{
-		const bool bMetal = Blow.Struck != EGlpStruck::Cow;
+		const bool bMetal = Blow.Struck != EGlpStruck::Cow && Blow.Struck != EGlpStruck::Rail;
 		if (bMetal)
 		{
 			// Along what it scraped: the part of the car's way that lies in the struck face.
@@ -2020,8 +2130,11 @@ void FGlpCrash::Play(const FGlpBlow& Blow)
 		if (Blow.Depth > 0.f)
 		{
 			const FVector3f Spread(14.f, 14.f, 10.f);
-			ThrowBits(At, Spread, Fast * 0.6 - Push * 120.0, 220.f, FMath::RoundToInt(Blow.Speed * 1.4f), 0);
-			ThrowParts(Metal, Car, Goes, Fast);
+			// A car or a cow is knocked away and what breaks goes on after it; what stands takes that part of the speed, and the pieces come off its face.
+			const bool bGives = Blow.Struck == EGlpStruck::Car || Blow.Struck == EGlpStruck::Cow;
+			const FVector Kept = bGives ? Fast : Fast - Push * FMath::Min(Fast | Push, 0.0);
+			ThrowBits(At, Spread, Kept * 0.6 - Push * (bGives ? 120.0 : -60.0), 220.f, FMath::RoundToInt(Blow.Speed * 1.4f), 0);
+			ThrowParts(Metal, Car, Goes, Kept);
 			if (Blow.Speed > 5.f)
 			{
 				FCloud Dust;
@@ -2043,6 +2156,10 @@ void FGlpCrash::Play(const FGlpBlow& Blow)
 	}
 	const float Hard = FMath::Clamp(Blow.Speed / 25.f, 0.35f, 1.3f);
 	const FVector Foot(At.X, At.Y, Floor(At));
+	// What stands takes the speed out of all that is thrown at it: what is left of that runs along its face, and most of what breaks comes down before it and beside it.
+	bHeld = Stopper.bKnown;
+	const FVector Slips = bHeld ? Fast - Stopper.Out * FMath::Min((Fast - Stopper.Velocity) | Stopper.Out, 0.0) : Fast;
+	Stopper.Back = Stopper.bMoves ? FMath::Min(Goes | Stopper.Out, Stopper.Velocity | Stopper.Out) : 0.0;
 	bLamps |= Blow.Push.Y > 0.5f;
 	FireSeat = Metal.Hearth(Blow);
 	// Dust and soil thrown out low, away from the blow and to its sides.
@@ -2052,7 +2169,7 @@ void FGlpCrash::Play(const FGlpBlow& Blow)
 		FCloud Dust;
 		Dust.Sheet = Dirt;
 		Dust.Foot = Foot + Side * Chance.FRandRange(-120.f, 120.f) + Push * Chance.FRandRange(-60.f, 160.f);
-		Dust.Velocity = Fast * Chance.FRandRange(0.12f, 0.35f) + Side * Chance.FRandRange(-220.f, 220.f);
+		Dust.Velocity = Slips * Chance.FRandRange(0.12f, 0.35f) + Side * Chance.FRandRange(-220.f, 220.f);
 		Dust.Drift = Wind * 0.6;
 		Dust.Size = (0.34f + 0.12f * i * Chance.FRand()) * (0.6f + 0.4f * Hard);
 		Dust.Grow = 0.10f;
@@ -2072,7 +2189,7 @@ void FGlpCrash::Play(const FGlpBlow& Blow)
 	// up. A spray that burns is torn up from the start, so the ball swells out of the later pictures.
 	FCloud Ball;
 	Ball.Sheet = Burst;
-	Ball.Foot = Car.TransformPosition(FVector(FireSeat)) - Up * 45.0;
+	Ball.Foot = Car.TransformPosition(FVector(FireSeat)) - Up * 45.0 + (bHeld ? FVector(Stopper.Face.X - At.X, Stopper.Face.Y - At.Y, 0.0) : FVector::ZeroVector);
 	Ball.Velocity = Goes * 0.9 + Fast * 0.04;
 	Ball.Halt = 0.40f;
 	Ball.Drift = Wind;
@@ -2110,14 +2227,31 @@ void FGlpCrash::Play(const FGlpBlow& Blow)
 	Sound.Add(FGlpCrashHeard::Blaze, HeardPlace(Ball.Foot + Up * 90.0), Hard);
 	FireAge = 0.f;
 	Fire = 0.f;
-	ThrowSparks(At, Fast * 0.45 - Push * 260.0 + Up * 180.0, 700.f, FMath::RoundToInt(150.f * Hard), 0.9f);
 	const FVector3f Spread(FMath::Lerp(60.f, 20.f, FMath::Abs(Blow.Push.X)), FMath::Lerp(20.f, 60.f, FMath::Abs(Blow.Push.X)), 22.f);
-	ThrowBits(At, Spread, Fast * 0.55 - Push * 200.0 + Up * 220.0, 520.f, FMath::RoundToInt(70.f * Hard), 0);     // plastic and paint
-	ThrowBits(At, Spread, Fast * 0.60 - Push * 160.0 + Up * 150.0, 420.f, FMath::RoundToInt(90.f * Hard), 1);     // the lamps' glass
-	ThrowBits(Foot + Up * 25.0, Spread, Fast * 0.40 + Up * 260.0, 380.f, FMath::RoundToInt(45.f * Hard), 2);      // soil from the arches
-	ThrowParts(Metal, Car, Goes, Fast);
-	ThrowPanes(Metal, Car, Fast);
-	LetWheelGo(Car, Fast);
+	// Kinds 0 plastic and paint, 1 the lamps' glass, 2 soil from the arches.
+	if (bHeld)
+	{
+		// One piece in four has kept some of its speed: it goes past what stands there, or against it and down.
+		const FVector From = Stopper.Face + Stopper.Out * 18.0, Low(From.X, From.Y, Foot.Z + 25.0), Off = Stopper.Out * 90.0, On = Slips * 0.5 + (Fast - Slips) * 0.45;
+		ThrowSparks(From, Slips * 0.45 + Stopper.Out * 110.0 + Up * 180.0, 700.f, FMath::RoundToInt(150.f * Hard), 0.9f);
+		ThrowBits(From, Spread, Slips * 0.5 + Off + Up * 220.0, 520.f, FMath::RoundToInt(90.f * Hard), 0);
+		ThrowBits(From, Spread, On + Up * 220.0, 520.f, FMath::RoundToInt(30.f * Hard), 0);
+		ThrowBits(From, Spread, Slips * 0.5 + Off + Up * 150.0, 420.f, FMath::RoundToInt(100.f * Hard), 1);
+		ThrowBits(From, Spread, On + Up * 150.0, 420.f, FMath::RoundToInt(30.f * Hard), 1);
+		ThrowBits(Low, Spread, Slips * 0.4 + Off + Up * 260.0, 380.f, FMath::RoundToInt(45.f * Hard), 2);
+	}
+	else
+	{
+		ThrowSparks(At, Fast * 0.45 - Push * 260.0 + Up * 180.0, 700.f, FMath::RoundToInt(150.f * Hard), 0.9f);
+		ThrowBits(At, Spread, Fast * 0.55 - Push * 200.0 + Up * 220.0, 520.f, FMath::RoundToInt(70.f * Hard), 0);
+		ThrowBits(At, Spread, Fast * 0.60 - Push * 160.0 + Up * 150.0, 420.f, FMath::RoundToInt(90.f * Hard), 1);
+		ThrowBits(Foot + Up * 25.0, Spread, Fast * 0.40 + Up * 260.0, 380.f, FMath::RoundToInt(45.f * Hard), 2);
+	}
+	ThrowParts(Metal, Car, Goes, Slips + (Fast - Slips) * 0.12);
+	ThrowPanes(Metal, Car, Slips + (Fast - Slips) * 0.30);
+	LetWheelGo(Car, Slips + (Fast - Slips) * 0.25);
+	bHeld = false;
+	LeaveTraces(Blow, Car);
 }
 
 /** Toughened glass falls out of its frame in crumbs that go on as the car did. */
@@ -2129,7 +2263,12 @@ void FGlpCrash::ThrowPanes(FGlpDamage& From, const FTransform& Car, const FVecto
 		Sound.Add(Pane.Kind == TEXT("screen") ? FGlpCrashHeard::Screen : FGlpCrashHeard::Pane, HeardPlace(Middle), Pane.Kind == TEXT("lamp") ? 0.f : 1.f);
 		if (Pane.Kind != TEXT("screen"))
 		{
-			ThrowBits(Middle, Pane.Box.GetExtent(), Velocity * 0.75, 160.f, Pane.Kind == TEXT("lamp") ? 45 : 130, 1);
+			const int32 First = Bits.Num();
+			ThrowBits(Middle, Pane.Box.GetExtent(), Velocity * 0.75, 160.f, Pane.Kind == TEXT("lamp") ? 45 : 130, Pane.bRed ? 3 : 1);
+			for (int32 i = First; i < Bits.Num(); i++)
+			{
+				Bits[i].bOutside = Pane.Kind == TEXT("lamp");      // a side window falls into the cabin as well
+			}
 		}
 	}
 }
@@ -2148,14 +2287,29 @@ void FGlpCrash::ThrowSparks(const FVector& From, const FVector& Along, float Spe
 	}
 }
 
-/** Kind 0: plastic, trim and flakes of paint; 1: glass; 2: soil. Spread: half the size of where they come from, in the car's frame. */
-void FGlpCrash::ThrowBits(const FVector& From, const FVector3f& Spread, const FVector& Along, float Speed, int32 Count, int32 Kind)
+/** The colour of the player's car's paint. */
+FLinearColor FGlpCrash::PaintNow() const
 {
-	FLinearColor Paint(0.35f, 0.02f, 0.02f);
 	if (FLinearColor Own; View && View->OwnColour(Own))
 	{
-		Paint = FLinearColor(FMath::Pow(Own.R, 2.2f), FMath::Pow(Own.G, 2.2f), FMath::Pow(Own.B, 2.2f));
+		return FLinearColor(FMath::Pow(Own.R, 2.2f), FMath::Pow(Own.G, 2.2f), FMath::Pow(Own.B, 2.2f));
 	}
+	return FLinearColor(0.35f, 0.02f, 0.02f);
+}
+
+/** What breaks off a car that was stopped spreads along the face that stopped it, and comes down before the car's middle, a metre and a half from that face: the higher it is thrown the slower it flies back. */
+FVector FGlpCrash::OffFace(const FVector& Velocity) const
+{
+	const FVector Side(-Stopper.Out.Y, Stopper.Out.X, 0.0);
+	const double Flies = (Velocity.Z + FMath::Sqrt(FMath::Square(Velocity.Z) + 2.0 * Gravity * 50.0)) / Gravity;      // s until it is half a metre lower than it began
+	const double Most = Stopper.Back + FMath::Min(230.0, 150.0 / FMath::Max(Flies, 0.1));
+	return Velocity + Side * ((Velocity - Stopper.Velocity) | Side) * 0.35 - Stopper.Out * FMath::Max((Velocity | Stopper.Out) - Most, 0.0);
+}
+
+/** Kind 0: plastic, trim and flakes of paint; 1: glass; 2: soil; 3: the red of a tail lamp. Spread: half the size of where they come from, in the car's frame. */
+void FGlpCrash::ThrowBits(const FVector& From, const FVector3f& Spread, const FVector& Along, float Speed, int32 Count, int32 Kind)
+{
+	const FLinearColor Paint = PaintNow();
 	const FQuat Turn = CarNow().GetRotation();
 	for (int32 i = 0; i < Count && Bits.Num() < ShardCount + CrumbCount; i++)
 	{
@@ -2163,6 +2317,7 @@ void FGlpCrash::ThrowBits(const FVector& From, const FVector3f& Spread, const FV
 		const FVector Off(Chance.FRandRange(-1.f, 1.f) * Spread.X, Chance.FRandRange(-1.f, 1.f) * Spread.Y, Chance.FRandRange(-1.f, 1.f) * Spread.Z);
 		Bit.Position = From + Turn.RotateVector(Off);
 		Bit.Velocity = Along * Chance.FRandRange(0.35f, 1.25f) + (Chance.VRand() + FVector(0.0, 0.0, 0.25)) * Speed * FMath::Pow(Chance.FRand(), 0.7f);
+		Bit.Velocity = bHeld ? OffFace(Bit.Velocity) : Bit.Velocity;
 		Bit.Turn = FQuat(Chance.VRand(), Chance.FRandRange(0.f, UE_TWO_PI));
 		Bit.Spin = Chance.VRand() * Chance.FRandRange(4.f, 40.f);
 		if (Kind == 1)
@@ -2172,6 +2327,14 @@ void FGlpCrash::ThrowBits(const FVector& From, const FVector3f& Spread, const FV
 			Bit.Colour = FLinearColor(0.42f, 0.52f, 0.49f) * Chance.FRandRange(0.6f, 1.3f);
 			Bit.Rough = 0.08f;
 			Bit.Bounce = 0.35f;
+			Bit.bGlass = true;
+		}
+		else if (Kind == 3)
+		{
+			const float S = 0.6f + 2.6f * FMath::Square(Chance.FRand());
+			Bit.Size = FVector(S, S * Chance.FRandRange(0.4f, 0.9f), 0.25);
+			Bit.Colour = FLinearColor(0.42f, 0.012f, 0.010f) * Chance.FRandRange(0.6f, 1.1f);
+			Bit.Rough = 0.12f;
 			Bit.bGlass = true;
 		}
 		else if (Kind == 2)
@@ -2184,12 +2347,85 @@ void FGlpCrash::ThrowBits(const FVector& From, const FVector3f& Spread, const FV
 		}
 		else
 		{
-			const float S = 1.2f + 11.f * FMath::Pow(Chance.FRand(), 2.6f);
+			// A bumper or a grille that is crushed against something breaks to larger pieces than one that is struck off.
+			const float S = bHeld ? 1.5f + 16.f * FMath::Pow(Chance.FRand(), 2.2f) : 1.2f + 11.f * FMath::Pow(Chance.FRand(), 2.6f);
 			const bool bPaint = Chance.FRand() < 0.35f;
 			Bit.Size = FVector(S, S * Chance.FRandRange(0.35f, 0.9f), Chance.FRandRange(0.12f, 0.4f));
 			Bit.Colour = bPaint ? Paint * 0.9f : FLinearColor(0.022f, 0.022f, 0.023f) * Chance.FRandRange(0.8f, 2.4f);
 			Bit.Rough = bPaint ? 0.25f : 0.55f;
 		}
+		Bits.Add(Bit);
+	}
+}
+
+void FGlpCrash::Scuff(const FVector& At, const FVector& Velocity, float Depth)
+{
+	const FBox3f Body = Metal.Body();
+	// Along a fence the bays break faster than the metal can be bent for each: one dent stands for three.
+	if (!Session || bReplays || bWrecked || !Body.IsValid || Blows.Num() > 40 || (!Blows.IsEmpty() && Clock - Blows.Last().Time < 0.35))
+	{
+		return;
+	}
+	const FTransform Car = CarNow();
+	FVector3f Way(Car.InverseTransformVectorNoScale(Velocity));
+	Way.Z = 0.f;
+	Way = Way.GetSafeNormal(UE_SMALL_NUMBER, FVector3f(0.f, -1.f, 0.f));
+	const FVector3f Here(Car.InverseTransformPositionNoScale(At));
+	const float Bumper = Body.Min.Z + 0.38f * (Body.Max.Z - Body.Min.Z);
+	const bool bEnd = FMath::Abs(Way.Y) >= FMath::Abs(Way.X);
+	FGlpBlow Blow;
+	Blow.Time = Clock;
+	Blow.Seed = static_cast<uint32>(Clock * 1000.0) * 7u + 3u;
+	Blow.Push = -Way;
+	Blow.Struck = EGlpStruck::Rail;
+	Blow.Depth = Depth;
+	Blow.Speed = 5.f;      // of a knock that leaves such a mark; the car's own would shed its bumper
+	Blow.Point = bEnd ? FVector3f(FMath::Clamp(Here.X, 0.8f * Body.Min.X, 0.8f * Body.Max.X), Way.Y < 0.f ? Body.Min.Y : Body.Max.Y, Bumper)
+		: FVector3f(Way.X < 0.f ? Body.Min.X : Body.Max.X, FMath::Clamp(Here.Y, 0.8f * Body.Min.Y, 0.8f * Body.Max.Y), Bumper);
+	KnockFlash = FMath::Max(KnockFlash, 0.3f);
+	Blows.Add(Blow);
+	Take(Blow, false);
+}
+
+void FGlpCrash::Shatter(const FVector& At, const FVector& Goes, float Dust, int32 Count, const FLinearColor& Colour)
+{
+	if (Dust > 0.f)
+	{
+		FCloud Cloud;
+		Cloud.Sheet = Dirt;
+		Cloud.Foot = FVector(At.X, At.Y, Floor(At));
+		Cloud.Velocity = Goes * 0.25;
+		Cloud.Drift = Wind * 0.5;
+		Cloud.Size = 0.20f + 0.40f * Dust;
+		Cloud.Start = 0.12f;
+		Cloud.In = 0.10f;
+		Cloud.Life = 1.8f;
+		Cloud.Opacity = 0.18f + 0.30f * Dust;
+		Cloud.Tint = FLinearColor(0.38f, 0.30f, 0.21f);
+		Cloud.bFlip = Chance.FRand() < 0.5f;
+		AddCloud(Cloud);
+	}
+	int32 TooMany = Count - SplinterCount;
+	for (const FBit& Bit : Bits)
+	{
+		TooMany += Bit.bSplinter ? 1 : 0;
+	}
+	Bits.RemoveAll([&TooMany](const FBit& Bit) { return Bit.bSplinter && TooMany-- > 0; });
+	const double Fast = Goes.Size();
+	for (int32 i = 0; i < Count && Bits.Num() < ShardCount + CrumbCount; i++)
+	{
+		// Split along the grain: long and thin, and lighter than soil, so that the air has it soon.
+		FBit Bit;
+		const double Long = 1.0 + 9.0 * FMath::Pow(Chance.FRand(), 2.2f);
+		Bit.Position = At + Chance.VRand() * Chance.FRandRange(0.f, 30.f);
+		Bit.Velocity = Goes * Chance.FRandRange(0.3f, 1.05f) + (Chance.VRand() + FVector(0.0, 0.0, 0.5)) * (120.0 + 0.16 * Fast) * FMath::Pow(Chance.FRand(), 0.7f);
+		Bit.Turn = FQuat(Chance.VRand(), Chance.FRandRange(0.f, UE_TWO_PI));
+		Bit.Spin = Chance.VRand() * Chance.FRandRange(4.f, 40.f);
+		Bit.Size = FVector(Long, Long * Chance.FRandRange(0.12f, 0.3f) + 0.2, 0.25 + 0.06 * Long);
+		Bit.Colour = Colour * Chance.FRandRange(0.6f, 1.15f);
+		Bit.Rough = 0.9f;
+		Bit.Bounce = 0.2f;
+		Bit.bSplinter = true;
 		Bits.Add(Bit);
 	}
 }
@@ -2213,6 +2449,7 @@ void FGlpCrash::ThrowParts(FGlpDamage& From, const FTransform& Car, const FVecto
 		}
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Mesh->bVisibleInRayTracing = false;
+		Mesh->bReceivesDecals = false;
 		Mesh->BoundsScale = 1.5f;
 		Mesh->SetUsingAbsoluteLocation(true);
 		Mesh->SetUsingAbsoluteRotation(true);
@@ -2227,9 +2464,266 @@ void FGlpCrash::ThrowParts(FGlpDamage& From, const FTransform& Car, const FVecto
 		Part.Centre = Car.TransformPosition(Part.Middle);
 		const FVector Out = Car.TransformVectorNoScale(FVector(Loose.Centre.X * 0.02, Loose.Centre.Y * 0.006, 0.6)).GetSafeNormal();
 		Part.Velocity = FMath::Lerp(Goes, Went, static_cast<double>(Chance.FRandRange(0.45f, 0.85f))) + Out * Chance.FRandRange(80.f, 320.f) + FVector(0.0, 0.0, Chance.FRandRange(60.f, 260.f));
+		Part.Velocity = bHeld ? OffFace(Part.Velocity) : Part.Velocity;
 		Part.Spin = Chance.VRand() * Chance.FRandRange(2.f, 12.f) * (Part.Half.GetMax() > 40.0 ? 0.35f : 1.f);
 		Mesh->SetWorldTransform(FTransform(Part.Turn, Part.Centre - Part.Turn.RotateVector(Part.Middle)));
 		Parts.Add(Part);
+	}
+}
+
+// ---- what stopped it ----------------------------------------------------------------------------------------
+
+/** What the crash ran into. Its place is looked for among the level's solid things; what is none of them is a pole or a tree by the road. */
+void FGlpCrash::FindStopper(const FGlpBlow& Blow, const glp_state& State)
+{
+	Stopper = FStopper();
+	const FTransform Car = CarNow();
+	const FVector At = Car.TransformPosition(FVector(Blow.Point)), Push = Car.TransformVectorNoScale(FVector(Blow.Push));
+	const FVector Out = FVector(Push.X, Push.Y, 0.0).GetSafeNormal();
+	const bool bTree = State.last_crash == GLP_CRASH_HIT_TREE;
+	if (Out.IsZero() || !(Hit.bHeavy || bTree || State.last_crash == GLP_CRASH_HIT_BUILDING))
+	{
+		return;
+	}
+	Stopper.bKnown = true;
+	Stopper.Out = Out;
+	Stopper.Face = At;
+	if (Hit.bHeavy)
+	{
+		Stopper.bMoves = true;
+		Stopper.Half = FVector(Hit.Half.X, Hit.Half.Z, Hit.Half.Y) * 100.0;
+		Stopper.Clear = 45.0;
+		PlaceStopper();
+		return;
+	}
+	Stopper.bRound = true;
+	Stopper.Radius = 16.0;
+	Stopper.Half.Z = 600.0;
+	Stopper.Foot = At - Out * Stopper.Radius;
+	TArray<glp_prop> Props;
+	Props.SetNum(FMath::Max(Library->Props(Session, nullptr, 0), 1));
+	const int32 Count = FMath::Min(Library->Props(Session, Props.GetData(), Props.Num()), Props.Num());
+	bool bTower = false;
+	double Best = 130.0;
+	for (int32 i = 0; i < Count; i++)
+	{
+		const glp_prop& Prop = Props[i];
+		if (!Solid(Prop.kind) || (Prop.kind == GLP_PROP_TREE) != bTree)
+		{
+			continue;
+		}
+		const FTransform Stands = PoseOf(SimVector(Prop.position), FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Prop.yaw_degrees)));
+		const FVector Half = bTree ? FVector(16.0, 16.0, 600.0) : FVector(Prop.size[0] * 50.0, Prop.size[2] * 50.0, Prop.size[1] * 100.0), Off = Stands.GetRotation().UnrotateVector(At - Stands.GetLocation());
+		const double Far = FVector2D(FMath::Max(FMath::Abs(Off.X) - Half.X, 0.0), FMath::Max(FMath::Abs(Off.Y) - Half.Y, 0.0)).Size();
+		if (Far >= Best)
+		{
+			continue;
+		}
+		Best = Far;
+		bTower = Prop.kind == GLP_PROP_TOWER;
+		Stopper.Foot = Stands.GetLocation();
+		Stopper.Turn = Stands.GetRotation();
+		Stopper.Half = Half;
+		Stopper.bRound = bTree || bTower;
+		// The water tower is seen as a round column that widens to its foot (Scripts/world, 0.86 m and 1.42 m on the ground), inside the simulation's square one of 3 m.
+		Stopper.Radius = bTower ? Prop.size[0] * 28.7 : 16.0;
+		Stopper.Flare = bTower ? Prop.size[0] * 18.7 : 0.0;
+		Stopper.FlareTall = 380.0;
+	}
+	Stopper.Foot.Z = Floor(Stopper.Foot);
+	if (!bTower)
+	{
+		return;
+	}
+	// The simulation stops the car at the square: before the corner of it the nose stood three quarters of a metre from the column that it was said to have struck. It goes on as far as that.
+	const FVector Off(At.X - Stopper.Foot.X, At.Y - Stopper.Foot.Y, 0.0);
+	const double Along = Off | Out, Root = Along * Along - Off.SizeSquared2D() + FMath::Square(StopperRadius(At.Z - Stopper.Foot.Z));
+	const double Gap = Root > 0.0 ? FMath::Clamp(Along - FMath::Sqrt(Root), 0.0, 100.0) : 0.0;
+	Stopper.Face -= Out * Gap;
+	Surge += FVector(-Out.X, 0.0, Out.Y) * (Gap * 0.01);
+	SurgeSeconds += static_cast<float>(Gap * 0.01) / FMath::Max(Blow.Speed, 5.f);
+}
+
+/** A truck or a bus goes on: where it is now. */
+void FGlpCrash::PlaceStopper()
+{
+	if (!Stopper.bMoves || !Now.Bodies[Drones].IsValidIndex(Hit.Drone))
+	{
+		return;
+	}
+	const glp_body& Body = Now.Bodies[Drones][Hit.Drone];
+	const FTransform Pose = PoseOf(SimVector(Body.position), SimQuat(Body.orientation));
+	Stopper.Foot = Pose.GetLocation();
+	Stopper.Foot.Z = Floor(Stopper.Foot);
+	Stopper.Turn = Pose.GetRotation();
+	Stopper.Velocity = Pose.TransformVectorNoScale(FVector(0.0, -100.0 * Body.speed, 0.0));
+}
+
+double FGlpCrash::StopperRadius(double Height) const
+{
+	return Stopper.Radius + Stopper.Flare * FMath::Pow(1.0 - FMath::Clamp(Height / Stopper.FlareTall, 0.0, 1.0), 2.3);
+}
+
+/** Sets a flying thing back to the face of what stopped the car and takes the speed out of it that went in there. */
+bool FGlpCrash::StoppedBy(FVector& Place, FVector& Velocity, double Thick, double Bounce) const
+{
+	if (!Stopper.bKnown)
+	{
+		return false;
+	}
+	const FVector Off = Stopper.Turn.UnrotateVector(Place - Stopper.Foot);
+	if (Off.Z < Stopper.Clear || Off.Z > Stopper.Half.Z)
+	{
+		return false;
+	}
+	FVector Out;
+	double Deep;
+	if (Stopper.bRound)
+	{
+		const double Far = Off.Size2D();
+		Deep = StopperRadius(Off.Z) + Thick - Far;
+		Out = Far > 1.0 ? FVector(Off.X / Far, Off.Y / Far, 0.0) : FVector::XAxisVector;
+	}
+	else
+	{
+		const double X = Stopper.Half.X + Thick - FMath::Abs(Off.X), Y = Stopper.Half.Y + Thick - FMath::Abs(Off.Y);
+		Deep = FMath::Min(X, Y);
+		Out = X < Y ? FVector(Off.X < 0.0 ? -1.0 : 1.0, 0.0, 0.0) : FVector(0.0, Off.Y < 0.0 ? -1.0 : 1.0, 0.0);
+	}
+	if (Deep <= 0.0)
+	{
+		return false;
+	}
+	Out = Stopper.Turn.RotateVector(Out);
+	Place += Out * Deep;
+	const FVector Going = Velocity - Stopper.Velocity;
+	if (const double Into = Going | Out; Into < 0.0)
+	{
+		Velocity = Stopper.Velocity + (Going - Out * Into) * 0.8 - Out * (Into * Bounce);
+	}
+	return true;
+}
+
+// ---- what it leaves behind ----------------------------------------------------------------------------------
+
+void FGlpCrash::WipeTraces()
+{
+	Traces = FTraces();
+	for (const TStrongObjectPtr<UDecalComponent>& Card : MarkCards)
+	{
+		if (Card && Card->GetVisibleFlag())
+		{
+			Card->SetVisibility(false);
+		}
+	}
+}
+
+/** From this blow on its traces are on the road: MoveTraces lays them. */
+void FGlpCrash::LeaveTraces(const FGlpBlow& Blow, const FTransform& Car)
+{
+	const FVector At = Car.TransformPosition(FVector(Blow.Point)), Push = Car.TransformVectorNoScale(FVector(Blow.Push)), Under = Car.TransformPosition(FVector(0.0, 0.0, View ? View->GroundZ() : -60.0));
+	WipeTraces();
+	Traces.Away = FVector(Push.X, Push.Y, 0.0).GetSafeNormal();
+	// Not of a car that comes down on its nose or its roof, nor of one struck in the air.
+	Traces.bLaid = Blow.Struck != EGlpStruck::Cow && FMath::Abs(Push.Z) < 0.4 && !Traces.Away.IsZero() && Car.GetUnitAxis(EAxis::Z).Z > 0.7 && FMath::Abs(Under.Z - Floor(Under)) < 60.0;
+	Traces.bNose = Blow.Push.Y > 0.5f;
+	Traces.Side = (Blow.Seed >> 3) & 1 ? 1.0 : -1.0;
+	Traces.Much = FMath::GetMappedRangeValueClamped(FVector2f(8.f, 22.f), FVector2f(0.45f, 1.f), Blow.Speed);
+	Traces.Car = Car;
+	Traces.Place = (Stopper.bKnown ? Stopper.Face : At) + Traces.Away * 55.0;
+	Traces.Paint = PaintNow();
+}
+
+void FGlpCrash::MoveTraces(float Passes)
+{
+	if (!Traces.bLaid)
+	{
+		return;
+	}
+	Traces.Age += Passes;
+	const FTransform Car = CarNow();
+	const FBox3f Body = Metal.Body().IsValid ? Metal.Body() : FBox3f(FVector3f(-85.f, -200.f, -40.f), FVector3f(85.f, 200.f, 90.f));
+	const double Ground = View ? View->GroundZ() : -60.0;
+	const bool bUpright = Car.GetUnitAxis(EAxis::Z).Z > 0.85, bRoad = Now.Soil < 2;
+	if (Traces.Told[Litter] < Traces.Much - 0.02f)
+	{
+		LayMark(Litter, Traces.Place, Traces.Away, 220.0, 220.0, Traces.Much * FMath::SmoothStep(0.04f, 0.9f, Traces.Age));
+	}
+	// From where it stood at the blow to the farthest it has come: the front tyres over what little road the crushed nose left them, the metal under it over all that the wreck slides.
+	auto Drawn = [&](EMark Which, int32 Slot, const FVector& Foot, double Least, double Most, double HalfWide)
+	{
+		const FVector First = Traces.Car.TransformPosition(Foot), Last = Car.TransformPosition(Foot);
+		const double Long = FVector::Dist2D(First, Last);
+		if (bUpright && bRoad && Long > Least && Long < Most && Long > Traces.Long[Slot] + 1.0)
+		{
+			Traces.Long[Slot] = Long;
+			LayMark(Which, (First + Last) * 0.5, Last - First, HalfWide, 0.5 * Long + 9.0, Traces.Much);
+		}
+	};
+	if (Traces.bNose && Stopper.bKnown && View)
+	{
+		Drawn(RubberLeft, 0, FVector(View->WheelHome(0).X, View->WheelHome(0).Y, Ground), 14.0, 260.0, 10.5);
+		Drawn(RubberRight, 1, FVector(View->WheelHome(1).X, View->WheelHome(1).Y, Ground), 14.0, 260.0, 10.5);
+	}
+	if (Traces.bNose)
+	{
+		const FVector3f Torn = Metal.Moved(FVector3f(0.f, Body.Min.Y + 25.f, FMath::Lerp(Body.Min.Z, Body.Max.Z, 0.3f)));
+		Drawn(Scored, 2, FVector(0.0, Torn.Y, Ground), 110.0, 1400.0, 60.0);
+		// Water and oil run out of the torn front once the wreck stands, down the road if it falls, else off to one side.
+		if (Traces.Rests <= 0.f && Traces.Age > 0.25f && bUpright && CarVelocity.Size() < 70.0)
+		{
+			Traces.Spring = Car.TransformPosition(FVector(Torn.X, Torn.Y + 12.0, Ground));
+			const FVector Falls(Floor(Traces.Spring - FVector(150.0, 0.0, 0.0)) - Floor(Traces.Spring + FVector(150.0, 0.0, 0.0)), Floor(Traces.Spring - FVector(0.0, 150.0, 0.0)) - Floor(Traces.Spring + FVector(0.0, 150.0, 0.0)), 0.0);
+			const FVector Side = Car.GetUnitAxis(EAxis::X) * Traces.Side;
+			Traces.Runs = (Falls.Size() > 2.4 ? Falls : FVector(Side.X, Side.Y, 0.0) + Traces.Away * 0.35).GetSafeNormal();
+			Traces.Rests = UE_KINDA_SMALL_NUMBER;
+		}
+		if (Traces.Rests > 0.f)
+		{
+			Traces.Rests += Passes;
+			LayMark(Spill, Traces.Spring + Traces.Runs * 57.0, Traces.Runs, 150.0, 150.0, Traces.Much * (1.f - FMath::Exp(-Traces.Rests / 1.3f)));
+		}
+	}
+	// The car's paint on what it struck: on the tower or a wall, not on a trunk, whose bark comes off, nor on a truck, which drives on with it.
+	if (Stopper.bKnown && !Stopper.bMoves && (!Stopper.bRound || Stopper.Flare > 0.0))
+	{
+		const FVector Off = Stopper.Turn.UnrotateVector(Stopper.Face - Stopper.Foot), Across = Stopper.Turn.UnrotateVector(Stopper.Out);
+		const FVector Out = Stopper.Turn.RotateVector(Stopper.bRound ? FVector(Off.X, Off.Y, 0.0).GetSafeNormal() : FMath::Abs(Across.X) > FMath::Abs(Across.Y) ? FVector(FMath::Sign(Across.X), 0.0, 0.0) : FVector(0.0, FMath::Sign(Across.Y), 0.0));
+		ShowMark(Scar, FTransform(FRotationMatrix::MakeFromXY(-Out, -FVector::UpVector).ToQuat(), Stopper.Face, FVector(0.60, 0.40, 1.0)), Traces.Much * FMath::SmoothStep(0.f, 0.06f, Traces.Age));
+	}
+}
+
+/** Lays a mark flat on the ground round Middle; Along: the way its picture runs down. */
+void FGlpCrash::LayMark(EMark Which, const FVector& Middle, const FVector& Along, double HalfWide, double HalfLong, float Amount)
+{
+	const FVector Ahead = FVector(Along.X, Along.Y, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::XAxisVector) * (0.7 * HalfLong), Side = FVector(-Ahead.Y, Ahead.X, 0.0).GetSafeNormal() * (0.7 * HalfWide);
+	const double Fore = Floor(Middle + Ahead), Aft = Floor(Middle - Ahead), Right = Floor(Middle + Side), Left = Floor(Middle - Side);
+	const FVector Slope = Ahead * 2.0 + FVector::UpVector * (Fore - Aft), Up = FVector::CrossProduct(Slope, Side * 2.0 + FVector::UpVector * (Right - Left)).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+	// Ten centimetres up and down: what the road lies off the ground's height, and no wheel or tuft painted over more than its foot.
+	ShowMark(Which, FTransform(FRotationMatrix::MakeFromXY(-Up, Slope).ToQuat(), FVector(Middle.X, Middle.Y, 0.25 * (Fore + Aft + Right + Left)), FVector(0.10, HalfLong * 0.01, HalfWide * 0.01)), Amount);
+}
+
+/** Where: along its X the way it is projected, its picture down along Y and to the right along Z, its scale half its size in metres. */
+void FGlpCrash::ShowMark(EMark Which, const FTransform& Where, float Amount)
+{
+	UDecalComponent* Card = MarkCards[Which].Get();
+	if (!Card || Amount < 0.01f)
+	{
+		return;
+	}
+	if (!Card->GetComponentTransform().Equals(Where, 0.001))
+	{
+		Card->SetWorldTransform(Where);
+	}
+	if (!Card->GetVisibleFlag() || FMath::Abs(Amount - Traces.Told[Which]) > 0.012f)
+	{
+		// Each telling makes the decal anew: only when it shows. Always before it is seen, or it would come up whole, as the last crash left it.
+		Traces.Told[Which] = Amount;
+		Card->SetDecalColor(FLinearColor(Traces.Paint.R, Traces.Paint.G, Traces.Paint.B, Amount));
+	}
+	if (!Card->GetVisibleFlag())
+	{
+		Card->SetVisibility(true);
 	}
 }
 
@@ -2309,6 +2803,7 @@ void FGlpCrash::MoveWheel(float DeltaSeconds)
 		const double H = FMath::Min(Left, 1.0 / 240.0);
 		Roller.Velocity.Z -= Gravity * H;
 		Roller.Hub += Roller.Velocity * H;
+		StoppedBy(Roller.Hub, Roller.Velocity, Roller.Radius * 0.6, 0.35);
 		Roller.Lean += Roller.Falls * H;
 		const double Fast = Roller.Velocity.Size2D();
 		const double Foot = Ground + Roller.Radius * FMath::Abs(FMath::Cos(Roller.Lean)) + Half * FMath::Abs(FMath::Sin(Roller.Lean));
@@ -2381,6 +2876,7 @@ void FGlpCrash::MoveParts(float DeltaSeconds)
 			Part.Velocity.Z -= Gravity * H;
 			Part.Velocity *= FMath::Exp(-0.15f * H);
 			Part.Centre += Part.Velocity * H;
+			StoppedBy(Part.Centre, Part.Velocity, 0.5 * Part.Half.GetMin() + 0.2 * Part.Half.GetMax(), 0.12);
 			const double Angle = Part.Spin.Size() * H;
 			if (Angle > 1e-6)
 			{
@@ -2430,6 +2926,19 @@ void FGlpCrash::MoveParts(float DeltaSeconds)
 	}
 }
 
+void FGlpCrash::OffCabin(FVector& Position, FVector& Velocity) const
+{
+	const FTransform Car = CarNow();
+	FVector Out;
+	double Deep = 0.0;
+	if (AskInCabin && AskInCabin(Car.InverseTransformPositionNoScale(Position), Out, Deep))
+	{
+		Out = Car.TransformVectorNoScale(Out);
+		Position += Out * Deep;
+		Velocity -= Out * (1.25 * FMath::Min((Velocity - CarVelocity) | Out, 0.0));
+	}
+}
+
 void FGlpCrash::MoveBits(float DeltaSeconds)
 {
 	if (Bits.IsEmpty())
@@ -2460,6 +2969,18 @@ void FGlpCrash::MoveBits(float DeltaSeconds)
 			Bit.Velocity -= Bit.Velocity * FMath::Min(Bit.Velocity.Size() * Drag * DeltaSeconds, 0.5);
 			Bit.Velocity.Z -= Gravity * DeltaSeconds;
 			Bit.Position += Bit.Velocity * DeltaSeconds;
+			StoppedBy(Bit.Position, Bit.Velocity, 0.25 * Bit.Size.GetMax(), 0.12);
+			if (Bit.bOutside && !Bit.bSplinter)
+			{
+				// Since 0.95 the pieces come off the face of what was struck, which is where the car's nose, or its flank, stands: some flew through the windscreen into the dashboard.
+				OffCabin(Bit.Position, Bit.Velocity);
+			}
+			if (Bit.bSplinter && AskInCar && AskInCar(CarNow().InverseTransformPositionNoScale(Bit.Position)))
+			{
+				Bit.Size = FVector::ZeroVector;
+				Bit.bRests = true;
+				continue;
+			}
 			const double Angle = Bit.Spin.Size() * DeltaSeconds;
 			if (Angle > 1e-6)
 			{
@@ -2498,6 +3019,7 @@ void FGlpCrash::MoveBits(float DeltaSeconds)
 			(bCrumb ? CrumbData : ShardData).Append({ Bit.Colour.R, Bit.Colour.G, Bit.Colour.B, Bit.Rough });
 		}
 	}
+	Bits.RemoveAll([](const FBit& Bit) { return Bit.Size.IsZero(); });
 	auto Send = [](UInstancedStaticMeshComponent* Mesh, TArray<FTransform>& Where, TArray<float>& Data, int32 Count)
 	{
 		Data.SetNumZeroed(Count * 4);
@@ -2533,6 +3055,8 @@ void FGlpCrash::MoveSparks(float DeltaSeconds, const FGlpShot& Eye, const FGlpCr
 		Spark.Velocity -= Spark.Velocity * FMath::Min(1.6 * DeltaSeconds, 0.5);
 		Spark.Velocity.Z -= Gravity * DeltaSeconds;
 		Spark.Position += Spark.Velocity * DeltaSeconds;
+		StoppedBy(Spark.Position, Spark.Velocity, 0.5, 0.4);
+		OffCabin(Spark.Position, Spark.Velocity);
 		if (const double Ground = Floor(Spark.Position); Spark.Position.Z < Ground)
 		{
 			Spark.Position.Z = Ground + 0.2;
@@ -2823,7 +3347,8 @@ void FGlpCrash::MoveClouds(float DeltaSeconds, const FGlpShot& Eye, bool bInside
 		// How much of it has come, or is still there: the material thins it out by that (crash.py), an older one only dims it.
 		const float Thick = FMath::SmoothStep(0.f, Cloud.In, Cloud.Age) * (1.f - FMath::SmoothStep(Cloud.Life - Cloud.Away, Cloud.Life, Cloud.Age));
 		const FVector Near = Middle - FirePlace;
-		const float Lit = FireLit * Flicker / (1.f + static_cast<float>(Near.SizeSquared()) / 40000.f);
+		// Steam sends back nearly all of a fire's light, smoke a twentieth. Lit in full it stood brighter than the flames it comes from, a yellow sheet as high as the wreck.
+		const float Lit = FireLit * Flicker / (1.f + static_cast<float>(Near.SizeSquared()) / 40000.f) * (Cloud.Tint.R > 0.5f ? 0.08f : 1.f);
 		// From the seat the ball stands before the eyes a few times as large as from the road, its finest tongues a hand wide: as bright as out there it was one even orange wall. The engine's
 		// flames, seen past the bonnet's edge and through smoke, need more. And at night, when all of a flame is a hundred times white, it is held to where it still has a middle and an edge.
 		// Finer flames are dark between their tongues, and stand a good deal more light: the ball from the seat too.
@@ -2890,9 +3415,11 @@ void FGlpCrash::Shine(float DeltaSeconds, const FGlpCrashLight& Light)
 	Flicker = 1.f + 0.16f * FMath::Sin(T * 21.f + 1.3f * FMath::Sin(T * 7.f)) + 0.10f * FMath::Sin(T * 47.f + 2.f) + 0.08f * FMath::Sin(T * 83.f);
 	// In the middle of the flames, a metre and a half up: nearer to the sheet they come out of it burnt a hole into the picture there. From the seat, which sees that sheet from half a metre, less of it.
 	// By night a stop less again: at full strength the red of the road before it ran over, and orange turned to mustard.
-	const float Dim = Dimmed(Light.Ev);
-	Lamp->SetIntensity(17000.f * (bSeat ? 0.6f * FMath::Min(Wanted, 1.2f) : Wanted) * Flicker * Dim * FMath::Lerp(0.5f, 1.f, FMath::Clamp((Light.Ev - 8.f) / 4.f, 0.f, 1.f)));
-	FVector Above(12.0 * FMath::Sin(T * 13.f), 12.0 * FMath::Cos(T * 17.f), 150.0 + 14.0 * FMath::Sin(T * 23.f));
+	const float Dim = Dimmed(Light.Ev), Day = FMath::Clamp((Light.Ev - 8.f) / 4.f, 0.f, 1.f);
+	// Once the ball is gone the engine's own flames are half as high: by day, seen from outside, a lamp left up there made an ember of the trunk or the wall over them.
+	const float Low = bSeat ? 0.f : Day * FMath::SmoothStep(1.0f, 1.8f, FireAge);
+	Lamp->SetIntensity(17000.f * (bSeat ? 0.6f * FMath::Min(Wanted, 1.2f) : Wanted * (1.f - 0.45f * Low)) * Flicker * Dim * FMath::Lerp(0.5f, 1.f, Day));
+	FVector Above(12.0 * FMath::Sin(T * 13.f), 12.0 * FMath::Cos(T * 17.f), 150.0 - 65.0 * Low + 14.0 * FMath::Sin(T * 23.f));
 	// A car that comes down on its nose has its cabin over the engine: there the lamp stood inside, and wheel, dashboard and pillars were one flat amber. It is kept before the windscreen.
 	const FTransform Car = CarNow();
 	if (const double Back = Above | Car.GetUnitAxis(EAxis::Y); Back > 0.0)
@@ -2910,9 +3437,7 @@ void FGlpCrash::Tick(float DeltaSeconds, const FGlpShot& Eye, bool bInside, cons
 	CSV_CUSTOM_STAT(GlpCrash, Clouds, Clouds.Num(), ECsvCustomStatOp::Set);
 	bSeat = bInside;
 	Photograph(DeltaSeconds);
-	// The replay's slow second is slow for everything that flies.
-	const bool bSlow = bReplays && Shown > Struck && Shown < Struck + SlowSeconds;
-	const float Passes = bReplays && Held == 0 ? 0.f : DeltaSeconds * (bSlow ? static_cast<float>(SlowRate) : 1.f);
+	const float Slowed = Pace(), Passes = DeltaSeconds * Slowed;
 	Metal.Tick(Passes, bInside);
 	PushWheels(Metal, View, Roller.Index);
 	MoveWheel(Passes);
@@ -2929,13 +3454,22 @@ void FGlpCrash::Tick(float DeltaSeconds, const FGlpShot& Eye, bool bInside, cons
 		ThrowParts(Theirs, Pose, Going, Going);
 		ThrowPanes(Theirs, Pose, Going);
 	}
+	PlaceStopper();
 	Shine(Passes, Light);
 	Smoulder(Passes, Light);
+	MoveTraces(Passes);
 	MoveParts(Passes);
 	MoveBits(Passes);
 	MoveSparks(Passes, Eye, Light);
 	MoveClouds(Passes, Eye, bInside, Light);
-	Listen(Passes, bSlow ? static_cast<float>(SlowRate) : 1.f);
+	Listen(Passes, Slowed > 0.f ? Slowed : 1.f);
+}
+
+float FGlpCrash::Pace() const
+{
+	// The replay's slow second is slow for everything that flies.
+	const bool bSlow = bReplays && Shown > Struck && Shown < Struck + SlowSeconds;
+	return bReplays && Held == 0 ? 0.f : bSlow ? static_cast<float>(SlowRate) : 1.f;
 }
 
 /** The frame for the ear, out of what the picture has of it: nothing here moves anything. */
@@ -3029,7 +3563,7 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 	TArray<glp_prop> Props;
 	Props.SetNum(FMath::Max(Library->Props(Session, nullptr, 0), 1));
 	const int32 Count = FMath::Min(Library->Props(Session, Props.GetData(), Props.Num()), Props.Num());
-	const FVector Middle = Last + FVector(0.0, 0.0, 20.0), Nose = Middle + Face * 150.0;
+	const FVector Middle = Last + FVector(0.0, 0.0, 20.0), Nose = Middle + Face * 150.0, Tail = Middle - Face * 160.0;
 	// A truck or a bus is as good as a house, and it moves: where it is while this camera looks, and the car then.
 	struct FWall { FTransform At; FVector Seen; };
 	TArray<FWall> Walls;
@@ -3044,6 +3578,11 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 		}
 	}
 	const FBox Truck(FVector(-Hit.Half.X, -Hit.Half.Z, -1.5) * 100.0, FVector(Hit.Half.X, Hit.Half.Z, 3.0) * 100.0);
+	TArray<FGlpFence> Fences;
+	if (AskFences)
+	{
+		AskFences(Centre, 2200.0, Fences);
+	}
 	double Best = -1e9;
 	FVector Chosen = There;
 	for (int32 Step = 0; Step < 24; Step++)
@@ -3087,7 +3626,7 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 			for (const double High : { 118.0, 185.0, 270.0 })
 			{
 				Place.Z = Ground + High;
-				const double All = Score - (High - 118.0) * 0.004 - FMath::Abs(Place.Z - There.Z - 100.0) * 0.003 - 1.1 * Hidden(Place, Nose) - 0.8 * Hidden(Place, Middle);
+				const double All = Score - (High - 118.0) * 0.004 - FMath::Abs(Place.Z - There.Z - 100.0) * 0.003 - 1.1 * Hidden(Place, Nose, Fences) - 0.8 * Hidden(Place, Middle, Fences) - 0.6 * Hidden(Place, Tail, Fences);
 				if (All > Best)
 				{
 					Best = All;

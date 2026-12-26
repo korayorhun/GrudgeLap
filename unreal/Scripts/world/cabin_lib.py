@@ -2131,9 +2131,9 @@ class Cabin:
         log(f"{key}: eye {self.eye.round(3).tolist()}, wheel's hub {None if self.wheel is None else self.wheel[:3, 3].round(3).tolist()}, dials {None if self.dials is None else self.dials[:3, 3].round(3).tolist()}")
 
     # --- the old model -------------------------------------------------------------------------------------------------------------------------------------------------
-    def drop(self, node=None, material=None, low=None, high=None, keep_low=None, keep_high=None):
+    def drop(self, node=None, material=None, low=None, high=None, keep_low=None, keep_high=None, cut=False):
         """Takes triangles out of the old model: by a pattern of their node's (or an ancestor's) name, of their material, and by a box (low, high in Blender's axes; the triangle's middle counts),
-        not those in the keep box. `python cars_join.py --list <key>` names them."""
+        not those in the keep box. cut: the box cuts through the triangles, for an edge that stays in sight. `python cars_join.py --list <key>` names them."""
         rule = {}
         if node:
             rule["node"] = node
@@ -2144,6 +2144,8 @@ class Cabin:
             rule["box"] = turned(low, high)
         if keep_low is not None:
             rule["keep_box"] = turned(keep_low, keep_high)
+        if cut:
+            rule["cut"] = True
         self.rules.append(rule)
         self._shell = None
         return self

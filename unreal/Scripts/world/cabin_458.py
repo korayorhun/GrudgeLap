@@ -218,7 +218,8 @@ def dash():
         car.add("Cabin_Dash", carve(sewn(skin_, hide, c, 0.0050, 0.0036, 0.00064, 0.0085, seed=i), DUCTS, 1.0))
     car.add("Cabin_Dash", wrapped(name_plate(), hide, *hide.hit(car.eye, (0.440, 0.752, 0.121))), 0.03)
     strip_ = rect(0.003, top + k, U - 0.003, SKIN.V - 0.002, 0.004)
-    slots = [Hole(rect(a, top + 0.034, b, top + 0.046, 0.004), 0.014, 0.0010, "C_Dark") for a, b in ((U * 0.10, U * 0.36), (U * 0.375, U * 0.625), (U * 0.64, U * 0.90))]
+    # The demister's slots, seen four degrees over the strip: 12 mm wide they were six tenths of a rendered pixel high, and on the move a row of black dashes.
+    slots = [Hole(rect(a, top + 0.028, b, top + 0.054, 0.004), 0.014, 0.0010, "C_Dark") for a, b in ((U * 0.10, U * 0.36), (U * 0.375, U * 0.625), (U * 0.64, U * 0.90))]
     car.add("Cabin_Dash", panel(SKIN.lifted(wave(0.0004, 0.2, 5)), strip_, slots, 0.0015, 0.010, 0.014, mat="C_Trim"), 0.025)
 
 
@@ -887,5 +888,7 @@ if only is None or want("look"):
 keep_in(car)
 clear_of_arch(car)
 tuck(car)                                                                 # the doors as well: the mirrors' corner plates came through the paint and lay on it as light lines
-car.drop(node=r"^ScreenInnerBand$", low=(-0.9, -0.9, 0.0), high=(0.9, 0.474, 0.9))     # the old windscreen's black band where the new header stands (last: the scans above need it)
+# The old windscreen's black band where the new header stands (last: the scans above need it), cut through right behind the header's nose (y 0.482), which hides the edge. Its triangles are long: with whole
+# ones gone, what was left hung out in front of the nose as a torn edge, or, further forward, stood over the mirror as a row of spikes.
+car.drop(node=r"^ScreenInnerBand$", low=(-0.9, -0.9, 0.0), high=(0.9, 0.484, 0.9), cut=True)
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.9}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")

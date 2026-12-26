@@ -22,7 +22,7 @@ internal sealed class NativeSession(RaceSession session, int car)
 /// </summary>
 internal static class NativeApi
 {
-    public const int AbiVersion = 12;
+    public const int AbiVersion = 13;
     public const int TrafficFlag = 1;
     public const int SpeedRouteFlag = 2;
     /// <summary>With <see cref="TrafficFlag"/>: one of the drones is a truck and one a school bus (ABI 11), for a host that has models for them.</summary>
@@ -368,6 +368,54 @@ internal static class NativeApi
         return props.Count;
     }
 
+    /// <summary>What stands beside the road, from the host's own level (ABI 13), in place of the list before; all of it stands.</summary>
+    public static unsafe void SetRoadside(NativeSession native, ReadOnlySpan<NativeRoadsideThing> things)
+    {
+        var list = new RoadsideThing[things.Length];
+        for (var i = 0; i < things.Length; i++)
+        {
+            fixed (NativeRoadsideThing* t = &things[i]) list[i] = new RoadsideThing((RoadsideKind)t->Kind, ReadVector(t->Start), ReadVector(t->End));
+        }
+        native.Session.SetRoadside(list);
+    }
+
+    /// <summary>The list <see cref="SetRoadside"/> was given, with what the car has broken of it. Copies up to output.Length things; returns how many there are.</summary>
+    public static unsafe int Roadside(NativeSession native, Span<NativeRoadsideThing> output)
+    {
+        var roadside = native.Session.Roadside;
+        for (var i = 0; i < roadside.Things.Count && i < output.Length; i++)
+        {
+            var thing = roadside.Things[i];
+            fixed (NativeRoadsideThing* t = &output[i])
+            {
+                t->Kind = (int)thing.Kind;
+                Write(t->Start, thing.Start);
+                Write(t->End, thing.End);
+                t->Broken = roadside.IsBroken(i) ? 1 : 0;
+            }
+        }
+        return roadside.Things.Count;
+    }
+
+    /// <summary>What gave way in the last step, in the order it was met (ABI 13). Copies up to output.Length hits; returns how many there are.</summary>
+    public static unsafe int RoadsideHits(NativeSession native, Span<NativeRoadsideHit> output)
+    {
+        var hits = native.Session.RoadsideHits;
+        for (var i = 0; i < hits.Count && i < output.Length; i++)
+        {
+            fixed (NativeRoadsideHit* h = &output[i])
+            {
+                h->Index = hits[i].Index;
+                Write(h->Point, hits[i].Point);
+                Write(h->Velocity, hits[i].Velocity);
+            }
+        }
+        return hits.Count;
+    }
+
+    /// <summary>For staged tests (ABI 13): the car set down on the ground at a point, rolling (<see cref="RaceSession.Place"/>).</summary>
+    public static void Place(NativeSession native, float x, float z, float headingDegrees, float speed) => native.Session.Place(x, z, headingDegrees, speed);
+
     public static byte[] BestLap(NativeSession native) => native.Session.BestLap?.Serialize() ?? [];
 
     public static void LoadBestLap(NativeSession native, ReadOnlySpan<byte> data)
@@ -395,6 +443,8 @@ internal static class NativeApi
         if (car < 0 || car >= catalogue.Length) throw new ArgumentOutOfRangeException(nameof(car), car, $"there are {catalogue.Length} cars");
         return catalogue[car];
     }
+
+    private static unsafe Vector3 ReadVector(float* source) => new(source[0], source[1], source[2]);
 
     private static unsafe void Write(float* target, Vector3 v)
     {

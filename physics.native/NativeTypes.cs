@@ -133,6 +133,25 @@ public struct NativeTrafficBody
     public float WheelRadius;
 }
 
+/// <summary>glp_roadside_thing: something beside the road that the car may break (ABI 13).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeRoadsideThing
+{
+    public int Kind;
+    public fixed float Start[3];
+    public fixed float End[3];
+    public int Broken;
+}
+
+/// <summary>glp_roadside_hit: one of them giving way (ABI 13).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeRoadsideHit
+{
+    public int Index;
+    public fixed float Point[3];
+    public fixed float Velocity[3];
+}
+
 /// <summary>glp_prop: a roadside object of the track.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeProp

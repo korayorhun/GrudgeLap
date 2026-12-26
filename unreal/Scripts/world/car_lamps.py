@@ -2,8 +2,10 @@
 
 The level gives every lens of a model its clear glass (GLP_Lens) and lights whatever is called GLP_Brake with the brake and with the lamps, its red parts alone where it has a
 picture (build_scene.py, M_BrakeLamp). So the Mercedes stood there with lamps of clear glass and black plastic, the Clio's were black with one red ball, the 205's a painted
-panel that never lit, and the Golf's one flat red. Here the lamp keeps the model's own shape, inside and out, and gets a picture drawn for it: ribs, chambers, reflectors, the
-seams between them and the seal round it, all in the lamp's own plane (metres outwards along its front, metres up), so that both sides share one.
+panel that never lit, and the Golf's one flat red; those of the Testarossa, the 458, the BRZ and the McLaren were one even red, lit or not, and read as stickers. Here the lamp keeps the
+model's own shape, inside and out, and gets a picture drawn for it: ribs, chambers, reflectors, bulbs or diodes, the seams between them and the seal round it, all in the lamp's own plane
+(metres outwards along its front, metres up), so that both sides share one. What the picture shows bright burns brighter still when the lamp is lit (BRAKE_LAMP_HLSL), so a bulb is painted no more
+than twice as light as the glass round it.
 
 What is painted is ours; the arrangement follows the real cars. M_BrakeLamp reads the picture's colour alone, so relief is painted as light and shade, and red stays pure
 (green and blue under 3 % of it): the level lights by that."""
@@ -19,7 +21,8 @@ DUST = np.array((0.27, 0.225, 0.175), np.float32)
 
 # take: the triangles that become the lamp (cars_join.py's rules; both sides); away: what else leaves the model with them; lined: a part that stays and gets a skin in the
 # lamp's colours on it as far as the lens reaches (over: the lens). flat: the picture lies in a plane that looks this way (x, z), for a lamp with deep bowls; without it the
-# picture follows the front round the car's corner.
+# picture follows the front round the car's corner. both: a lamp whose glass has holes in the model takes those faces from the other side's (the Testarossa's right one lacked its whole lowest row,
+# the left one that row's outer end). seal, shade: how far the black rim and the shade at the edge reach in (metres), for lamps narrower than a hand.
 CARS = {
     "turbohatch": dict(take=[{"node": "GlassTaillight(Amber)?_0$"}], away=[{"node": "^TailLightInner.*_(TaillightRedDeep|TaillightAmber|TaillightInside|RedStripes)_0$"}]),
     "hothatch": dict(take=[{"material": "^GLP_Paint$", "triangles": 6912}]),
@@ -27,6 +30,10 @@ CARS = {
                  away=[{"node": "^Object_56$"}], flat=(0.50, 0.86)),
     "fleet": dict(take=[{"node": "_mat_lights_0$", "box": [[-0.87, 0.040, 2.37], [0.87, 0.258, 2.83]]}], away=[{"node": "_mat_lights_glass2_0$", "box": [[-0.87, 0.040, 2.37], [0.87, 0.258, 2.83]]}],
                   lined={"node": "_mat_plastic_0$", "box": [[-0.88, 0.030, 2.36], [0.88, 0.265, 2.84]]}, over={"node": "_mat_lights_glass_0$", "box": [[-0.88, 0.030, 2.36], [0.88, 0.265, 2.84]]}),
+    "flat12": dict(take=[{"node": "^Object_48$", "material": "^GLP_Brake$"}], flat=(0.0, 1.0), both=True, seal=(0.0006, 0.0016), shade=(0.001, 0.010)),
+    "458": dict(take=[{"node": "^TailLampFace_[LR]$", "material": "^GLP_Brake$"}], flat=(0.0, 1.0), seal=(0.0004, 0.0012), shade=(0.0005, 0.007)),
+    "brz": dict(take=[{"node": "^Object_9$", "material": "^GLP_Brake$"}], seal=(0.0004, 0.0012), shade=(0.0005, 0.007)),
+    "v8": dict(take=[{"node": "^Object_104$", "material": "^GLP_Brake$"}], seal=(0.0002, 0.0008), shade=(0.0003, 0.004)),
 }
 
 
@@ -44,9 +51,11 @@ class Lamp:
     """The right lamp's triangles and its picture's plane. Both lamps are kept (sides), the left one mirrored onto the right."""
 
     def __init__(self, car, said):
-        self.sides, self.pieces = [], []
+        self.sides, self.pieces, self.said = [], [], said
         for p, n, uv, t, name, look in taken(car, said["take"]):
             right = p[t].mean(1)[:, 0] > 0
+            if said.get("both"):
+                p, n, uv, t, right = completed(p, n, uv, t, right)
             for s, keep in ((1.0, right), (-1.0, ~right)):
                 if keep.any():
                     self.sides.append((s, p, n, t[keep]))
@@ -121,8 +130,8 @@ class Lamp:
 
     def finished(self, base):
         """The seal round the lamp, the shade at its edge and the dust of the road along its foot."""
-        base = base * (0.45 + 0.55 * step(self.edge, 0.002, 0.012))[..., None]
-        base = mixed(base, (0.012, 0.012, 0.012), 1 - step(self.edge, 0.0018, 0.0030))
+        base = base * (0.45 + 0.55 * step(self.edge, *self.said.get("shade", (0.002, 0.012))))[..., None]
+        base = mixed(base, (0.012, 0.012, 0.012), 1 - step(self.edge, *self.said.get("seal", (0.0018, 0.0030))))
         lies = np.clip(0.05 * step(-self.t, -0.35, 0.0) + 0.03 * np.clip(self.noise(1.5, 1, 2, 40), -1, 2), 0, 0.12)
         return np.clip(mixed(base, DUST * 0.6, lies * 0.35), 0, 1)
 
@@ -135,6 +144,32 @@ class Lamp:
             uv = np.stack([(self.along(p[used]) - self.s0) / (self.s1 - self.s0), (self.y1 - p[used, 1]) / (self.y1 - self.y0)], 1)
             out.add(p[used], n[used], np.clip(uv, 0.001, 0.999), back[t])
         return out
+
+
+def completed(p, n, uv, t, right):
+    """A pair of lamps in one mesh, each with the faces that only the other has, mirrored: a face is missing where no triangle of this side lies over its middle, seen from behind."""
+    mirror = np.array((-1.0, 1.0, 1.0))
+    a, b = p[t][..., :2], (p * mirror)[t][..., :2]                     # the sides as they stand, and mirrored
+    def covered(q, tri):
+        x, y, z = tri[:, 0], tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+        area = y[:, 0] * z[:, 1] - y[:, 1] * z[:, 0]
+        ok = np.abs(area) > 1e-9
+        d = q[:, None] - x[None, ok]
+        u = (d[..., 0] * z[ok, 1] - d[..., 1] * z[ok, 0]) / area[ok]
+        v = (y[ok, 0] * d[..., 1] - y[ok, 1] * d[..., 0]) / area[ok]
+        return ((u > -1e-3) & (v > -1e-3) & (u + v < 1.001)).any(1)
+    points, more, side = [p], [t], [right]
+    faces = np.abs(np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[:, 2]) > 1e-9       # what looks backwards; the rims' thin faces have no middle to test
+    for own in (True, False):
+        there = np.flatnonzero((right != own) & faces)
+        gone = there[~covered(b[there].mean(1), a[(right == own) & faces])]
+        if len(gone):
+            print(f"{'right' if own else 'left'} lamp: {len(gone)} faces taken over from the other side")
+            points.append(p * mirror)
+            more.append(t[gone][:, ::-1] + len(p) * (len(points) - 1))
+            side.append(np.full(len(gone), own))
+    copies = len(points)
+    return (np.concatenate(points), np.concatenate([n] + [n * mirror] * (copies - 1)), np.tile(uv, (copies, 1)), np.concatenate(more), np.concatenate(side))
 
 
 def taken(car, rules):
@@ -282,6 +317,37 @@ def fleet(lamp):
     return np.where(white[..., None], clear[..., None] * np.array((0.98, 1.0, 1.0)), base)
 
 
+def flat12(lamp):
+    """Plain red glass with upright flutes, two bulbs side by side behind it, a wall between their chambers."""
+    S, Y, u = lamp.S, lamp.Y, lamp.u
+    fine, cloud = lamp.noise(0.6, 51, 40, 500), lamp.noise(1.3, 52, 2, 30)
+    value = 0.330 + 0.36 * bulb(lamp, 0.255, 0.56, 0.13, 0.34) + 0.36 * bulb(lamp, 0.745, 0.56, 0.13, 0.34) + 0.018 * cloud
+    value = value * (1 + 0.17 * ribs(S, 0.0080, 0.5) + 0.08 * ribs(Y, 0.0034) + 0.03 * fine)
+    return mixed(red(value), (0.020, 0.009, 0.009), seam((u - 0.5) * (lamp.s1 - lamp.s0), 0.0008, 0.0018) * 0.7)
+
+
+def ring458(lamp):
+    """A ring of dark red glass cut into 32 sectors, a diode under the dome that the model has in each, their light run together into a pale circle."""
+    s, y = (lamp.s0 + lamp.s1) / 2, (lamp.y0 + lamp.y1) / 2
+    d, f = np.hypot(lamp.S - s, lamp.Y - y), np.mod(np.arctan2(lamp.S - s, lamp.Y - y) / (2 * math.pi / 32), 1.0) - 0.5
+    across, along = d - 0.0625, f * 2 * math.pi / 32 * 0.0625
+    value = 0.165 + 0.055 * ribs(f + 0.5, 1.0, 0.5) + 0.16 * np.exp(-(across / 0.0085) ** 2) + 0.42 * np.exp(-(np.hypot(across, along) / 0.0036) ** 2) + 0.010 * lamp.noise(1.3, 62, 2, 30)
+    return mixed(red(value), (0.020, 0.006, 0.006), seam((np.abs(f) - 0.5) * 2 * math.pi / 32 * d, 0.0002, 0.0006) * 0.5)
+
+
+def brz(lamp):
+    """A tube of light that follows the lens's outline a finger's breadth inside it, dark red glass with level ribs round it."""
+    value = 0.150 + 0.035 * ribs(lamp.Y, 0.0050) + 0.015 * lamp.noise(1.3, 72, 2, 30) + 0.12 * np.exp(-((lamp.edge - 0.0095) / 0.0075) ** 2)
+    return red(value + 0.36 * np.exp(-((lamp.edge - 0.0095) / 0.0030) ** 2) * (1 + 0.10 * ribs(lamp.S, 0.0120, 0.5)))
+
+
+def v8(lamp):
+    """A bar of light: pale along its middle, a diode every twelve millimetres just to be made out."""
+    half = float(np.percentile(lamp.edge[lamp.shape], 97))
+    core = step(lamp.edge, 0.25 * half, 0.95 * half)
+    return red(0.150 + (0.38 + 0.09 * ribs(lamp.S, 0.0120, 0.5)) * core + 0.010 * lamp.noise(1.3, 82, 2, 30))
+
+
 def build(key, car, file):
     """The lamps as a mesh with its material in the file, and the rules that take the old ones away; None for a car that keeps its own."""
     if key not in CARS:
@@ -291,7 +357,7 @@ def build(key, car, file):
     lamp.sampled = lambda look, uv: sampled(car, look, uv)
     if key == "clio":
         lamp.bowl = bowl(lamp)
-    base = lamp.finished({"turbohatch": turbohatch, "hothatch": hothatch, "clio": clio, "fleet": fleet}[key](lamp))
+    base = lamp.finished({"turbohatch": turbohatch, "hothatch": hothatch, "clio": clio, "fleet": fleet, "flat12": flat12, "458": ring458, "brz": brz, "v8": v8}[key](lamp))
     file.doc["materials"].append({"name": "GLP_Brake", "pbrMetallicRoughness": {"baseColorTexture": file.image(base, True), "metallicFactor": 0.0, "roughnessFactor": 0.15}})
     print(f"{key}: tail lamps, {1000 * (lamp.s1 - lamp.s0):.0f} mm along their front by {1000 * (lamp.y1 - lamp.y0):.0f} mm, {sum(len(t) for _, _, _, t in lamp.sides)} triangles")
     return lamp.meshes(), len(file.doc["materials"]) - 1, said["take"] + said.get("away", [])

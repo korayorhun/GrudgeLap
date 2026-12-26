@@ -81,8 +81,11 @@ float left = cover * thick;
 if (Fine.z > 0.0)
 {
 	left = 1.0 - pow(1.0 - 0.985 * cover, thick * pow(2.0 * uneven + 0.04, 0.8 * (1.0 - thick)));
-	left *= saturate((left - (0.05 + 0.22 * (1.0 - torn)) * thick) / 0.30);
-	light += (Sky.rgb * 0.5 + Sun.rgb * 0.15) * float3(1.0, 0.9, 0.76) * cover * (1.0 - left);
+	// Its rim is cut by the noise. While the cloud is young its simulated edge falls from full to nothing over a cell or two, and a step on top of that was a jigsaw piece laid on the sky: there the
+	// step is a long slope, and the pale rim, which is for old smoke, stays out.
+	float young = Narrow < 0.99 ? (1.0 - smoothstep(0.5, 1.3, Frame.x / Rate - Begins)) * thick : 0.0;      // the ball's picture grows (Narrow), the engine's fire goes round and round
+	left *= saturate((left - (0.05 + 0.22 * (1.0 - torn)) * thick * (1.0 - 0.6 * young)) / lerp(0.30, 0.85, young));
+	light += (Sky.rgb * 0.5 + Sun.rgb * 0.15) * float3(1.0, 0.9, 0.76) * cover * (1.0 - left) * (1.0 - 0.85 * young);
 }
 light *= left / max(cover, 0.02);
 // Soft where it meets the ground or the car, and gone before it touches the eye.
@@ -185,6 +188,53 @@ float along = smoothstep(0.0, 0.15, UV.y) * smoothstep(0.0, 0.5, 1.0 - UV.y);
 float3 made = Colour * across * along * 1.6;
 float top = max(made.r, max(made.g, made.b));
 return made * min(1.0, 60.0 * Sun.a / max(top, 1e-4));"""
+
+
+TRACE_HLSL = """// What a wreck leaves on the road and on what it struck (crash_sheets.py, traces). Told: the car's paint, and how much of it is there by now, which only grows (GlpCrash.cpp, MoveTraces).
+float4 t = Texture2DSample(Marks, MarksSampler, UV);
+// A mark is thrown through a box: what stands in it upright, a tyre or the tower's foot, would take the road's marks as streaks. So by the surface's own slope, which its place on the picture tells.
+float level = abs(normalize(cross(ddx(Place), ddy(Place)) + 1e-8).z);
+float amount = Told.a, takes = Kind < 3.5 ? smoothstep(0.45, 0.75, level) : 1.0 - smoothstep(0.55, 0.85, level);
+Roughness = 0.5;
+Cover = 0.0;
+if (Kind < 0.5)
+{
+	// Splinters, each from the moment it has come down, and the dust between them.
+	float lies = t.r * smoothstep(t.b - 0.03, t.b + 0.03, amount) * 0.95, dust = t.a * 0.35 * amount;
+	float glass = smoothstep(0.62, 0.88, t.g), paint = smoothstep(0.12, 0.38, t.g) * (1.0 - glass);
+	float3 piece = lerp(lerp(float3(0.018, 0.018, 0.019), Told.rgb * 0.9, paint), float3(0.74, 0.80, 0.78), glass);
+	Cover = max(lies, dust);
+	float share = lies / max(Cover, 1e-3);
+	Cover *= takes;
+	Roughness = lerp(0.85, lerp(0.5, 0.12, glass), share);
+	return lerp(float3(0.30, 0.28, 0.25), piece, share);
+}
+if (Kind < 1.5)
+{
+	// Water with oil and rust in it: it soaks the stone dark, and stands in the hollows.
+	float late = t.r * 1.25, wet = smoothstep(late - 0.05, late + 0.015, amount), deep = saturate((amount - late) * 3.0) * t.g;
+	Cover = wet * (0.60 + 0.30 * deep) * takes;
+	Roughness = lerp(0.34, 0.08, deep);
+	return lerp(float3(0.020, 0.019, 0.017), float3(0.012, 0.016, 0.012), deep);
+}
+if (Kind < 2.5)
+{
+	Cover = 0.85 * t.b * amount * takes;
+	Roughness = 0.72;
+	return 0.014;
+}
+if (Kind < 3.5)
+{
+	// Stone ground to powder along the scores.
+	Cover = 0.8 * t.a * amount * takes;
+	Roughness = 0.75;
+	return float3(0.36, 0.345, 0.32);
+}
+// The band where the front was pressed against it: its paint, the bumper's black, and through to what is under the wall's own paint.
+float bare = t.b, black = 0.9 * t.g * (1.0 - bare), rubbed = 0.85 * t.r * (1.0 - bare) * (1.0 - black);
+Cover = (bare + black + rubbed) * amount * takes;
+Roughness = 0.55;
+return (float3(0.22, 0.17, 0.13) * bare + 0.02 * black + Told.rgb * 0.8 * rubbed) / max(bare + black + rubbed, 1e-3);"""
 
 
 def collection():
@@ -306,11 +356,30 @@ def small_things(mpc):
     ue.finish(m, usages=("instances",), base=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -500, 0, data_index=0), roughness=scene.node(m, unreal.MaterialExpressionPerInstanceCustomData, -500, 200, data_index=3))
 
 
+def traces():
+    """The decals of a wreck: one material, and a look for each kind of mark. The game lays them at a crash; a level has none."""
+    pictures = {name: number_texture(name, os.path.join(FOLDER, f"{name}.png"), address=unreal.TextureAddress.TA_CLAMP) for name in ("litter", "spill", "scar")}
+    m = ue.new_material("Crash", "M_CrashTrace", material_domain=unreal.MaterialDomain.MD_DEFERRED_DECAL, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT)
+    told = scene.node(m, unreal.MaterialExpressionDecalColor, -900, 300)
+    made = ue.custom(m, TRACE_HLSL, {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, 0), "Marks": picture(m, "Marks", pictures["litter"], -900, 150), "Told": (told, "RGBA"),
+                                     "Kind": ue.scalar(m, "Kind", 0.0, -900, 450),
+                                     "Place": scene.node(m, unreal.MaterialExpressionWorldPosition, -900, 550, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE)}, {"Roughness": 1, "Cover": 1}, description="GrudgeLap wreck's traces")
+    ue.finish(m, usages=(), base=made, roughness=(made, "Roughness"), opacity=(made, "Cover"))
+    for kind, (name, look) in enumerate((("litter", "litter"), ("spill", "spill"), ("rubber", "spill"), ("scored", "spill"), ("scar", "scar"))):
+        ue.instance("Crash", f"MI_Crash_{name}", m, scalars={"Kind": float(kind)}, textures={"Marks": pictures[look]})
+
+
 def innards_paint():
-    """What is under the bonnet: every piece's own colour in its vertices, how much of a metal it is in their alpha, oil and dust over it."""
+    """What is under the bonnet: every piece's own colour in its vertices, how much of a metal it is in their alpha, oil and dust over it. As they are written they are the paint of a clean dark part in the
+    open; under a bonnet that stands open a hand's breadth the engine's own bounced light finds next to nothing, and the gap was a hole cut out of the picture. So they are lifted here, and get a fifth of
+    the hour's light in the air (MPC_Weather), more where they look up."""
     m = ue.new_material("Crash", "M_CrashInnards", two_sided=True)
-    colour = scene.node(m, unreal.MaterialExpressionVertexColor, -600, 0)
-    ue.finish(m, usages=(), base=colour, metallic=(colour, "A"), roughness=scene.node(m, unreal.MaterialExpressionConstant, -600, 250, r=0.58), specular=scene.node(m, unreal.MaterialExpressionConstant, -600, 350, r=0.35))
+    vertex = scene.node(m, unreal.MaterialExpressionVertexColor, -900, 0)
+    colour = ue.custom(m, "return pow(max(Colour, 1e-4), 0.72);", {"Colour": vertex}, {}, x=-600, description="GrudgeLap innards")
+    air = scene.node(m, unreal.MaterialExpressionCollectionParameter, -900, 500, collection=eal.load_asset("/Game/GrudgeLap/Materials/MPC_Weather"), parameter_name="AirLight")
+    day = ue.custom(m, "return Colour * Air.rgb * 0.2 * min(Air.a * 12.5, 1.0) * lerp(0.35, 1.0, saturate(N.z * 0.5 + 0.5));", {"Colour": colour, "Air": (air, ""), "N": scene.node(m, unreal.MaterialExpressionPixelNormalWS, -900, 650)}, {}, x=-600, y=500,
+                    description="GrudgeLap daylight under the bonnet")
+    ue.finish(m, usages=(), emissive=day, base=colour, metallic=(vertex, "A"), roughness=scene.node(m, unreal.MaterialExpressionConstant, -600, 250, r=0.58), specular=scene.node(m, unreal.MaterialExpressionConstant, -600, 350, r=0.35))
     return m
 
 
@@ -374,6 +443,7 @@ def crash():
     sheets(mpc)
     hurt_paints()
     small_things(mpc)
+    traces()
     if os.path.exists(os.path.join(FOLDER, "crash_bits.glb")):
         ue.meshes("Crash", os.path.join(FOLDER, "crash_bits.glb"), nanite=False)
     bodies()

@@ -911,6 +911,38 @@ Rebuild (each recording under its own number, in one folder or in folders of the
 
 Freesound previews: https://cdn.freesound.org/previews/164/164939_2986493-hq.mp3, https://cdn.freesound.org/previews/402/402016_4415905-hq.mp3, https://cdn.freesound.org/previews/584/584204_13174353-hq.mp3, https://cdn.freesound.org/previews/452/452670_612689-hq.mp3, https://cdn.freesound.org/previews/453/453367_612689-hq.mp3, https://cdn.freesound.org/previews/545/545562_6233742-hq.mp3, https://cdn.freesound.org/previews/341/341069_3366749-hq.mp3, https://cdn.freesound.org/previews/806/806423_13017680-hq.mp3, https://cdn.freesound.org/previews/828/828101_6775466-hq.mp3. BigSoundBank: the MP3 on each sound's page.
 
+### The roadside that gives way (0.95)
+
+What the car breaks beside the road: `roadside_wood_1.wav` ... `roadside_wood_4.wav` (a rail fence), `roadside_wire_1.wav` ... `roadside_wire_3.wav` (a wire fence), `roadside_post_1.wav` ... `roadside_post_3.wav` (a marker post), `roadside_box_1.wav`, `roadside_box_2.wav` (a letter box), `roadside_planks_1.wav` ... `roadside_planks_3.wav` (a barrier's boards), `roadside_gate_1.wav`, `roadside_gate_2.wav` (a gate), all in `crash/`, made by `tools/make-roadside-sounds.py` from the recordings that THIRD_PARTY.md lists. No free recording of a car driving through such things was found: each file lays recordings of the things themselves over one another and, quieter, an empty car body smacked with the hand (798843; only its first ten blows, which are single ones). Nothing is synthesised. Each part's channel, its blow's place in the recording in seconds, its loudest tenth of a second against the first part's:
+
+| File | From | Length |
+|---|---|---|
+| `roadside_wood_1.wav` | 352184 (left) from 0.684; 798843 (left) from 1.4275 at -7 dB | 1.10 s |
+| `roadside_wood_2.wav` | 869103 (left) from 3.8713; 352191 (left) from 0.5773 at -2 dB; 798843 (right) from 4.9139 at -4 dB | 0.68 s |
+| `roadside_wood_3.wav` | 352208 (right) from 0.1228; 798843 (left) from 6.6415 at -7 dB | 0.90 s |
+| `roadside_wood_4.wav` | 869103 (right) from 2.6552; 322147 (left) from 113.626 at -3 dB; 798843 (right) from 2.841 at -4 dB | 0.95 s |
+| `roadside_wire_1.wav` | 153110 (left) from 0.023; 798843 (left) from 1.4275 at -10 dB | 1.30 s |
+| `roadside_wire_2.wav` | 153110 (left) from 6.4902; 516306 from 1.748 at -4 dB | 1.30 s |
+| `roadside_wire_3.wav` | 7149 (right) from 0.001; 153110 (left) from 1.8268 at -4 dB; 798843 (left) from 6.6415 at -10 dB | 1.20 s |
+| `roadside_post_1.wav` | 455808 (right) from 21.9429; 176661 (left) from 0 at -5 dB; 798843 (left) from 1.4275 at -5 dB | 0.42 s |
+| `roadside_post_2.wav` | 176656 (left) from 0; 798843 (left) from 6.6415 at -4 dB | 0.42 s |
+| `roadside_post_3.wav` | 455808 (right) from 10.0213; 176659 (left) from 0 at -5 dB; 798843 (left) from 7.9224 at -5 dB | 0.42 s |
+| `roadside_box_1.wav` | 611284 (left) from 1.1202; 698124 (left) from 0.7 at -12 dB, 0.3 s later; 798843 (right) from 4.9139 at -7 dB | 0.90 s |
+| `roadside_box_2.wav` | 697567 (left) from 0.973; 798843 (left) from 12.5285 at -7 dB | 1.20 s |
+| `roadside_planks_1.wav` | 589866 from 0.6634; 798843 (right) from 2.841 at -8 dB | 1.20 s |
+| `roadside_planks_2.wav` | 589866 from 5.3787; 798843 (right) from 4.9139 at -8 dB | 1.50 s |
+| `roadside_planks_3.wav` | 589866 from 10.7757; 798843 (left) from 12.5285 at -8 dB | 1.20 s |
+| `roadside_gate_1.wav` | 219587 (right) from 3.057; 798843 (left) from 1.4275 at -7 dB | 1.40 s |
+| `roadside_gate_2.wav` | 207137 from 2.965; 193712 (left) from 10.8354 at -3 dB; 494823 (left) from 0.46 at -5 dB; 798843 (left) from 0.0135 at -6 dB | 1.30 s |
+
+48 kHz mono, 16 bits, at -13 LUFS in the loudest tenth of a second (`roadside_wood_2.wav` and `roadside_wood_4.wav` at -14: their cracks are nearly all peak, and no peak is held by more than 8 dB), no peak over -1.5 dBFS.
+
+Rebuild (each recording under its own number, in one folder or in folders of their own; about 20 s):
+
+    python -I tools/make-roadside-sounds.py <folder of sources> game/assets/audio/crash
+
+The blows' places are those in Freesound's Ogg previews: https://cdn.freesound.org/previews/7/7149_1112-hq.ogg, https://cdn.freesound.org/previews/153/153110_2042792-hq.ogg, https://cdn.freesound.org/previews/176/176656_2888453-hq.ogg, https://cdn.freesound.org/previews/176/176659_2888453-hq.ogg, https://cdn.freesound.org/previews/176/176661_2888453-hq.ogg, https://cdn.freesound.org/previews/193/193712_2158881-hq.ogg, https://cdn.freesound.org/previews/207/207137_2568776-hq.ogg, https://cdn.freesound.org/previews/219/219587_71257-hq.ogg, https://cdn.freesound.org/previews/322/322147_4415905-hq.ogg, https://cdn.freesound.org/previews/352/352184_5121236-hq.ogg, https://cdn.freesound.org/previews/352/352191_5121236-hq.ogg, https://cdn.freesound.org/previews/352/352208_5121236-hq.ogg, https://cdn.freesound.org/previews/455/455808_612689-hq.ogg, https://cdn.freesound.org/previews/494/494823_2309965-hq.ogg, https://cdn.freesound.org/previews/516/516306_5408716-hq.ogg, https://cdn.freesound.org/previews/589/589866_5672786-hq.ogg, https://cdn.freesound.org/previews/611/611284_12228871-hq.ogg, https://cdn.freesound.org/previews/697/697567_4877546-hq.ogg, https://cdn.freesound.org/previews/698/698124_4877546-hq.ogg, https://cdn.freesound.org/previews/798/798843_9839964-hq.ogg, https://cdn.freesound.org/previews/869/869103_11162537-hq.ogg. Every licence was read on the recording's own page on 26 December 2026.
+
 ## Exhaust pops (`v8/pop1.wav` … `v8/pop5.wav`, `v8/crackle.wav`)
 
 One-shots cut from Freesound #797835 "Car Antilag (No cleanup, 32float)" by modusmogulus,

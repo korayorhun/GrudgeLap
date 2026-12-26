@@ -15,7 +15,8 @@ from car_plates import Mesh, ndi, np, step, unit
 
 STRIPS = [  # triangles of the part, the bead's width, the middle its cuts turn round (x, z) and where it looks; None: cut across the car
     (3136, 0.0120, (0.35, -1.13), -1.0), (5696, 0.0120, (0.35, 1.66), 1.0), (7904, 0.0100, None, 0.0)]
-SCRIPTS = {"flat12": dict(node="^Object_11[34]$", material="^badge$", by=0.0008, rough=0.60)}
+# colour, metal: the model's chrome (0.65, 0.8) stood white in the sun on deep red, and every stroke that a pixel met or missed showed; at half that contrast the name reads the same from picture to picture.
+SCRIPTS = {"flat12": dict(node="^Object_11[34]$", material="^badge$", by=0.0008, rough=0.60, colour=(0.300, 0.306, 0.312), metal=0.45)}
 BADGES = {"GTI": (1792, 0.283), "1.9": (1792, 0.330)}                  # by the height of its middle
 
 
@@ -234,7 +235,7 @@ def script(key, car, file):
     sound = np.linalg.norm(n, axis=1) > 1e-12
     t, n = t[sound], n[sound]
     look = next(m for m in car.doc["materials"] if re.search(said["material"], m.get("name", "")))
-    look = dict(look, name="Script", pbrMetallicRoughness=dict(look["pbrMetallicRoughness"], roughnessFactor=said["rough"]))
+    look = dict(look, name="Script", pbrMetallicRoughness=dict(look["pbrMetallicRoughness"], baseColorFactor=[*said["colour"], 1.0], metallicFactor=said["metal"], roughnessFactor=said["rough"]))
     mesh = Mesh().add(t.reshape(-1, 3), np.repeat(n, 3, 0), np.zeros((3 * len(t), 2)), np.arange(3 * len(t)))
     file.node("Body_Script", file.mesh("Body_Script", [(mesh, file.copied(look))]))
     print(f"{key}: its name in strokes {2000 * said['by']:.1f} mm wider, {len(t)} triangles")

@@ -1182,7 +1182,8 @@ def main():
             # The black edge that the models' windows lack (0.93), in the glass's own mesh.
             bands, told = car_bands.rings(key, glass.panes, np.concatenate(solid_body))
             for look, (position, normal, triangles) in bands.items():
-                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1], 2 * RUBBER if look == "rubber" else None) - offsets["materials"], position, normal, triangles)
+                # A print is under the pane, which mirrors for it; one on top of it mirrors by itself (car_bands.py).
+                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1], {"rubber": 2 * RUBBER, "print": 0.0}.get(look)) - offsets["materials"], position, normal, triangles)
             for line in told:
                 print(f"{car}: {line}")
         nodes = []

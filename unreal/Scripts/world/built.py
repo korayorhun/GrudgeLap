@@ -99,7 +99,9 @@ def master(kind):
             mel.connect_material_expressions(returned_light(m, *how["retro"], "saturate(2.0 * dot(normalize(N), l))", how.get("soft", False)), "", back, "B")
             outputs["emissive"] = back
         if "specular" in how:
-            outputs["specular"] = how["specular"]
+            # Under a low sun a tenth of it: with the sun behind the player a sign far ahead stands level with both of them, three degrees beside the sun's mirror image, and its green went blank.
+            outputs["specular"] = ue.custom(m, f"return {how['specular']} * lerp(0.1, 1.0, smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z)));", {}, {}, x=-400, y=700, size=1,
+                                            description="Film")
         if how.get("glow"):
             outputs["emissive"] = ue.vector(m, "Glow", (0.0, 0.0, 0.0, 0.0), -400, 900)
         if how.get("wire"):
@@ -126,8 +128,10 @@ def line():
     as a pale one, six to twenty times too strong: no opaque line is right before both."""
     if "line" not in _masters:
         # Out of the front layer of the translucent things, which gets traced reflections of its own: one line in the picture would set off that whole pass.
+        # It writes its motion and depth, down to the faintest pixel (the clip value): without them the upscaler took the wires' past from where the sky behind them had been, and in every bend each wire broke up into
+        # rows of dashes.
         m = ue.new_material(BUILT, "M_BuiltLine", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING,
-                            allow_front_layer_translucency=False)
+                            allow_front_layer_translucency=False, output_translucent_velocity=True, opacity_mask_clip_value=0.02)
         # Outward: for a line close behind the loop's grating (ropes) the way out of the loop there, nothing for any other. Looked at that way it shows only as far as the grating lets through.
         outward = ue.vector(m, "Outward", (0.0, 0.0, 0.0, 0.0), -900, 2700)
         outward.set_editor_property("use_custom_primitive_data", True)
@@ -234,14 +238,15 @@ def tagged(tag):
     return next((a for a in ue.actor_sub.get_all_level_actors() if a.actor_has_tag(tag)), None)
 
 
-def piece(package, file, preserve=None, fallback=0.05, nanite=True):
+def piece(package, file, preserve=None, fallback=0.05, nanite=True, trim=None):
     """One file's mesh and its materials."""
     path = os.path.join(SOURCES, package, file)
-    return next(iter(ue.meshes(package, path, nanite=nanite, preserve=preserve, fallback=fallback).values())), path
+    return next(iter(ue.meshes(package, path, nanite=nanite, preserve=preserve, fallback=fallback, trim=trim).values())), path
 
 
-def place(label, package, files, table, plant=None, folder="World/Built", preserve=None, **how):
-    """A placement table spread over a kind's variants, one instanced component each (how: ue.instances)."""
+def place(label, package, files, table, plant=None, folder="World/Built", preserve=None, tag=None, **how):
+    """A placement table spread over a kind's variants, one instanced component each (how: ue.instances). tag: what the game finds them by, to break them; a variant that is broken
+    already has none."""
     files = [f for f in files if os.path.exists(os.path.join(SOURCES, package, f))]
     placed = rows(table)
     if not files or not placed:
@@ -253,7 +258,7 @@ def place(label, package, files, table, plant=None, folder="World/Built", preser
     for file, group in groups.items():
         if group:
             mesh, path = piece(package, file, preserve)
-            ue.instances(f"{label}-{os.path.splitext(os.path.basename(file))[0]}", mesh, ue.transforms(group), materials=looks(package, path, plant), folder=folder, **how)
+            ue.instances(f"{label}-{os.path.splitext(os.path.basename(file))[0]}", mesh, ue.transforms(group), materials=looks(package, path, plant), folder=folder, tag=None if "broken" in file else tag, **how)
     log(f"{label}: {len(placed)} on {len(files)} mesh(es)")
     return len(placed)
 
@@ -261,6 +266,31 @@ def place(label, package, files, table, plant=None, folder="World/Built", preser
 # ---- the ranch country: fences, poles, posts, the branch line and its train, hay -------------------------
 
 TRAIN = ("locomotive", "boxcar_1", "hopper", "tankcar", "flatcar", "boxcar_2")   # GLP.Train0 (the locomotive) to GLP.Train5
+ROADSIDE = {"gate": "GLP.Roadside.Gate", "mailbox": "GLP.Roadside.Mailbox"}      # which of the small things (place.py) give way to a car
+
+
+def parts(plant):
+    """What the roadside breaks into (rural_parts.py): one actor a piece, hidden and far below the ground, where the game finds its mesh and its materials by the tag GLP.Part.<name>.
+    GLP.PartStood: where the piece stood, an FTransform in the whole mesh's own space (x, y, z, and the quaternion's x, y, z, w); not for what lies where the blow lays it. GLP.PartMass: kg."""
+    folder = os.path.join(SOURCES, "Rural", "parts")
+    with open(os.path.join(SOURCES, "Rural", "manifest.json"), encoding="utf-8") as f:
+        book = json.load(f)
+    files = sorted(f for f in os.listdir(folder) if f.endswith(".glb")) if os.path.isdir(folder) else []
+    for file in files:
+        name, entry = file[:-4], book[f"parts/{file}"]
+        mesh, path = piece("Rural", f"parts/{file}", trim=0.5)
+        # The steel things' pieces wear the steel package's materials.
+        package = "Steel" if any(slot.startswith("W_Steel_") for slot in entry["materials"]) else "Rural"
+        actor = ue.spawn(f"Rural-Part-{name}", mesh, (0.0, 0.0, -5000.0), folder="World/Built/Parts", materials=looks(package, path, plant))
+        tags = [f"GLP.Part.{name}", f"GLP.PartMass={entry['kg']:g}"] + (["GLP.PartStood=" + ",".join(f"{v:g}" for v in entry["stood"])] if "stood" in entry else [])
+        actor.set_editor_property("tags", [unreal.Name(t) for t in tags])
+        actor.set_actor_hidden_in_game(True)
+        component = actor.static_mesh_component
+        component.set_mobility(unreal.ComponentMobility.MOVABLE)
+        component.set_collision_profile_name("NoCollision")                       # ue.spawn's setting alone is lost on loading: a static mesh actor takes its mesh's profile again
+        component.set_editor_property("visible_in_ray_tracing", False)
+        component.set_editor_property("affect_distance_field_lighting", False)
+    log(f"Rural-Part: {len(files)} pieces")
 
 
 def rural(plant):
@@ -271,11 +301,11 @@ def rural(plant):
     for actor in list(export_actors()):
         if actor.get_actor_label().startswith("_Node3D_") and actor.get_actor_location().length() < 1.0 and actor.get_attached_actors():
             scene.destroy_with_children(actor)
-    place("Rural-FenceBuck", "Rural", variants("fences/fence_buck", 6, "broken"), "fence_buck", cull=900)
-    place("Rural-FenceWire", "Rural", variants("fences/fence_wire", 6, "broken"), "fence_wire", plant=plant, cull=500)   # keeping its area blew the wire up into brown shards
-    place("Rural-FenceBuckEnd", "Rural", ["fences/fence_buck_end.glb"], "fence_buck_end", cull=900)
-    place("Rural-FenceWireEnd", "Rural", ["fences/fence_wire_end.glb"], "fence_wire_end", plant=plant, cull=500)
-    place("Rural-Pole", "Rural", variants("poles/pole", 4), "poles", ray_traced=True)
+    place("Rural-FenceBuck", "Rural", variants("fences/fence_buck", 6, "broken"), "fence_buck", cull=900, tag="GLP.Roadside.RailFence")
+    place("Rural-FenceWire", "Rural", variants("fences/fence_wire", 6, "broken"), "fence_wire", plant=plant, cull=500, tag="GLP.Roadside.WireFence")   # keeping its area blew the wire up into brown shards
+    place("Rural-FenceBuckEnd", "Rural", ["fences/fence_buck_end.glb"], "fence_buck_end", cull=900, tag="GLP.Roadside.RailFenceEnd")
+    place("Rural-FenceWireEnd", "Rural", ["fences/fence_wire_end.glb"], "fence_wire_end", plant=plant, cull=500, tag="GLP.Roadside.WireFenceEnd")
+    place("Rural-Pole", "Rural", variants("poles/pole", 4), "poles", ray_traced=True, tag="GLP.Roadside.Pole")
     place("Rural-Track", "Rural", variants("railway/track", 4), "railway", plant=plant, cull=900)
     place("Rural-Crossing", "Rural", variants("railway/crossing", 2), "crossing")
     place("Rural-Bale", "Rural", variants("hay/round", 3), "hay_round", plant=plant, preserve="area", ray_traced=True)
@@ -286,7 +316,7 @@ def rural(plant):
     place("Rural-Rock", "Rural", variants("rocks/rock", 6), "rock", cull=260)
     cows()
     for table in sorted(f[:-4] for f in os.listdir(os.path.join(SOURCES, "Scatter")) if f.startswith("small_")):
-        place(f"Rural-{table}", "Rural", [f"small/{table[6:]}.glb"], table, plant=plant, cull=500)
+        place(f"Rural-{table}", "Rural", [f"small/{table[6:]}.glb"], table, plant=plant, cull=500, tag=ROADSIDE.get(table[6:].split("_")[0]))
 
     # The conductors: one-metre pieces stretched from point to point.
     pieces = []
@@ -307,6 +337,7 @@ def rural(plant):
         if i == 0:
             scene.tag(actor, "GLP.Diesel")                                     # the game leaves the steam engine's sound out
     signs("Crossbuck", lambda label: "railway/crossbuck.glb", "Rural")
+    parts(plant)
 
 
 def cow_material():
@@ -457,7 +488,9 @@ def steel():
         ue.remove([f"Steel-{kind}*"])
         for i, (_, label, at, yaw) in enumerate(world_props(kind)):
             mesh, path = piece("Steel", choose(label))
-            ue.spawn(f"Steel-{kind}-{i}", mesh, at, yaw, folder="World/Built/Steel", materials=looks("Steel", path))
+            actor = ue.spawn(f"Steel-{kind}-{i}", mesh, at, yaw, folder="World/Built/Steel", materials=looks("Steel", path), tag="GLP.Roadside.Sawhorse" if kind == "Barrier" else None)
+            if kind == "Barrier":
+                actor.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)   # the game takes it away when a car has gone through it
     # The bridges, the overpasses and the loop's frame: all of the export's decks, rails and pillars; the loop's grating stays.
     clear("Pier")
     ue.remove(["LoopFrame-Stunt", "Towers", "Slab-*", "Railings-*", "Pillars-*"])
@@ -478,7 +511,7 @@ def steel():
         ue.spawn("Steel-WaterTower", mesh, at, 40.0, folder="World/Built/Steel", materials=looks("Steel", path))
     ue.remove(["Steel-Marker*"])
     for colour in ("Amber", "White"):
-        place(f"Steel-Marker{colour}", "Steel", [f"SM_Delineator_{colour}_{v}.glb" for v in "ABCD"], f"markers_{colour.lower()}", folder="World/Built/Steel", cull=700)
+        place(f"Steel-Marker{colour}", "Steel", [f"SM_Delineator_{colour}_{v}.glb" for v in "ABCD"], f"markers_{colour.lower()}", folder="World/Built/Steel", cull=700, tag="GLP.Roadside.Marker")
 
 
 # ---- the farms, the gas station and the hut --------------------------------------------------------------

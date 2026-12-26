@@ -338,9 +338,12 @@ def dash():
         oval = lambda k: np.stack([q[0] + (0.0245 * k) * np.cos(e) + 0.004 * s * np.sin(e), q[1] + (0.0150 * k) * np.sin(e)], 1)
         cut.append(Hole(oval(1.0), 0.010, 0.0010, "C_Dark"))
         f = skin.frame(*q)
+        # The slats lie along the oval, which leans the other way on the other side, and each ends inside its edge: where the slat's line cuts the oval drawn at 0.92 of its size.
         for k in (-1, 0, 1):
-            m = 0.0215 * math.sqrt(1 - (0.42 * k) ** 2)
-            made.append(sweep(np.array([(-m + 0.0062 * k, 0.0072 * k - 0.0035, -0.0014), (m + 0.0062 * k, 0.0072 * k + 0.0035, -0.0014)]), box2(0.0026, 0.0060, 0.0008, 2), up=(0, 0, 1), mat="C_Plastic").at(f @ np.diag([s, 1.0, 1.0, 1.0]) if s > 0 else f))
+            circle_ = lambda x, y: np.array([(x - 0.004 * s * y / 0.0150) / 0.0245, y / 0.0150])
+            go, at = circle_(1.0, 0.150 * s), circle_(0.0, 0.0072 * k)
+            t = (-(go @ at) + np.array([-1.0, 1.0]) * math.sqrt((go @ at) ** 2 - (go @ go) * (at @ at - 0.92 ** 2))) / (go @ go)
+            made.append(sweep(np.stack([t, 0.0072 * k + 0.150 * s * t, np.full(2, -0.0014)], 1), box2(0.0026, 0.0060, 0.0008, 2), up=(0, 0, 1), mat="C_Plastic").at(f))
     u0, u1 = 0.002, skin.U - 0.002
     car.add("Cabin_Dash", panel(skin, rect(u0, 0.003, u1, skin.V - 0.002, 0.004), cut, 0.0016, 0.010, 0.012, mat="C_Skin") + Geo.join(made), 0.028)
     return skin, rim_
@@ -813,7 +816,7 @@ def pillar(s):
     cover = loft(within(np.stack([b + n * 0.000 - e * 0.36, b + n * 0.0060 - e * 0.20, b + n * 0.0065 + e * 0.015, b - n * 0.004 + e * 0.035], 1), s, what="paint"), [0, 0.003, 0.003, 0], 0.008, (0, -0.4, 0.35))
     cover = cover.sheet(0.012, "C_Rubber")
     i = ((cover.P[:, None] - b[None]) ** 2).sum(2).argmin(1)                            # its outer edge lies in the door's shut line: dark, seen from outside
-    cover = cover.tint(np.where(((cover.P - b[i]) * e[i]).sum(1) > 0.004 * (e[i] ** 2).sum(1), 0.12, 1.0))
+    cover = cover.tint(np.where(((cover.P - b[i]) * e[i]).sum(1) > 0.020 * (e[i] ** 2).sum(1), 0.12, 1.0))      # the edge alone (the face the driver sees ends at 0.015: at 0.004 it had black tongues)
     car.add("Cabin_Roof", rubber + cover, 0.030)
 
 

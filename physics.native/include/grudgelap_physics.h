@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define GLP_ABI_VERSION 12
+#define GLP_ABI_VERSION 13
 
 typedef intptr_t glp_session; /* 0 is no session */
 typedef intptr_t glp_engine;  /* 0 is no engine voice */
@@ -63,13 +63,19 @@ enum { GLP_CRASH_NONE, GLP_CRASH_HARD_LANDING, GLP_CRASH_ROLLED_OVER, GLP_CRASH_
 enum { GLP_EVENT_ENGINE_STARTED, GLP_EVENT_ENGINE_STALLED, GLP_EVENT_ROUTE_CHOSEN, GLP_EVENT_CHECKPOINT_PASSED,
        GLP_EVENT_LAP_COMPLETED, GLP_EVENT_NEW_BEST_LAP, GLP_EVENT_LEFT_ROAD, GLP_EVENT_OFF_ROAD_TIMEOUT,
        GLP_EVENT_WRONG_WAY, GLP_EVENT_CRASHED, GLP_EVENT_TIME_OUT, GLP_EVENT_COW_HIT, GLP_EVENT_SIGN_HIT,
-       GLP_EVENT_KNOCKED, GLP_EVENT_COW_MOOED };
+       GLP_EVENT_KNOCKED, GLP_EVENT_COW_MOOED,
+       GLP_EVENT_ROADSIDE_HIT /* ABI 13: something beside the road gave way in the last step (glp_roadside_hits) */ };
 /* KnockKind: what the car knocked into (glp_state.knock_kind). */
-enum { GLP_KNOCK_SOLID, GLP_KNOCK_DRONE, GLP_KNOCK_COW, GLP_KNOCK_LANDING, GLP_KNOCK_RAIL };
+enum { GLP_KNOCK_SOLID, GLP_KNOCK_DRONE, GLP_KNOCK_COW, GLP_KNOCK_LANDING, GLP_KNOCK_RAIL,
+       GLP_KNOCK_ROADSIDE /* ABI 13: something beside the road that held (a pole, a tree; a fence met too slowly), by its place in glp_set_roadside's list */ };
 /* PropKind */
 enum { GLP_PROP_BARN, GLP_PROP_HOUSE, GLP_PROP_SHOP, GLP_PROP_HUT, GLP_PROP_TREE, GLP_PROP_COW, GLP_PROP_SIGN,
        GLP_PROP_SIGNPOST, GLP_PROP_TOWER, GLP_PROP_BARRIER, GLP_PROP_TRAIN, GLP_PROP_FLOWERS, GLP_PROP_FIELD,
        GLP_PROP_GATE, GLP_PROP_CROSSBUCK, GLP_PROP_PUMP, GLP_PROP_PIER };
+
+/* RoadsideKind: what stands beside the road and gives way to the car, poles and trees excepted (ABI 13). */
+enum { GLP_ROADSIDE_MARKER, GLP_ROADSIDE_MAILBOX, GLP_ROADSIDE_WIRE_FENCE, GLP_ROADSIDE_RAIL_FENCE, GLP_ROADSIDE_GATE, GLP_ROADSIDE_POLE,
+       GLP_ROADSIDE_TREE /* the foot of a tree: its trunk alone */ };
 
 /* TrafficKind: what a drone is (ABI 11). */
 enum { GLP_DRONE_CAR, GLP_DRONE_TRUCK, GLP_DRONE_BUS };
@@ -148,7 +154,7 @@ typedef struct glp_state
     float knock_point[3];     /* where it struck, in the car's frame (x right, y up, z forward, from the centre of gravity) */
     float knock_normal[3];    /* the way the blow pushed in, car's frame: from the car towards what it hit */
     float knock_speed;        /* closing speed, m/s */
-    int32_t knock_index;      /* prop, drone or cow index by knock_kind; -1 for a landing */
+    int32_t knock_index;      /* prop, drone, cow or roadside index by knock_kind; -1 for a landing and a deck's rail */
     int32_t cow_mooed;        /* index into glp_cows of a cow that mooed on its own in the last step (GLP_EVENT_COW_MOOED), or -1 */
     /* ABI 7: the weather of the credit */
     int32_t weather;          /* GLP_WEATHER_* */
@@ -195,6 +201,23 @@ typedef struct glp_prop
     int32_t knocked;          /* a sign the car has tipped over */
 } glp_prop;
 
+/* ABI 13: a thing beside the road. */
+typedef struct glp_roadside_thing
+{
+    int32_t kind;             /* GLP_ROADSIDE_* */
+    float start[3];           /* on the ground: the foot of what stands on one post, or one end of a fence's bay or a gate */
+    float end[3];             /* the bay's other end; start again for what stands on one post */
+    int32_t broken;           /* the car has broken it this credit (glp_set_roadside does not read it) */
+} glp_roadside_thing;
+
+/* ABI 13: one of them giving way. */
+typedef struct glp_roadside_hit
+{
+    int32_t index;            /* into the list of glp_set_roadside */
+    float point[3];           /* where the car touched it, at the height of the car's centre of gravity */
+    float velocity[3];        /* the car's velocity there at that moment, m/s, before it lost any */
+} glp_roadside_hit;
+
 int32_t glp_abi_version(void);
 int32_t glp_car_count(void);
 /* The car's name as UTF-8, like glp_message. */
@@ -233,6 +256,21 @@ int32_t glp_train(glp_session session, glp_body* out, int32_t capacity);
 int32_t glp_props(glp_session session, glp_prop* out, int32_t capacity);
 /* ABI 6: the cows as they stand now (they are shoved, stagger and trot off). */
 int32_t glp_cows(glp_session session, glp_body* out, int32_t capacity);
+/* ABI 13: the host says what stands beside the road, once, before the first step: the level's own instances, so that what
+ * is struck is what is seen. Replaces the list, and all of it stands. A thing that gives way costs the car the energy it
+ * takes to break and some of its paint (glp_state.damage), and is out of the way for the rest of the credit; one that
+ * holds is a knock (GLP_KNOCK_ROADSIDE), a pole or a tree above the crash speed a crash (GLP_CRASH_HIT_BUILDING,
+ * GLP_CRASH_HIT_TREE). The trees among glp_props are solid without it. Bays that share an end (within 0.6 m) are one fence.
+ * Fails on an unknown kind and on a bay longer than 50 m; the old list then stays. */
+int32_t glp_set_roadside(glp_session session, const glp_roadside_thing* things, int32_t count);
+/* These fill up to capacity entries and return how many there are. */
+int32_t glp_roadside(glp_session session, glp_roadside_thing* out, int32_t capacity);
+/* What gave way in the last glp_step, in the order it was met. */
+int32_t glp_roadside_hits(glp_session session, glp_roadside_hit* out, int32_t capacity);
+/* ABI 13, for tests: sets the car down on the ground at (x, z), its nose along heading_degrees (0 along +z, 90 along +x),
+ * rolling at speed m/s in a gear that suits it, the engine running. The next step may strike something. The lap in progress
+ * no longer counts. Returns -1 when the session is not driving (GLP_PHASE_DRIVING). */
+int32_t glp_place(glp_session session, float x, float z, float heading_degrees, float speed);
 /* The best lap (the ghost's recording) serialized; returns its size, 0 when there is none. */
 int32_t glp_best_lap(glp_session session, uint8_t* buffer, int32_t capacity);
 /* Installs a best lap from glp_best_lap's bytes before the start: its ghost races. */

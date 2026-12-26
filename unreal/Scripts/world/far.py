@@ -11,6 +11,9 @@ from ue import SOURCES, log, mel, scene
 RANGE_HLSL = """// The land from three to sixty kilometres off: its colours as range_colour.py freed them from the light of the day they were photographed in.
 // Vertex: R how much of the sky the place sees (an open slope arrives as about 0.5, for the importer hands the colours over decoded and linear_vertex_colour decodes them again), G how much
 // of it is wood, B snow. Near and Wide are the same picture some levels of detail up: its means over about five and thirty of the screen's pixels, whatever the distance and the lens.
+// LeafLight (GlpLook.h) tells the clear day from all other hours. Under the high sun a wood seen from the valley is the shade between its crowns; a low sun behind the eye shines into it and a grey
+// sky lights all of it alike.
+float day = saturate((LeafLight - 0.4) / 0.6);
 float snow = Vertex.b;
 float wet = Wetness * (1.0 - snow);
 // The satellite looks down on lit crowns and into sunlit brush. From the valley the slopes' plants stand one behind the other, hide the pale ground between them and show their shade: in
@@ -29,16 +32,20 @@ float detail = lerp(FINE_ROCK * crack + BROAD_ROCK * (broad > 0.0 ? FINE_LIGHT *
 // A cleft lies in its own shade at noon, and that shade is finer than the mesh: what sees little of the sky is darker.
 float cleft = pow(min(Vertex.r / 0.5, 1.3), lerp(CLEFT_ROCK, CLEFT_WOOD, wood));
 // Nothing of this for the snow and for the flats below, which keep their colour.
-float slope = smoothstep(30.0, 140.0, Position.z * 0.01) * (1.0 - snow);
-float seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(ROCK, WOOD, wood);
+float high = smoothstep(30.0, 140.0, Position.z * 0.01);
+float slope = high * (1.0 - snow);
+// The satellite's red of a wood is the dry ground between the trees; the trees seen from the side have less of it.
+float3 seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(float3(ROCK, ROCK, ROCK), WOOD * float3(WOOD_RED, 1.0, 1.0), wood);
 Occlusion = Vertex.r;
 Roughness = lerp(lerp(0.92, 0.62, snow), 0.55, wet * 0.6);
 // A wood keeps light between its trees; its crowns have no sheen.
 Specular = lerp(0.30, 0.12, max(Vertex.g, wood * slope));
-return Colour * lerp(1.0, seen, slope) * lerp(1.0, 0.66, wet);"""
+return Colour * lerp(float3(1.0, 1.0, 1.0), seen, slope) * lerp(1.0, HAZE, high) * lerp(1.0, 0.66, wet);"""
 # How strongly, worked out on the processor against photographs from the valley (Grand Teton at the same size in both): the rock's contrast over one, two, four and eight pixels, its darkest
-# fiftieth, the woods' colour.
-RANGE_DETAIL = {"GREEN": 5.0, "FINE_ROCK": 1.9, "BROAD_ROCK": 1.0, "FINE_WOOD": 2.2, "BROAD_WOOD": 0.3, "FINE_LIGHT": 0.7, "CLEFT_ROCK": 1.2, "CLEFT_WOOD": 0.25, "ROCK": 0.88, "WOOD": 0.45}
+# fiftieth, the woods' colour. A pair: at the other hours, on the clear day. By day dress.py's thin air lets so much more contrast through that the rock's broad folds and clefts, raised as they
+# must be at dusk, would make crumpled foil of it. HAZE: at the other hours the fog stands for the air (GlpLook.h), and what the thin air no longer takes from the range is taken here.
+RANGE_DETAIL = {"GREEN": 5.0, "FINE_ROCK": 1.9, "BROAD_ROCK": (1.0, -0.2), "FINE_WOOD": (2.2, 3.0), "BROAD_WOOD": 0.3, "FINE_LIGHT": (0.7, 0.8), "CLEFT_ROCK": (1.2, 0.4), "CLEFT_WOOD": 0.25,
+                "ROCK": 0.88, "WOOD": (0.45, 0.28), "WOOD_RED": (1.0, 0.75), "HAZE": (0.92, 1.0)}
 RANGE_LEVELS = {"Near": 2, "Wide": 5}      # levels of detail above the card's own choice
 
 
@@ -52,11 +59,13 @@ def range_material():
     reads = {"Colour": (picture(0), "RGB")}
     for i, (name, bias) in enumerate(RANGE_LEVELS.items()):
         reads[name] = (picture(-300 * (i + 1), mip_value_mode=unreal.TextureMipValueMode.TMVM_MIP_BIAS, const_mip_value=bias), "RGB")
+    def number(value):
+        return f"{value:.4g}" if value % 1 else f"{value:.1f}"
     code = RANGE_HLSL
     for name, value in RANGE_DETAIL.items():
-        code = re.sub(rf"\b{name}\b", f"{value:.4g}" if value % 1 else f"{value:.1f}", code)
+        code = re.sub(rf"\b{name}\b", f"lerp({number(value[0])}, {number(value[1])}, day)" if isinstance(value, tuple) else number(value), code)
     vertex = scene.linear_vertex_colour(m, -900, 300)
-    made = ue.custom(m, code, {**reads, "Vertex": vertex, "Wetness": ue.weather(m, "Wetness", -900, 600),
+    made = ue.custom(m, code, {**reads, "Vertex": vertex, "Wetness": ue.weather(m, "Wetness", -900, 600), "LeafLight": ue.weather(m, "LeafLight", -900, 675),
                                      "Position": node(m, unreal.MaterialExpressionWorldPosition, -900, 750)}, {"Occlusion": 1, "Roughness": 1, "Specular": 1}, description="Range")
     return ue.finish(m, usages=("nanite",), base=(made, "return"), occlusion=(made, "Occlusion"), roughness=(made, "Roughness"), specular=(made, "Specular"))
 

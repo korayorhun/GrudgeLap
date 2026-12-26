@@ -503,7 +503,12 @@ def post():
     for y, sink, out in ((0.598, 0.020, 0.001), (0.607, 0.052, 0.002), (0.613, 0.095, 0.004), (0.617, 0.145, 0.006)):
         rows.insert(0, [tuple(q) for q in np.c_[first[:, 0] - out + sink * np.array([0.18, 0.08, 0.03, 0, 0, 0, 0]), np.full(7, y), first[:, 2] - sink]])
     radii, toward = (0, 0.016, 0.120, 0.120, 0.080, 0.012, 0), (-0.1, -0.3, 0.3)
-    return pillar(rows, "C_Post", [np.array(r[-1]) for r in rows if r[-1][1] < 0.310], radii=radii, toward=toward) + joint(loft(rows, list(radii), 0.010, toward), bare)
+    s = loft(rows, list(radii), 0.010, toward)
+    # Its back, dark, a millimetre and a half behind it. A face casts no shadow with its back to the sun; there the body alone stood in the light, which from the seat casts the shadow of its coarse
+    # stand-in, two to three centimetres off: through the gaps of that the sun drew two shards on the dash at the pillar's foot.
+    uv = np.stack(np.meshgrid(s.rows(0, 0.020), s.rows(1, 0.020), indexing="ij"), -1)
+    back = strip(s.at(uv.reshape(-1, 2), -0.0015).reshape(*uv.shape[:2], 3), uv=uv, mat="C_Dark").flip()
+    return pillar(rows, "C_Post", [np.array(r[-1]) for r in rows if r[-1][1] < 0.310], radii=radii, toward=toward) + joint(s, bare) + back
 
 
 def joint(s, skin):
