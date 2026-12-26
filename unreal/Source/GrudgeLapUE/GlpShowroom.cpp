@@ -1,4 +1,5 @@
 #include "GlpShowroom.h"
+#include "GlpSpace.h"
 
 namespace
 {
@@ -10,13 +11,12 @@ namespace
 	/** The tangent of half the lens's upright angle on a canvas of this shape: the engine holds the angle across (GlpSpace::HorizontalFov, 16:9). */
 	float TanHalfUpright(const FVector2f& Canvas)
 	{
-		const float Across = FMath::Tan(FMath::DegreesToRadians(FGlpShowroom::CameraFov * 0.5f)) * 16.f / 9.f;
-		return Across * Canvas.Y / FMath::Max(Canvas.X, 1.f);
+		return FMath::Tan(FMath::DegreesToRadians(FGlpShowroom::CameraFov * 0.5f)) * GlpSpace::NarrowLens(Canvas.X, Canvas.Y);
 	}
 
-	float TanHalfAcross()
+	float TanHalfAcross(const FVector2f& Canvas)
 	{
-		return FMath::Tan(FMath::DegreesToRadians(FGlpShowroom::CameraFov * 0.5f)) * 16.f / 9.f;
+		return TanHalfUpright(Canvas) * Canvas.X / FMath::Max(Canvas.Y, 1.f);
 	}
 
 	constexpr float SwatchSize = 34.f;
@@ -360,13 +360,14 @@ float FGlpShowroom::CameraDistance(const FVector2f& Canvas, float Middle) const
 	// 2.9 times the radius the car sweeps, or as far as its nearest corner needs to stay over the panel; the wheel
 	// brings it closer or further from there. With the picker open the car stands in the stage left of it, a narrower
 	// frame: the camera steps back as far as the car's sweep needs to fit that frame's half-width with a tenth to spare.
-	const float Framed = FMath::Max(Reach * 2.9f, FloorFit(Canvas, Middle)) * Zoom;
+	// A window that is not much wider than high needs more for the car's length (0.93: until then its nose and tail were cut off there).
+	const float Framed = FMath::Max3(Reach * 2.9f, FloorFit(Canvas, Middle), Reach / (0.92f * TanHalfAcross(Canvas))) * Zoom;
 	if (!Picker.IsSet())
 	{
 		return Framed;
 	}
 	const float Free = (FGlpColourPicker::Panel(Canvas).X - LeftArrow(Canvas).Right()) / Canvas.X;
-	return FMath::Max(Framed, Reach / (0.9f * Free * TanHalfAcross()));
+	return FMath::Max(Framed, Reach / (0.9f * Free * TanHalfAcross(Canvas)));
 }
 
 float FGlpShowroom::FloorFit(const FVector2f& Canvas, float Middle) const
@@ -379,8 +380,8 @@ float FGlpShowroom::FloorFit(const FVector2f& Canvas, float Middle) const
 	float S = 0.f, C = 1.f;
 	FMath::SinCos(&S, &C, FMath::DegreesToRadians(CameraPitch));
 	const float Edge = (1.f - 2.f * (Panel(Canvas).Y - 16.f) / Canvas.Y) * TanHalfUpright(Canvas);
-	const float A = -Middle;
-	const float Below = AimDrop * C - Edge * (1.f - AimDrop * S);
+	const float A = -Middle, Aim = Drop(Canvas);
+	const float Below = Aim * C - Edge * (1.f - Aim * S);
 	return Below <= 0.01f ? 0.f : (Reach * S - A * C - Edge * (A * S + Reach * C)) / Below;
 }
 
@@ -392,7 +393,12 @@ float FGlpShowroom::PickerShift(const FVector2f& Canvas) const
 	}
 	const float Free = (LeftArrow(Canvas).Right() + FGlpColourPicker::Panel(Canvas).X) * 0.5f;
 	const float Fraction = (Canvas.X * 0.5f - Free) / (Canvas.X * 0.5f);
-	return Fraction * TanHalfAcross() * Distance;
+	return Fraction * TanHalfAcross(Canvas) * Distance;
+}
+
+float FGlpShowroom::Drop(const FVector2f& Canvas)
+{
+	return AimDrop * 900.f / FMath::Max(Canvas.Y, 900.f) * GlpSpace::NarrowLens(Canvas.X, Canvas.Y);
 }
 
 FGlpRect FGlpShowroom::Panel(const FVector2f& Canvas)
@@ -625,5 +631,11 @@ int32 FGlpShowroom::SelfTest(TArray<FString>& Failures)
 	Tall.Open(0, &Book, false, 0.f, true);
 	Tall.Advance(0.f, Canvas, 2.0f, 0.75f);
 	Check(Tall.Distance >= 2.0f * 2.9f - 1e-3f && FMath::IsFinite(Tall.Distance) && Tall.Distance < 20.f, TEXT("a short, tall car's framing is finite and no closer than its sweep's"));
+	const FVector2f High(1600.f, 1800.f);
+	FGlpShowroom Narrow;
+	Narrow.Open(0, &Book, false, 90.f, true);
+	Narrow.Advance(0.f, High, 2.4f, 0.6f);
+	Check(Narrow.Distance * TanHalfAcross(High) >= 2.4f, TEXT("a window higher than it is wide shows the whole car"));
+	Check(FMath::IsNearlyEqual(TanHalfAcross(Canvas), FMath::Tan(FMath::DegreesToRadians(CameraFov * 0.5f)) * 16.f / 9.f, 1e-4f) && FMath::IsNearlyEqual(Drop(Canvas), AimDrop, 1e-5f), TEXT("a 16:9 window is as it was"));
 	return Checks;
 }

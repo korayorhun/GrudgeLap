@@ -113,6 +113,8 @@ struct FGlpShowroom
 	 * of the stage between the bar and the panel (the Godot showroom's measure).
 	 */
 	static constexpr float AimDrop = 0.098f;
+	/** The same on this canvas (0.93): in a window higher than 16:9 the stage's middle lies nearer the picture's. */
+	static float Drop(const FVector2f& Canvas);
 	static constexpr float DragRadiansPerPixel = 0.007f;
 
 	bool bOpen = false;

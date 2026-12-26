@@ -21,8 +21,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 OUT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import", "World", "Crash")
 GLOW = 500000.0
 MOTION = 12.0
-# Tile width and height of _a; _b and _c are half of it for the fires, whose light is their own, and for the dust.
-TILES = {"burst": (512, 512, 2), "engine": (256, 512, 2), "puff": (256, 256, 1), "dirt": (512, 256, 2), "steam": (256, 512, 2)}
+# Tile width and height of _a; _b and _c are so many times smaller: a flame's light is its own, and the engine's burns two metres before the driver's eyes.
+TILES = {"burst": (512, 512, 2), "engine": (512, 1024, 4), "puff": (256, 256, 1), "dirt": (256, 128, 1), "steam": (256, 512, 2)}
 NARROW = {"burst": 0.30, "puff": 0.50, "dirt": 0.38}      # what grows is drawn through a window that grows with it: the first picture's share of the last one's size, on the ground's middle
 GROWS = 0.85
 TOP = {"engine": 0.40, "burst": 0.16, "steam": 0.30, "puff": 0.14, "dirt": 0.14}      # what rises out of the picture thins out over this share of its height, or the card's edge cuts it off
@@ -166,89 +166,184 @@ def paint(n=1024):
     print("hurt.png: scores, chips and wrinkles", n)
 
 
+NEAR = 0.0025        # m: how far beside a crack the web's picture still knows of it (crash.py, CRACK_HLSL)
+
+
 def glass(n=2048, metres=1.7):
-    """A windscreen's web round the place it was struck, a square of 1.7 m: laminated glass cracks in rays from there and in rings between them, finer and finer towards the middle, and
-    stays where it is. Where the frame or the bonnet struck it too there is a second, smaller web.
-    Red the cracks themselves (their width and depth), green how much light each piece of a crack throws back (its own slant, so that some glint and others are dark), blue
-    how far the glass is crushed to white grains, alpha the tilt of the pieces between the cracks."""
-    from scipy.spatial import Voronoi, cKDTree
-    rng = np.random.default_rng(12)
+    """A windscreen's web round the place it was struck, a square of 1.7 m: laminated glass cracks in rays that run from there to the frame, fork on their way and stop where they meet another;
+    rings join them, close together near the middle; and it all stays where it is. No crack begins or ends in the open: pieces that did looked like straws in the air. Where the frame or
+    the bonnet struck the pane too there is a second, smaller web.
+    Red falls from 1 on a crack to 0 at NEAR beside it, so that the material can draw it as fine as a hair however near the eye is (a picture of the cracks themselves gave lines of chalk);
+    green and alpha the way each runs (the cosine and the sine of twice its angle), from which the material finds the ones that stand right for the sun, as long as the stretch throws light;
+    blue how far the glass is crushed to white grains."""
+    from scipy import ndimage
+    from scipy.spatial import Voronoi
+    rng = np.random.default_rng(29)
     big = 2
     size = n * big
     px = size / metres                 # pixels a metre
-    crack, glint, crush = Image.new("F", (size, size), 0.0), Image.new("F", (size, size), 0.5), Image.new("F", (size, size), 0.0)
-    draw, shine, dust = ImageDraw.Draw(crack), ImageDraw.Draw(glint), ImageDraw.Draw(crush)
+    crush = Image.new("F", (size, size), 0.0)
+    dust = ImageDraw.Draw(crush)
     at = lambda q: (size / 2 + q[0] * px, size / 2 + q[1] * px)
+    known = np.zeros((0, 4))           # every stretch there is, for the next one to stop at
+    lines = []                         # from, to, width, light
 
-    def line(points, width, deep):
-        for a, b in zip(points[:-1], points[1:]):
-            slant = float(np.clip(rng.beta(0.8, 1.2), 0, 1))
-            wide = max(int(round(width * px * rng.uniform(0.7, 1.3))), 1)
-            # A crack's plane turns as it runs: the light it throws back changes along it.
-            shine.line([at(a), at(b)], fill=slant, width=wide + 5)
-            draw.line([at(a), at(b)], fill=float(deep), width=wide)
+    def line(points, width, light):
+        """width (above that of the finest hair) and light: one number for each point, or one for all."""
+        width, light = np.broadcast_to(width, len(points)), np.broadcast_to(light, len(points))
+        lines.extend((*points[k], *points[k + 1], width[k], light[k]) for k in range(len(points) - 1))
+
+    def varied(count, step, low, high):
+        """How much light a crack throws along its way: its plane tilts slowly, so it shines and dulls over a hand's breadth."""
+        knots = max(int(count * step / 0.05) + 2, 2)
+        return np.interp(np.arange(count), np.linspace(0, count - 1, knots), rng.uniform(low, high, knots))
+
+    def meets(a, b):
+        """Where the way from a to b first crosses a crack there is, as a share of it; None."""
+        if len(known) == 0:
+            return None
+        p, r = known[:, :2], known[:, 2:] - known[:, :2]
+        d = b - a
+        over = d[0] * r[:, 1] - d[1] * r[:, 0]
+        safe = np.where(np.abs(over) < 1e-12, 1.0, over)
+        t = ((p[:, 0] - a[0]) * r[:, 1] - (p[:, 1] - a[1]) * r[:, 0]) / safe
+        u = ((p[:, 0] - a[0]) * d[1] - (p[:, 1] - a[1]) * d[0]) / safe
+        hit = t[(np.abs(over) > 1e-12) & (t > 1e-6) & (t <= 1.0) & (u >= 0.0) & (u <= 1.0)]
+        return float(hit.min()) if len(hit) else None
+
+    def run(start, heading, centre, length, free):
+        """One crack: out from its centre, bending slowly and with a kink now and then, until it is as long as it gets, leaves the pane or meets another; free: so far it meets nothing."""
+        points, bend, gone, step = [np.array(start, float)], 0.0, 0.0, 0.006
+        while gone < length:
+            out = points[-1] - centre
+            radial = math.atan2(out[1], out[0]) if np.hypot(*out) > 0.03 else heading
+            bend = bend * 0.93 + rng.normal(0, 0.035)
+            if rng.random() < step / 0.13:
+                bend += rng.choice([-1, 1]) * rng.uniform(0.15, 0.42)
+            away = (heading - radial + np.pi) % (2 * np.pi) - np.pi
+            heading += bend * 0.16 - away * 0.05
+            to = points[-1] + step * np.array([math.cos(heading), math.sin(heading)])
+            share = meets(points[-1], to) if gone > free else None
+            if share is not None:
+                points.append(points[-1] + share * (to - points[-1]))
+                break
+            points.append(to)
+            gone += step
+            if np.abs(to).max() > metres * 0.51:
+                break
+        return np.array(points)
 
     everything = []
-    for centre, reach, rays in (((0.0, 0.0), 1.35, 15), ((0.40, 0.17), 0.42, 9), ((-0.52, 0.24), 0.26, 7)):
+    for centre, reach, rays in (((0.0, 0.0), 1.35, 17), ((0.42, 0.19), 0.42, 9), ((-0.54, 0.26), 0.26, 7)):
         centre = np.array(centre)
-        # Places for the pieces: rings of them, each ring wider than the one within, the pieces longer along the rays than across.
-        places, r = [centre + rng.normal(0, 0.002, 2)], 0.007
-        while r < reach:
-            step = 0.004 + 0.155 * r
-            count = int(np.clip(2 * np.pi * r / (step * 0.62), 9, 74))
-            t = (np.arange(count) + rng.uniform(-0.42, 0.42, count)) / count * 2 * np.pi + rng.random() * 6.0
-            far = r + rng.uniform(-0.55, 0.55, count) * step
+        fresh = []
+        turn = rng.random() * 6.0
+        for k in range(rays):
+            angle = turn + (k + rng.uniform(-0.36, 0.36)) / rays * 2 * np.pi
+            long = reach * (1.0 if rng.random() < 0.55 else rng.uniform(0.18, 0.45))
+            path = run(centre + 0.004 * np.array([math.cos(angle), math.sin(angle)]), angle, centre, long, 0.03)
+            fresh.append(path)
+            known = np.vstack([known, np.hstack([path[:-1], path[1:]])])
+            # Forks: a ray that carries on splits, both ways a little to their side.
+            where = 0.05 + rng.exponential(0.16)
+            while where < len(path) * 0.006 - 0.05 and where < 0.75 * reach:
+                i = int(where / 0.006)
+                along = path[i + 1] - path[i]
+                aside = rng.choice([-1, 1]) * rng.uniform(0.22, 0.6)
+                fork = run(path[i], math.atan2(along[1], along[0]) + aside, centre, rng.uniform(0.08, 0.5) * min(reach, 1.0), 0.012)
+                fresh.append(fork)
+                known = np.vstack([known, np.hstack([fork[:-1], fork[1:]])])
+                where += 0.06 + rng.exponential(0.22)
+        for path in fresh:
+            count = len(path)
+            if count < 2:
+                continue
+            far = np.hypot(*(path - centre).T)
+            wide = 0.0006 * np.exp(-far / (0.25 * reach))
+            line(path, wide * rng.uniform(0.85, 1.15), varied(count, 0.006, 0.45, 1.0) * np.clip(1.05 - 0.35 * far / reach, 0.6, 1.0))
+            if count > 25 and rng.random() < 0.55:
+                # The inner pane cracks beside the outer one.
+                side = np.gradient(path, axis=0)
+                side = np.stack([-side[:, 1], side[:, 0]], 1) / np.maximum(np.hypot(*side.T), 1e-9)[:, None]
+                apart = np.interp(np.arange(count), np.linspace(0, count - 1, 6), rng.uniform(-0.0042, 0.0042, 6))
+                line(path + side * apart[:, None], 0.0, varied(count, 0.006, 0.12, 0.55))
+        # The rings: from ray to ray, hardly bowed, each stretch a little nearer or farther than its neighbours.
+        r = 0.011 * reach ** 0.3
+        while r < 0.55 * min(reach, 1.0):
+            crossings = []
+            for path in fresh:
+                far = np.hypot(*(path - centre).T)
+                i = int(np.argmax(far > r))
+                if far.max() > r * 1.12 and i > 0:
+                    crossings.append((math.atan2(*(path[i] - centre)[::-1]), path, far))
+            crossings.sort(key=lambda c: c[0])
+            keep = np.clip(1.25 - 2.3 * r / min(reach, 1.0), 0.0, 1.0)
+            for (one, first, far1), (two, second, far2) in zip(crossings, crossings[1:] + crossings[:1]):
+                gap = (two - one) % (2 * np.pi)
+                if gap > 1.5 or gap * r < 0.004 or rng.random() > keep:
+                    continue
+                ends = [path[int(np.argmax(far > np.clip(r * rng.uniform(0.90, 1.11), 0.004, far.max() * 0.999)))] for path, far in ((first, far1), (second, far2))]
+                parts = max(int(gap * r / 0.012), 2)
+                s = np.linspace(0, 1, parts + 1)
+                chord = ends[1] - ends[0]
+                normal = np.array([-chord[1], chord[0]])
+                normal = normal if normal @ ((ends[0] + ends[1]) / 2 - centre) > 0 else -normal
+                rough = np.convolve(np.concatenate([[0.0], np.cumsum(rng.normal(0, 0.0011, parts - 1)), [0.0]]), (0.25, 0.5, 0.25), "same")
+                bow = 4 * s * (1 - s) * rng.uniform(-0.02, 0.10) + (rough - rough[-1] * s) * np.sin(np.pi * s) ** 0.5 / max(np.hypot(*chord), 1e-6)
+                arc = ends[0] + s[:, None] * chord + bow[:, None] * normal
+                line(arc, rng.uniform(0.0, 0.0002), varied(parts + 1, gap * r / parts, 0.35, 0.95))
+            r *= rng.uniform(1.20, 1.42)
+        # Round the struck place a fine net.
+        places, r = [centre], 0.005
+        while r < 0.062 * reach ** 0.5:
+            count = int(np.clip(2 * np.pi * r / (0.0035 + 0.10 * r), 8, 60))
+            t = (np.arange(count) + rng.uniform(-0.45, 0.45, count)) / count * 2 * np.pi + rng.random() * 6.0
+            step = 0.0035 + 0.10 * r
+            far = r + rng.uniform(-0.5, 0.5, count) * step
             places += list(centre + np.stack([np.cos(t) * far, np.sin(t) * far], 1))
             r += step
         cells = Voronoi(np.array(places))
-        for (i, j), ridge in zip(cells.ridge_points, cells.ridge_vertices):
-            if -1 in ridge:
-                continue
-            a, b = cells.vertices[ridge[0]] - centre, cells.vertices[ridge[1]] - centre
-            middle = (a + b) / 2
-            r = float(np.hypot(*middle))
-            if r > reach or np.hypot(*(b - a)) > 0.35:
-                continue
-            along = abs(float((b - a) @ middle)) / max(r * float(np.hypot(*(b - a))), 1e-9)      # 1 for a ray, 0 for a ring
-            share = r / reach
-            keep = np.clip(1.25 - 1.9 * share, 0.0, 1.0) * along + np.clip(1.10 - 2.9 * share, 0.0, 1.0) * (1 - along)
-            if rng.random() > keep:
-                continue
-            deep = np.clip(1.05 - 1.1 * share, 0.32, 1.0) * rng.uniform(0.75, 1.0)
-            half = (a + b) / 2 + rng.normal(0, 0.035, 2) * np.hypot(*(b - a))
-            line([a + centre, half + centre, b + centre], 0.0009 + 0.0009 * math.exp(-r / 0.07), deep)
-        # The great rays, which run on to the frame.
-        for t in (np.arange(rays) + rng.uniform(-0.38, 0.38, rays)) / rays * 2 * np.pi:
-            end, r, turn, path = reach * np.clip(rng.gamma(2.6, 0.24), 0.25, 1.0), 0.004, 0.0, []
-            while r < end:
-                path.append(centre + r * np.array([math.cos(t), math.sin(t)]))
-                turn = turn * 0.82 + rng.normal(0, 0.10)
-                step = 0.012 + 0.05 * r
-                t += turn * step / max(r, 0.05)
-                r += step * rng.uniform(0.6, 1.5)
-            for k in range(1, len(path)):
-                away = float(np.hypot(*(path[k] - centre))) / end
-                line(path[k - 1:k + 1], 0.0017 * (1 - 0.6 * away), np.clip(1.1 - 0.5 * away, 0.45, 1.0))
+        for ridge in cells.ridge_vertices:
+            if -1 not in ridge:
+                a, b = cells.vertices[ridge[0]], cells.vertices[ridge[1]]
+                if max(np.hypot(*(a - centre)), np.hypot(*(b - centre))) < 0.068 * reach ** 0.5:
+                    line([a, b], 0.0, rng.uniform(0.35, 1.0))
         # Crushed white where it was struck, grains and splinters round it.
         strength = min(reach, 1.0)
-        for _ in range(int(5200 * strength)):
-            r = abs(rng.normal(0, 0.036 * strength ** 0.5)) if rng.random() < 0.8 else rng.uniform(0, 0.14)
+        for _ in range(int(4200 * strength)):
+            r = abs(rng.normal(0, 0.026 * strength ** 0.5)) if rng.random() < 0.85 else rng.uniform(0, 0.10)
             t = rng.random() * 2 * np.pi
             q = centre + r * np.array([math.cos(t), math.sin(t)])
-            l, u = rng.uniform(0.0008, 0.006), rng.random() * np.pi
-            dust.line([at(q), at(q + l * np.array([math.cos(u), math.sin(u)]))], fill=float(rng.uniform(0.25, 1.0)), width=int(rng.integers(1, 4)))
+            l, u = rng.uniform(0.0008, 0.005), rng.random() * np.pi
+            dust.line([at(q), at(q + l * np.array([math.cos(u), math.sin(u)]))], fill=float(rng.uniform(0.2, 0.9)), width=int(rng.integers(1, 4)))
         everything.append((centre, reach))
-    # The pieces between the cracks, each turned a little of its own; the small ones near the middle are clouded.
-    from scipy import ndimage
+    # The small pieces near the middle are clouded.
     down = lambda im: np.clip(np.asarray(im.resize((n, n), Image.Resampling.BOX), np.float32), 0, 1)
-    whole = down(crack)
-    label, count = ndimage.label(whole < 0.10)
-    turned = np.concatenate([[0.5], np.clip(rng.normal(0.5, 0.17, count), 0, 1)])[label]
-    cloud = np.concatenate([[0.0], rng.random(count) ** 2.2])[label]
+    # Every pixel's nearest stretch, and how far that is.
+    ends = np.array(lines)
+    nearest = Image.new("I", (n, n), 0)
+    draw = ImageDraw.Draw(nearest)
+    to = lambda q: (n / 2 + q[0] * n / metres, n / 2 + q[1] * n / metres)
+    for k, stretch in enumerate(ends):
+        draw.line([to(stretch[:2]), to(stretch[2:4])], fill=k + 1, width=1)
+    drawn = np.asarray(nearest)
+    away, (row, column) = ndimage.distance_transform_edt(drawn == 0, return_indices=True)
+    which = drawn[row, column] - 1
     yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / n * metres - metres / 2
-    near = sum(math.sqrt(reach) * np.exp(-np.hypot(xx - c[0], yy - c[1]) / (0.085 * reach ** 0.5)) for c, reach in everything)
-    white = np.clip(down(crush) + 0.75 * cloud * np.clip(near, 0, 1), 0, 1)
-    Image.fromarray(np.round(np.stack([whole, down(glint), white, turned], -1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "cracks.png"))
+    close = away * metres / n < NEAR + 0.002
+    a, b = ends[which[close], :2], ends[which[close], 2:4]
+    q = np.stack([xx[close], yy[close]], 1)
+    share = np.clip(((q - a) * (b - a)).sum(1) / np.maximum(((b - a) ** 2).sum(1), 1e-12), 0, 1)[:, None]
+    off = np.hypot(*(q - a - share * (b - a)).T)
+    whole, cosine, sine = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
+    whole[close] = np.clip(1 - (off - ends[which[close], 4] / 2) / NEAR, 0, 1)
+    angle, light = 2 * np.arctan2(b[:, 1] - a[:, 1], b[:, 0] - a[:, 0]), ends[which[close], 5]
+    cosine[close], sine[close] = np.cos(angle) * light, np.sin(angle) * light
+    label, count = ndimage.label(drawn == 0)
+    cloud = np.concatenate([[0.0], rng.random(count) ** 2.2])[label]
+    near = sum(math.sqrt(reach) * np.exp(-np.hypot(xx - c[0], yy - c[1]) / (0.055 * reach ** 0.5)) for c, reach in everything)
+    white = np.clip(down(crush) + 0.7 * cloud * np.clip(near, 0, 1), 0, 1)
+    Image.fromarray(np.round(np.stack([whole, 0.5 + 0.5 * cosine, white, 0.5 + 0.5 * sine], -1) * 255).astype(np.uint8), "RGBA").save(os.path.join(OUT, "cracks.png"))
     print(f"cracks.png: {count} pieces between the cracks")
 
 

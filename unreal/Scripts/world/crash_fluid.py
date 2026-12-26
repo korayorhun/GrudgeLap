@@ -191,7 +191,7 @@ __kernel void unpress(__global float* u, __global float* v, __global float* w, _
     if (k == NZ - 1) w[AW(i, j, NZ)] += 2.0f * p[n];
 }
 
-// ---- what it carries: x the mixture fraction or the cloud's thickness, y the heat it has lost or its warmth, z soot, w the temperature ----
+// ---- what it carries: x the mixture fraction or the cloud's thickness, y the heat it has lost (its share times the fraction) or its warmth, z soot, w the temperature ----
 
 float4 tri4(__global const float4* f, float3 q, float4* low, float4* high)
 {
@@ -243,6 +243,9 @@ __kernel void bring_sharp(__global const float* u, __global const float* v, __gl
     back[n] = clamp(ahead[n] + 0.5f * (f[n] - back[n]), low, high);
 }
 
+// What the gas has radiated is carried as a share times the mixture fraction: only so it mixes as heat does. The share by itself, thinned with air that has lost nothing, lit every rim up again.
+float lost_of(float4 m) { return m.x > 1e-5f ? clamp(m.y / m.x, 0.0f, 0.93f) : 0.0f; }
+
 float heat_of(float f, float lost)
 {
     // The flame sheet's temperature, less what the gas has radiated.
@@ -256,7 +259,7 @@ __kernel void burn(__global float4* mixt, float dt, float cool, float make, floa
     size_t n = AF(get_global_id(0), get_global_id(1), get_global_id(2));
     float4 m = mixt[n];
     float out = fmax(rim(get_global_id(0), FX), rim(get_global_id(1), FY)), in = out > 0.9f ? 0.0f : 1.0f - 0.12f * out;
-    float f = m.x * keep_z * in, lost = m.y, soot = m.z * keep_soot * in;
+    float f = m.x * keep_z * in, lost = lost_of(m), soot = m.z * keep_soot * in;
     if (f < 1e-4f && soot < 1e-6f) { mixt[n] = (float4)(f, 0.0f, 0.0f, 300.0f); return; }
     float t = heat_of(f, lost);
     // A sooty gas gives its heat away with the fourth power of its temperature.
@@ -270,7 +273,7 @@ __kernel void burn(__global float4* mixt, float dt, float cool, float make, floa
     }
     if (t > 1350.0f && f < MIXED * 1.6f)
         soot -= dt * eat * fmin((t - 1350.0f) / 300.0f, 1.0f) * soot * clamp(1.6f - f / MIXED, 0.0f, 1.0f);
-    mixt[n] = (float4)(f, lost, soot, t);
+    mixt[n] = (float4)(f, lost * f, soot, t);
 }
 
 // A cloud that does not burn: thins out as it mixes with the dry air (dry), settles or fades (keep), cools.
@@ -359,26 +362,53 @@ __kernel void blow(__global float* u, __global float* v, __global float* w, int 
 
 // ---- the pictures ----
 
-float darkness(float4 m, float thick, int fire) { return fire ? m.z * thick + (m.w > 1300.0f ? 0.012f * thick : 0.0f) : clamp(m.x, 0.0f, 1.0f) * thick; }
+// Soot is what glows: a flame that has none yet is a pale blue one that daylight drowns (with eight times as much here every billow stood in an orange veil with an outline).
+float darkness(float4 m, float thick, int fire) { return fire ? m.z * thick + (m.w > 1300.0f ? 0.0015f * thick : 0.0f) : clamp(m.x, 0.0f, 1.0f) * thick; }
+
+float3 spline(float t) { return (float3)(0.5f * (0.5f - t) * (0.5f - t), 0.75f - t * t, 0.5f * (0.5f + t) * (0.5f + t)); }      // a smooth curve through three cells, -0.5..0.5 of the middle one
+
+float4 across_ray(__global const float4* mixt, int axis, int d, int a, int k, int across, float3 wa, float3 wk)
+{
+    float4 s = (float4)(0.0f);
+    for (int q = -1; q < 2; q++)
+    {
+        int row = clamp(k + q, 0, FZ - 1);
+        float4 line = (float4)(0.0f);
+        for (int p = -1; p < 2; p++)
+        {
+            int column = clamp(a + p, 0, across - 1);
+            line += (p < 0 ? wa.x : p == 0 ? wa.y : wa.z) * mixt[axis == 0 ? AF(d, column, row) : AF(column, d, row)];
+        }
+        s += (q < 0 ? wk.x : q == 0 ? wk.y : wk.z) * line;
+    }
+    return s;
+}
 
 // What an eye far off sees along x (axis 0) or y (1): covered, glow (rgb, cd/m2), the movement across the picture and up it weighed by what is seen, that weight.
-__kernel void look(__global const float4* mixt, __global const float* u, __global const float* v, __global const float* w, __global const float4* table, __global float8* out, int axis, float thick, int fire, float share, float h, float foot)
+// finer: rays a cell. The flame's sheet is thinner than a cell: with one ray a cell its rims came out as a saw's teeth, which the driver sees from two metres, and with straight lines
+// between the cells every billow bore rings like sawn wood.
+__kernel void look(__global const float4* mixt, __global const float* u, __global const float* v, __global const float* w, __global const float4* table, __global float8* out, int axis, float thick, int fire, float share, float h, float foot, int finer)
 {
-    int k = get_global_id(0), a = get_global_id(1), across = axis == 0 ? FY : FX, deep = axis == 0 ? FX : FY;
-    thick *= foot > 0.0f ? smoothstep(0.15f, 1.0f, (k + 0.5f) * h / foot) : 1.0f;      // a steady source has a hard lower edge: it is hidden in what burns
+    int row_ = get_global_id(0), column = get_global_id(1), across = axis == 0 ? FY : FX, deep = axis == 0 ? FX : FY;
+    int a = column / finer, k = row_ / finer;
+    float3 wa = spline((column % finer + 0.5f) / finer - 0.5f), wk = spline((row_ % finer + 0.5f) / finer - 0.5f);
+    thick *= foot > 0.0f ? smoothstep(0.15f, 1.0f, (row_ + 0.5f) / finer * h / foot) : 1.0f;      // a steady source has a hard lower edge: it is hidden in what burns
     float through = 1.0f, weight = 0.0f, mu = 0.0f, mv = 0.0f;
     float3 glow = (float3)(0.0f);
+    float4 last, m = across_ray(mixt, axis, 0, a, k, across, wa, wk), next = m;
     for (int d = 0; d < deep - 1; d++)
     {
         int i = axis == 0 ? d : a, j = axis == 0 ? a : d;
-        float4 m = mixt[AF(i, j, k)], next = mixt[axis == 0 ? AF(i + 1, j, k) : AF(i, j + 1, k)];
-        // The flame's sheet is thinner than a cell: between two cells it is looked for in small steps, or the grid shows as rings on every billow.
-        int parts = fire && fmin(m.x, next.x) < 0.30f && fabs(m.x - next.x) > 0.006f ? 14 : fire ? 2 : 1;
+        last = d > 0 ? m : next;
+        m = next;
+        next = across_ray(mixt, axis, d + 1, a, k, across, wa, wk);
+        int parts = fire && fmin(m.x, fmin(last.x, next.x)) < 0.30f && fabs(last.x - next.x) + fabs(m.x - next.x) > 0.006f ? 14 : fire ? 2 : 1;      // looked for in small steps
         float seen = 0.0f, bit = h / parts;
         for (int s = 0; s < parts; s++)
         {
-            float4 c = mix(m, next, (s + 0.5f) / parts);
-            c.w = fire ? heat_of(c.x, c.y) : 300.0f;
+            float3 w3 = spline((s + 0.5f) / parts - 0.5f);
+            float4 c = w3.x * last + w3.y * m + w3.z * next;
+            c.w = fire ? heat_of(c.x, lost_of(c)) : 300.0f;
             float e = darkness(c, thick, fire);
             if (e < 1e-4f) continue;
             float stop = 1.0f - exp(-e * bit), lost = through * stop;
@@ -400,7 +430,7 @@ __kernel void look(__global const float4* mixt, __global const float* u, __globa
         weight += seen;
         if (through < 0.002f) break;
     }
-    out[(FZ - 1 - k) * across + a] = (float8)(1.0f - through, glow, weight > 1e-5f ? mu / weight : 0.0f, weight > 1e-5f ? mv / weight : 0.0f, weight, 0.0f);
+    out[(FZ * finer - 1 - row_) * across * finer + column] = (float8)(1.0f - through, glow, weight > 1e-5f ? mu / weight : 0.0f, weight > 1e-5f ? mv / weight : 0.0f, weight, 0.0f);
 }
 
 __kernel void dim(__global const float4* mixt, __global float* dark, float thick, int fire, float h)
@@ -573,7 +603,7 @@ class Gas:
         self.eddy, self.table = card.room(64 ** 3 * 4), card.room(2202 * 4)
         card.put(self.eddy, eddies(64, seed))
         card.put(self.table, glow_table())
-        self.pictures = card.room(max(self.fine[0], self.fine[1]) * self.fine[2] * 8), card.room(max(nx, ny) * nz * 8)
+        self.pictures = None, card.room(max(nx, ny) * nz * 8)
         self.rng = np.random.default_rng(seed + 7)
         self.shift = self.rng.random(3) * 64
         print(f"{card.name}: {nx} x {ny} x {nz} cells of {self.h * 100:.1f} cm, twice as fine for what the gas carries", flush=True)
@@ -618,31 +648,34 @@ class Gas:
         card.wait()
 
     def snap(self, thick, fire, albedo, octaves, foot=0.0):
-        """Both views of this moment: [(seen, light), ...]."""
+        """This moment as an eye far off sees it along y: what is seen, the light it throws back."""
         card, (nx, ny, nz), (fx, fy, fz) = self.card, self.n, self.fine
+        finer = 2 if fire else 1
+        if self.pictures[0] is None:
+            self.pictures = card.room(max(fx, fy) * fz * finer * finer * 8), self.pictures[1]
         card.run("dim", self.n, self.mixt, self.dark, thick, int(fire), self.h)
         for axis, size in enumerate(((ny, nz), (nx, nz), (nx, ny))):
             card.run("shade", size, self.dark, self.sums[axis], axis)
-        views = []
-        for axis, across in ((1, 0), (0, 1)):
-            card.run("look", (fz, self.fine[across]), self.mixt, self.u, self.v, self.w, self.table, self.pictures[0], axis, thick, int(fire), 0.85, self.h / 2, foot)
-            card.run("lit", (nz, self.n[across]), self.dark, *self.sums, self.pictures[1], axis, albedo, octaves)
-            seen = card.get(self.pictures[0], (fz, self.fine[across], 8))[..., :7]
-            seen[..., 1:4] *= 1e-3      # a short float ends at 65,504
-            light = card.get(self.pictures[1], (nz, self.n[across], 8))[..., :6]
-            views.append((seen.astype(np.float16), light.astype(np.float16)))
-        return views
+        axis, across = 1, 0
+        card.run("look", (fz * finer, self.fine[across] * finer), self.mixt, self.u, self.v, self.w, self.table, self.pictures[0], axis, thick, int(fire), 0.85, self.h / 2, foot, finer)
+        card.run("lit", (nz, self.n[across]), self.dark, *self.sums, self.pictures[1], axis, albedo, octaves)
+        seen = card.get(self.pictures[0], (fz * finer, self.fine[across] * finer, 8))[..., :7]
+        seen[..., 1:4] *= 1e-3      # a short float ends at 65,504
+        light = card.get(self.pictures[1], (nz, self.n[across], 8))[..., :6]
+        return seen.astype(np.float16), light.astype(np.float16)
 
 
 # Metres, cells along x at full size, pictures, pictures a second, confinement (how fast it lets the smallest whirls grow, 1/s: much more and they run away), the small eddies' speed as
 # a share of the shear that feeds them, seed, seconds before the first picture.
 SCENES = {
-    "burst": ((8.0, 8.0, 8.0), 184, 64, 30.0, 0.9, 0.22, 11, 0.0),
-    "engine": ((2.6, 2.6, 5.2), 128, 96, 30.0, 0.6, 0.22, 23, 2.4),
+    "burst": ((8.0, 8.0, 8.0), 184, 64, 30.0, 0.9, 0.80, 11, 0.0),
+    "engine": ((2.6, 2.6, 5.2), 128, 96, 30.0, 0.6, 0.60, 23, 2.4),
     "puff": ((3.0, 3.0, 3.6), 128, 64, 24.0, 0.8, 0.28, 31, 0.0),
     "dirt": ((7.2, 7.2, 3.6), 184, 64, 30.0, 0.8, 0.28, 41, 0.0),
     "steam": ((2.2, 2.2, 3.4), 112, 64, 30.0, 0.8, 0.28, 51, 1.2),
 }
+
+BURNS = {"burst": (1.2, 16.0), "engine": (0.8, 21.0)}      # how fast the sooty gas radiates its heat away and how fast the flame's rich side makes soot, 1/s
 
 
 def scene(name, out, scale):
@@ -691,7 +724,7 @@ def scene(name, out, scale):
             card.run("blow", gas.n, gas.u, gas.v, gas.w, 2, h, *where, 0.35, 0.0, 1.0, 4.4 * pulse, 0.5, s)
         if fire:
             burst = name == "burst"
-            card.run("burn", gas.fine, gas.mixt, dt, 2.6 if burst else 2.3, 16.0 if burst else 21.0, 14.0, math.exp(-dt * 0.05), math.exp(-dt * (0.10 if burst else 0.05)))
+            card.run("burn", gas.fine, gas.mixt, dt, *BURNS[name], 14.0, math.exp(-dt * 0.05), math.exp(-dt * (0.10 if burst else 0.05)))
             card.run("gather", gas.n, gas.mixt, gas.means)
             # What burns swells: the ball grows by its own heat.
             card.run("lifts", gas.n, gas.means, gas.before, gas.lift, gas.source, 1.3 if burst else 1.5, 0.25, 0.0, 0.75 if burst and t < 0.6 else 0.0, dt, h)
@@ -707,12 +740,11 @@ def scene(name, out, scale):
             frames.append(gas.snap(thick, fire, 0.32 if fire else 0.97, 2 if fire else 5, {"engine": 0.28, "steam": 0.12}.get(name, 0.0)))
             if len(frames) % 16 == 0:
                 w = card.get(gas.w, (gas.n[0], gas.n[1], gas.n[2] + 1))
-                print(f"{name}: picture {len(frames)} of {pictures}, {time.time() - t0:.0f} s, rises at {w.max():.1f} m/s, falls at {-w.min():.1f}, brightest {max(float(f[0][0][..., 1].max()) for f in frames[-16:]):.0f} thousand cd/m2", flush=True)
+                print(f"{name}: picture {len(frames)} of {pictures}, {time.time() - t0:.0f} s, rises at {w.max():.1f} m/s, falls at {-w.min():.1f}, brightest {max(float(f[0][..., 1].max()) for f in frames[-16:]):.0f} thousand cd/m2", flush=True)
     os.makedirs(out, exist_ok=True)
-    for view in (0, 1):
-        np.savez(os.path.join(out, f"{name}_{view}.npz"), seen=np.stack([f[view][0] for f in frames]), light=np.stack([f[view][1] for f in frames]))
+    np.savez(os.path.join(out, f"{name}_0.npz"), seen=np.stack([f[0] for f in frames]), light=np.stack([f[1] for f in frames]))
     json.dump({"rate": rate, "cell": h / 2, "size": [q * h for q in gas.n], "pictures": len(frames)}, open(os.path.join(out, f"{name}.json"), "w"))
-    print(f"{name}: {len(frames)} pictures of two views in {time.time() - t0:.0f} s", flush=True)
+    print(f"{name}: {len(frames)} pictures in {time.time() - t0:.0f} s", flush=True)
 
 
 if __name__ == "__main__":

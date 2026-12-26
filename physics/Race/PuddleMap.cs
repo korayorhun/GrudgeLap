@@ -5,9 +5,10 @@ namespace GrudgeLap.Physics;
 /// deepest, laid over the asphalt the way the view lays its puddles (the asphalt's roughness map, WorldBuilder.Puddles):
 /// two tiles across the road's full width and one every 5.56 m along it, so the water under the tyres is the water the
 /// driver sees. The view makes the tile and hands it to the car (<see cref="Vehicle.VehicleSim.Puddles"/>); without one
-/// a wet road has no standing water, and so no aquaplaning and no water to push aside.
+/// a wet road has no standing water, and so no aquaplaning and no water to push aside. The Unreal version draws its water
+/// from a field of its own, <see cref="RoadWater"/>.
 /// </summary>
-public sealed class PuddleMap
+public class PuddleMap
 {
     /// <summary>The tile's repeats across the road's full width (the asphalt's UV scale across).</summary>
     public const float TilesAcross = 2f;
@@ -27,6 +28,9 @@ public sealed class PuddleMap
         _size = size;
     }
 
+    /// <summary>For a field that keeps no tile.</summary>
+    private protected PuddleMap() : this([0f], 1) { }
+
     /// <summary>Water standing all over the road, as deep as a puddle: for the tests.</summary>
     public static PuddleMap Flooded => new([1f], 1);
 
@@ -34,7 +38,7 @@ public sealed class PuddleMap
     /// The puddle at a point of the road: <paramref name="lateral"/> metres from its centreline, where the road is
     /// <paramref name="halfWidth"/> wide each side, <paramref name="distance"/> metres along its path.
     /// </summary>
-    public float At(float lateral, float halfWidth, float distance)
+    public virtual float At(float lateral, float halfWidth, float distance)
     {
         var across = (Math.Clamp(lateral / MathF.Max(halfWidth, 0.1f), -1f, 1f) + 1f) * 0.5f * TilesAcross;
         return Sample(across, distance * TilesPerMetre);

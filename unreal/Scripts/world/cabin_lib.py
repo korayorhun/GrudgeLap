@@ -1992,8 +1992,12 @@ USUAL = {
 # The dark skins and plastics: tile -> (its own mean roughness, what it shall come to, the strength of its sheen, how much deeper its grain). Satin, as the scans are, and with the engine's usual
 # half of specular, the white sheen was two to three times the leather's own light: with the sun behind the driver a black dash stood there as an even pale grey board, brighter than the road (0.92).
 # Matt they fall to charcoal, and the grain breaks what sheen is left. A light skin (tan leather, grey trim) shows its colour anyway and keeps its tile's.
-DULL = {"plastic_coarse": (0.56, 0.75, 0.30, 1.6), "softskin": (0.63, 0.75, 0.30, 1.6), "vinyl": (0.50, 0.75, 0.30, 1.6), "leather_fine": (0.52, 0.75, 0.30, 1.6), "leather_wheel": (0.46, 0.75, 0.30, 1.6),
-        "plastic_fine": (0.57, 0.64, 0.38, 1.0)}
+# Matt alone they stood in the sun as one even grey, like clay, from the glass to the driver (0.93). Then: how much larger the tile is laid (a pixel of the seat's picture covers 1.1 mm of the lid, its
+# grain has to be 2 to 3), the share of its colour a black skin's body goes without in the sun, and how strongly it mirrors the sky where it is seen flat (cars.py, CABIN_HLSL and CABIN_FILL_HLSL).
+# That mirror must stay weak: at 1.0 the lids were as light as the asphalt beside them, and blue; at 0.38 with a specular of 0.30 still 109 to 118 of 255 where 85 to 100 look black in the sun.
+# More than half of a lid's light by day is the engine's own dull reflection of the sky, so the specular counts as much as the sheen.
+DULL = {"plastic_coarse": (0.56, 0.70, 0.20, 2.4, 1.35, 0.60, 0.20), "softskin": (0.63, 0.70, 0.20, 2.6, 1.5, 0.60, 0.20), "vinyl": (0.50, 0.70, 0.20, 2.4, 1.35, 0.60, 0.20),
+        "leather_fine": (0.52, 0.70, 0.20, 2.6, 1.4, 0.60, 0.20), "leather_wheel": (0.46, 0.72, 0.30, 1.8, 1.0, 0.40, 0.30), "plastic_fine": (0.57, 0.64, 0.38, 1.0, 1.0, 0.40, 0.30)}
 DARK = 0.08          # the brightest albedo that counts as dark
 
 
@@ -2207,10 +2211,11 @@ class Cabin:
         return said["out"]
 
     # --- what the new cabin is made of ----------------------------------------------------------------------------------------------------------------------------------
-    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None):
+    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None):
         """Defines a material C_<What>: a row of surfaces.json, its albedo (one number or linear r, g, b: the colour it shall have; walnut, carbon and pictures: 1), and factors on the tile's
         roughness and relief. metal: 1 for the metal_* and chrome tiles (set by itself). lit: night glow (share of white, times the colour). specular: the sheen's strength as the engine counts it
-        (0.5: any glossy plastic). A dark skin takes DULL's roughness, sheen and grain by itself, times the factors given here; one that gives its own specular is left as it is."""
+        (0.5: any glossy plastic). A dark skin takes DULL's roughness, sheen and grain by itself, times the factors given here; one that gives its own specular is left as it is. lean: the share of its
+        colour a black skin's body keeps from the sun (DULL's by itself)."""
         if not name.startswith("C_"):
             raise ValueError("materials are named C_<What>")
         if surface not in self.table:
@@ -2220,12 +2225,14 @@ class Cabin:
         a = np.broadcast_to(np.asarray(albedo, float), (3,)).copy()
         extras = {"surface": surface}
         if specular is None and surface in DULL and a.max() < DARK:
-            own, wanted, specular, deeper = DULL[surface]
-            rough, bump = min(rough, 1.04 if wanted > 0.7 else rough) * wanted / own, (1.0 if bump is None else bump) * deeper      # the makers had gone up to 1.10 against the same sheen
+            own, wanted, specular, deeper, extras["size"], extras["lean"], extras["sheen"] = DULL[surface]
+            rough, bump = min(rough, 1.04 if wanted > 0.65 else rough) * wanted / own, (1.0 if bump is None else bump) * deeper      # the makers had gone up to 1.10 against the same sheen
         if specular is not None:
             extras["specular"] = float(specular)
         if fuzz is not None:
             extras["fuzz"] = float(fuzz)
+        if lean is not None:
+            extras["lean"] = float(lean)
         if bump is not None:
             extras["bump"] = float(bump)
         if lit is not None:

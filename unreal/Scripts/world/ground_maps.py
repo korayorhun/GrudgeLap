@@ -10,6 +10,7 @@ plan_outer.png (sRGB) the same for the hills round the plan, over the whole grou
 noise.png (linear)   four independent tiling noises, features of an eighth of the tile and finer, mean 0.5
 layer_<n>_colour.png (sRGB colour, alpha = height) and layer_<n>_surface.png (normal x, y, roughness, occlusion), one pair per LAYER, all 2048 square
 """
+import json
 import os
 import site
 import sys
@@ -17,6 +18,8 @@ import sys
 sys.path.append(site.getusersitepackages())
 import numpy as np
 from PIL import Image
+from scipy import ndimage
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plan import noise, smooth
@@ -44,10 +47,51 @@ def to_linear(x):
     return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
 
 
+def on_the_ground(data, shape):
+    """Metres from the asphalt's nearest edge on the plan's grid, only of the road that has a shoulder: where it climbs onto the drawbridge or round the loop, or crosses a hollow on
+    an overpass, nothing falls off its side onto the soil below. (The plan's own layer counts every piece of the track, however high it hangs.)"""
+    frames = json.load(open(os.path.join(data, "world.json")))["frames"]
+    track = np.fromfile(os.path.join(data, "frames.f32"), np.float32).reshape(-1, len(frames["columns"]))
+    col = {name: track[:, i] for i, name in enumerate(frames["columns"])}
+    half = (shape[0] - 1) / 2
+    ground = np.load(os.path.join(data, "..", "Terrain", "heights.npz"))["drawn"]
+    above = col["y"] - ndimage.map_coordinates(ground, [half - col["z"], half + col["x"]], order=1, mode="nearest")
+    hung = np.isin(col["kind"].astype(int), [frames["kind"].index(k) for k in ("Loop", "RampUp", "Gap", "RampDown")]) | (above > 0.7)
+    reach = np.full(shape, 400.0, np.float32)
+    x, z = np.meshgrid(np.arange(shape[1]) - half, np.arange(shape[0]) - half)
+    distance, index = cKDTree(np.stack([col["x"], -col["z"]], 1)[~hung]).query(np.stack([x.ravel(), z.ravel()], 1), distance_upper_bound=20.0, workers=4)
+    hit = np.isfinite(distance)
+    reach.ravel()[hit] = distance[hit] - col["halfWidth"][~hung][index[hit]]
+    return reach
+
+
+def tilled(data, size, rng):
+    """What sets one part of a field off from another, seen from afar: (shifts of the borders in metres, share of the light along the rows, damp and weedy patches 0..1), over the plan.
+    The rows themselves stand up to 330 m from the road only (place.py), and these run the same way."""
+    step = 2201.0 / size
+    c = (np.arange(size) + 0.5) * step - 1100.5
+    along, wide = noise((1024, 1024), 24, rng, 3), noise((1024, 1024), 60, rng, 2)      # read stretched: features of 24 and 60 cells
+    rows = np.zeros((size, size), np.float32)
+    for f in (q for q in json.load(open(os.path.join(data, "world.json")))["props"] if q["kind"] == "Field"):
+        turn, reach = np.radians(f["yaw"]), 0.5 * np.hypot(f["size"][0], f["size"][2]) + 6.0
+        cols, lines = (np.flatnonzero(np.abs(c - m) < reach) for m in (f["position"][0], -f["position"][2]))
+        dx, dz = np.meshgrid(c[cols] - f["position"][0], c[lines] + f["position"][2])
+        u, v = dx * np.cos(turn) + dz * np.sin(turn), -dx * np.sin(turn) + dz * np.cos(turn)
+        start = rng.uniform(0, 1024, 2)
+        # Bands of 3 m and of a machine's width, which lose and find themselves over 60 to 150 m of row.
+        streak = 0.62 * ndimage.map_coordinates(along, [v * 24 / 3.0 + start[0], u * 24 / 60.0 + start[1]], order=1, mode="grid-wrap") + 0.55 * ndimage.map_coordinates(wide, [v * 60 / 10.0 + start[1], u * 60 / 150.0 + start[0]], order=1, mode="grid-wrap")
+        inside = (np.abs(u) < f["size"][0] / 2 + 4.0) & (np.abs(v) < f["size"][2] / 2 + 4.0)
+        rows[np.ix_(lines, cols)] = np.where(inside, streak, rows[np.ix_(lines, cols)])
+    shift = [1.5 * noise((size, size), 13.0 / step, rng, 3) for _ in range(2)]
+    patches = 0.85 * noise((size, size), 62.0 / step, rng, 2) + 0.40 * noise((size, size), 24.0 / step, rng, 3) + 0.25 * rows      # hollows of 10 to 30 m, drawn out along the rows
+    return shift, 1.0 + np.clip(0.16 * rows, -0.27, 0.27), smooth(-0.1, 1.7, patches)
+
+
 def main():
     plan_folder, scans, out = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)
     p = np.load(os.path.join(plan_folder, "plan.npz"))
+    data = os.path.join(plan_folder, "..", "Data")
 
     def fit(layer):
         return np.asarray(Image.fromarray(layer.astype(np.float32)).resize((2048, 2048), Image.BILINEAR))
@@ -58,7 +102,7 @@ def main():
     save(os.path.join(out, "plan_a.png"), [wet, sage, bare, shade])
     save(os.path.join(out, "plan_b.png"), [fit(p["plough"]), np.maximum(fit(p["crop"]), fit(p["hay"])), np.maximum(fit(p["track"]), smooth(0.35, 0.9, fit(p["yard"]))), margin])
 
-    spill = smooth(5.6, 2.5, fit(np.maximum(p["road"], 0.0)))
+    spill = smooth(5.6, 2.5, fit(np.maximum(np.maximum(p["road"], on_the_ground(data, p["road"].shape)), 0.0)))
     save(os.path.join(out, "plan_c.png"), [spill, spill * 0.0, spill * 0.0])
 
     rng = np.random.default_rng(5)
@@ -72,8 +116,13 @@ def main():
     far = dry + (lush - dry) * w
     s = np.clip(sage * (0.75 + 0.18 * n2), 0, 1)[..., None]
     far = far + (brush - far) * 0.8 * s
-    for name, colour in (("hay", (0.19, 0.17, 0.075)), ("plough", (0.098, 0.064, 0.036)), ("crop", (0.072, 0.115, 0.034))):
-        far = far + (paint(colour) - far) * fit(p[name])[..., None]
+    # A field is not one colour between ruled lines: its rows catch the light in streaks, it has damp hollows, weeds and thin places, and its border frays into the grass.
+    shift, streaks, patches = tilled(data, wet.shape[0], np.random.default_rng(12))
+    lines, cols = np.mgrid[0:wet.shape[0], 0:wet.shape[1]].astype(np.float32)
+    frayed = [lines + shift[0] * 2048 / 2201.0, cols + shift[1] * 2048 / 2201.0]
+    for name, colour, patch in (("hay", (0.19, 0.17, 0.075), (0.128, 0.138, 0.052)), ("plough", (0.098, 0.064, 0.036), (0.058, 0.047, 0.026)), ("crop", (0.080, 0.112, 0.036), (0.058, 0.076, 0.026))):
+        own = paint(colour) + (paint(patch) - paint(colour)) * patches[..., None]
+        far = far + (own * streaks[..., None] - far) * ndimage.map_coordinates(fit(p[name]), frayed, order=1, mode="nearest")[..., None]
     for name, colour, share in (("balsamroot", (0.42, 0.30, 0.03), 0.16), ("lupine", (0.12, 0.10, 0.26), 0.20), ("geranium_yarrow", (0.30, 0.24, 0.30), 0.10), ("paintbrush_buckwheat", (0.32, 0.12, 0.06), 0.10)):
         far = far + (paint(colour) - far) * (share * fit(p[name]))[..., None]
     far = far + (paint((0.17, 0.142, 0.096)) - far) * np.clip(bare, 0, 1)[..., None]

@@ -11,13 +11,15 @@ Import/Cars/parts/<key>.glb   the new cabin in the car's frame: metres, x right,
   Needle_<gauge>    a needle: its origin the spindle, its local z (Blender: -y) out of the face towards the driver, y up the face; modelled at the first mark of its scale
   Live_<name>       a quad whose picture the game draws, texture coordinates 0 to 1, its local z towards the driver
   Wiper_<side>      a wiper of the windscreen (Wiper_L, Wiper_R): its origin the spindle, its local z (Blender: -y) the axis it turns about, out of the glass, y up the glass; parked
+                    (the flat12's; the other cars' come out of Import/Cars/wipers, car_wipers.py)
   Mirror            the rear-view mirror's glass: its origin the glass's middle, its local z towards the driver; one mesh of the material GLP_MirrorGlass in the glass's own
                     outline, texture coordinates 0 to 1 across its box (u to the driver's right, v down)
   Eye               optional: the driver's eyes, when they must stand elsewhere than in the old model
   Body_<what>       optional: more of the car's body (a trim seen from outside too); joins the body's mesh (number plates and the like: Import/Cars/outside, see outside())
 Import/Cars/parts/<key>.json  "drop": rules for what leaves the old model, each {"node": regex, "material": regex, "box": [[x0, y0, z0], [x1, y1, z1]], "keep_box": [...]}: a
                               triangle goes when its node's or an ancestor's name and its material match (a missing entry matches all) and its middle lies in the box and in no
-                              keep_box; plus "needles", "live" and "seat" (cars_prepare.py)."""
+                              keep_box; with "whole" (a box too) only pieces of a mesh leave that hang together and lie in it altogether; plus "needles", "live" and "seat"
+                              (cars_prepare.py)."""
 import glob
 import json
 import os
@@ -43,6 +45,25 @@ def middles(doc, blob, primitive, world):
     return at, index, at[index].mean(axis=1)
 
 
+def pieces(corners):
+    """A number for each triangle (corners: n x 3 x 3, metres); triangles that hang together by corners at the same place, to a tenth of a millimetre, have the same."""
+    point = np.unique(np.round(corners.reshape(-1, 3) / 1e-4).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1, 3)
+    label = np.arange(point.max() + 1)
+    while True:
+        lower = label.copy()
+        np.minimum.at(lower, point, label[point].min(axis=1)[:, None])
+        lower = lower[lower]
+        if (lower == label).all():
+            return label[point[:, 0]]
+        label = lower
+
+
+def lie_in(corners, low, high):
+    """Which triangles belong to pieces that lie in the box altogether."""
+    piece = pieces(corners)
+    return ~np.isin(piece, piece[((corners < np.asarray(low)) | (corners > np.asarray(high))).any(axis=(1, 2))])
+
+
 def names_up(doc, parents, node):
     out = []
     while node is not None:
@@ -65,7 +86,7 @@ def drop(doc, blob, rules):
         kept, touched = [], False
         for primitive in doc["meshes"][node["mesh"]]["primitives"]:
             material = doc["materials"][primitive["material"]].get("name", "") if "material" in primitive else ""
-            _, index, middle = middles(doc, blob, primitive, worlds[i])
+            places, index, middle = middles(doc, blob, primitive, worlds[i])
             leaves = np.zeros(len(index), bool)
             for r, rule in enumerate(rules):
                 if "node" in rule and not any(re.search(rule["node"], n) for n in up) or "material" in rule and not re.search(rule["material"], material):
@@ -76,6 +97,8 @@ def drop(doc, blob, rules):
                 if "box" in rule:
                     low, high = np.array(rule["box"], float)
                     hit &= ((middle >= low) & (middle <= high)).all(axis=1)
+                if "whole" in rule:
+                    hit &= lie_in(places[index], *rule["whole"])
                 if "beyond" in rule:
                     axle = worlds[next(k for k in worlds if doc["nodes"][k].get("name") == next(n for n in up if re.fullmatch(r"Wheel\d", n)))][:3, 3]
                     hit &= np.hypot(middle[:, 1] - axle[1], middle[:, 2] - axle[2]) > rule["beyond"]
@@ -146,15 +169,19 @@ def settle_wheels(key, doc):
     print(f"{key}: wheels set {said}")
 
 
-def outside(key, doc, blob):
-    """Import/Cars/outside/<key>.glb and .json (car_outside.py: number plates, exhausts, tyres): their rules drop the old parts ("wheels": true: on the wheels alone,
-    "triangles": a part of exactly so many, "beyond": farther than so many metres from the axle); a top node Wheel<n>_<what> hangs on that wheel, any other on the body."""
-    path = os.path.join(CARS, "outside", key)
+def outside(key, doc, blob, folder="outside"):
+    """Import/Cars/outside/<key>.glb and .json (car_outside.py: number plates, exhausts, tyres), Import/Cars/wipers (car_wipers.py): their rules drop the old parts ("wheels": true: on the wheels alone,
+    "triangles": a part of exactly so many, "beyond": farther than so many metres from the axle); a top node Wheel<n>_<what> hangs on that wheel, any other on the body. With "painted": true in it the old
+    parts go and no new ones come: a car whose own wipers are not good enough (the game then paints a pair that sweeps the same: GlpWindscreen::Blades)."""
+    path = os.path.join(CARS, folder, key)
     if not os.path.exists(path + ".glb"):
         return
-    rules = json.load(open(path + ".json", encoding="utf-8"))["drop"]
+    told = json.load(open(path + ".json", encoding="utf-8"))
+    gone = drop(doc, blob, told["drop"])
+    if told.get("painted"):
+        print(f"{key}: nothing out of {folder}, by its \"painted\"; dropped by rule {gone}")
+        return
     new, new_blob = load(path + ".glb")
-    gone = drop(doc, blob, rules)
     worlds, _ = world_matrices(doc)
     new_worlds, _ = world_matrices(new)
     offsets, base = merge(doc, blob, new, new_blob), len(doc["nodes"])
@@ -163,7 +190,7 @@ def outside(key, doc, blob):
         home = next(k for k, n in enumerate(doc["nodes"][:base]) if k in worlds and n.get("name") == (wheel.group(1) if wheel else "CarModel"))
         doc["nodes"].append({"name": node["name"], "mesh": node["mesh"] + offsets["meshes"], "matrix": (np.linalg.inv(worlds[home]) @ new_worlds[i]).T.ravel().tolist()})
         doc["nodes"][home].setdefault("children", []).append(base + i)
-    print(f"{key}: {len(new['nodes'])} new parts outside; dropped by rule {gone}")
+    print(f"{key}: {len(new['nodes'])} new parts out of {folder}; dropped by rule {gone}")
 
 
 def join(key):
@@ -177,6 +204,7 @@ def join(key):
         sys.exit(f"{key}: top nodes with names the game does not know: {strange}")
     gone = drop(doc, blob, said.get("drop", []))
     outside(key, doc, blob)
+    outside(key, doc, blob, "wipers")
     settle_wheels(key, doc)
     model = next(i for i, n in enumerate(doc["nodes"]) if n.get("name") == "CarModel")
     replaced = {names[i] for i in tops}

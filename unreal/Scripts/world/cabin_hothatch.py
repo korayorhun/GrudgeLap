@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_hatch import *  # noqa: E402,F403
+from cabin_tuck import tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 TO = next((a[3:] for a in sys.argv if a.startswith("to=")), None)
@@ -21,7 +22,7 @@ car.material("C_Hard", "plastic_fine", (0.040, 0.041, 0.043), rough=1.08, bump=0
 car.material("C_Small", "plastic_fine", 0.033, rough=0.95, bump=0.35)
 car.material("C_Tunnel", "plastic_fine", 0.032, rough=1.2, bump=0.5)
 car.material("C_Wheel", "leather_wheel", (0.040, 0.041, 0.043), rough=0.98)
-car.material("C_Dimple", "lining_vinyl", (0.040, 0.041, 0.043), rough=1.08, bump=-1.0, specular=0.30)      # as dull as the leather beside it on the rim
+car.material("C_Dimple", "lining_vinyl", (0.040, 0.041, 0.043), rough=1.08, bump=-1.0, specular=0.30, lean=0.40)      # as dull as the leather beside it on the rim
 car.material("C_Pad", "leather_fine", (0.042, 0.043, 0.045), rough=1.05)
 car.material("C_Leather", "leather_seat", 0.033)
 car.material("C_ClothDark", "cloth_a", (0.050, 0.051, 0.058))
@@ -34,7 +35,7 @@ car.material("C_Mat", "carpet", 0.035)
 car.material("C_Card", "vinyl", (0.042, 0.043, 0.045), rough=1.02)
 car.material("C_Pillar", "plastic_fine", 0.050, rough=1.1, bump=0.6)
 car.material("C_Lining", "lining_vinyl", (0.40, 0.40, 0.385))
-car.material("C_Needle", "plain", (0.95, 0.17, 0.02), rough=0.45, lit=(0.9, 0.9, 0.9))
+car.material("C_Needle", "plain", (0.95, 0.17, 0.02), rough=0.45, lit=(0.9, 0.16, 0.02))
 
 W = frame((X, 0.104, 0.190), (0, -0.9222, 0.3866))             # the wheel's hub, z up the column
 F = frame((X, 0.312, 0.2225), (0, -0.940, 0.340))              # the instruments' face, its middle
@@ -360,7 +361,7 @@ def door():
     stripe = box(0.088, -0.760, 0.174, 0.190, 0.0070)
     recess = box(0.056, -0.052, 0.076, 0.128, 0.008)
     slots = [box(0.232, 0.128, z, z + 0.0052, 0.0022) for z in np.arange(-0.020, 0.178, 0.0105)]
-    holes = [Hole(stripe, 0.002, 0.0010), Hole(recess, 0.016, 0.0020, floor="C_Tunnel", wall="C_Small"), *[Hole(q, 0.006, 0.0008, floor="C_Dark") for q in slots]]
+    holes = [Hole(stripe, 0.0035, 0.0010, floor="C_Dark"), Hole(recess, 0.016, 0.0020, floor="C_Tunnel", wall="C_Small"), *[Hole(q, 0.006, 0.0008, floor="C_Dark") for q in slots]]
     made = panel(skin, rect(e0, lo, e1, hi, 0.004), holes, 0.0030, 0.008, 0.013, mat="C_Card")
     made += panel(s.lifted(*lifts, Lift(lambda uv: np.full(len(uv), -0.0008)), pad(stripe, 0.0012, 0.004)), offset(stripe, -0.0008), (), 0.0008, 0.003, 0.010, mat="C_Red")
     f = s.frame(*find(0.002, 0.102))
@@ -397,11 +398,6 @@ def corner():
     a = f[:3, 3] + f[:3, 2] * 0.002
     stem = lathe(bent([(0.0062, 0.0), (0.0048, 0.0060), (0.0042, 0.0140), (0.0062, 0.0160), (0.0062, 0.0420), (0.0048, 0.0455), (0.0, 0.0462)], [0, 0.002, 0.0006, 0.0006, 0.002, 0.002, 0], 4), 32, mat="C_Small", wobble=lambda q, r, z: r - 0.0007 * ((z > 0.018) & (z < 0.041) & (np.sin(z * 2 * math.pi / 0.0030) > 0.2)))
     return made + stem.at(frame(a, way, (0, 0, 1)))
-
-
-def wipers():
-    """The old model has none; from the seat they lie across the foot of every picture."""
-    return car.wiper((-0.232, 0.532), (0.196, 0.546), (-0.470, 0.545), (-0.330, 0.512), (-0.100, 0.500)) + car.wiper((0.262, 0.528), (0.586, 0.412), (-0.030, 0.640), (0.110, 0.560), (0.330, 0.470))
 
 
 # --- round the windows, the roof ------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -450,7 +446,11 @@ def roof():
         f = frame((s_ * 0.275, -0.1075, 0.658), (0, -0.444, -0.896), (0, 1, 0))      # its front edge hangs free of the header, its outer end stops before the header turns down
         car.add("Cabin_Roof", visor(0.320, 0.135, 0.016, 0.024, 0.0014, "C_Lining").at(f))
         # The B-post, from the sill to the roof.
-        b = loft([[(s_ * q, y, z) for q, y in ((0.655 - k, -0.735), (0.628 - k, -0.745), (0.628 - k, -0.800), (0.655 - k, -0.830))] for z, k in ((-0.32, 0.0), (0.0, 0.0), (0.23, 0.008), (0.45, 0.052), (0.66, 0.110))], [0, 0.012, 0.012, 0], 0.02, (0, -0.3, 0.2)).lifted(wave(0.0006, 0.2, 64))
+        def before_pane(x, y, z):                                 # its rear edge came through the quarter window's glass
+            h = car.shell.ray((1.0, y, z), (-1.0, 0, 0), "glass", True)
+            return min(x, h[1][0] - 0.004) if h is not None else x
+        b = loft([[(s_ * q, y, z) for q, y in ((0.655 - k, -0.735), (0.628 - k, -0.745), (0.628 - k, -0.800), (before_pane(0.655 - k, -0.830, z), -0.830))]
+                  for z, k in ((-0.32, 0.0), (0.0, 0.0), (0.23, 0.008), (0.45, 0.052), (0.50, 0.066), (0.55, 0.080), (0.60, 0.093), (0.66, 0.110))], [0, 0.012, 0.012, 0], 0.02, (0, -0.3, 0.2)).lifted(wave(0.0006, 0.2, 64))
         car.add("Cabin_Roof", facing(b.sheet(0.02, "C_Pillar"), (-s_, 0, 0)))
 
 
@@ -478,6 +478,9 @@ def floor():
         car.add("Cabin_Floor", panel(w.lifted(wave(0.0020, 0.14, 82), Lift(lambda uv: np.full(len(uv), 0.0070))), o, (), 0.0030, 0.007, 0.022, mat="C_Mat"))
         sill = loft([[(s_ * 0.612, y, z - 0.004), (s_ * 0.628, y, z + 0.070), (s_ * 0.690, y, z + 0.082)] for y in (0.55, 0.2, -0.2, -0.80)], [0, 0.02, 0], 0.03, (0, -0.2, 1.0))
         car.add("Cabin_Floor", sill.sheet(0.022, "C_Carpet"))
+    # Over the tunnel behind the console: there the old floor's bare paint was seen between the seats.
+    hump = loft([[(x, y, z - 0.0015 + h) for x, h in ((-0.115, 0.0), (-0.060, 0.034), (0.060, 0.034), (0.115, 0.0))] for y in (-0.250, -0.480, -0.720)], [0, 0.030, 0.030, 0], 0.03, ABOVE).lifted(wave(0.0018, 0.15, 84))
+    car.add("Cabin_Floor", hump.sheet(0.022, "C_Carpet"))
     for x, w, h, y, zz in ((X - 0.095, 0.052, 0.050, 0.400, -0.180), (X + 0.010, 0.056, 0.050, 0.400, -0.180), (X + 0.100, 0.042, 0.090, 0.420, -0.200)):
         ribs = [groove(np.array([(-w * 0.42, b), (w * 0.42, b)]), 0.0015, 0.0012) for b in np.arange(-h / 2 + 0.010, h / 2 - 0.006, 0.0085)]
         car.add("Cabin_Floor", panel(Plane(np.eye(4), ribs), box2(w, h, 0.007, 5), (), 0.0020, 0.008, 0.006, mat="C_Rubber").at(frame((x, y, zz), (0, -0.80, 0.60))) + pipe(np.array([(x, y + 0.006, zz), (x, y + 0.055, zz + 0.10), (x, y + 0.075, zz + 0.20)]), 0.006, 12, mat="C_Small"))
@@ -489,6 +492,11 @@ def rear():
     cuts = [np.array([b.find((x, -0.70, -0.16)), b.find((x, -1.19, 0.24))]) for x in (-0.33, 0.0, 0.33)]
     b = b.lifted(wave(0.003, 0.25, 83), *[groove(c, 0.004, 0.009) for c in cuts])
     car.add("Cabin_Floor", b.sheet(0.022, "C_ClothDark"))
+    # Beside it, from the post to the backrest and up to the quarter window's sill: vinyl as on the doors, where the wings' painted insides were seen.
+    ends = lambda z: float(np.interp(z, (-0.30, 0.23), (-1.110, -1.245)))
+    for s_ in (-1, 1):
+        card = loft([[(s_ * x, -0.810 + (ends(z) + 0.810) * t, z) for x, z in ((0.700, 0.2305), (0.660, 0.2305), (0.654, 0.212), (0.652, 0.0), (0.648, -0.325))] for t in (0.0, 0.25, 0.5, 0.75, 1.0)], [0, 0.004, 0.012, 0, 0], 0.02, (0, -0.95, 0.1)).lifted(wave(0.0007, 0.18, 85))
+        car.add("Cabin_Floor", facing(card.sheet(0.026, "C_Card"), (-s_, 0, 0.2)))
 
 
 car.material("C_Blue", "plain", (0.05, 0.22, 0.55), rough=0.6)
@@ -503,7 +511,6 @@ car.steering(W, wheel())
 post_ = post()
 car.add("Cabin_Roof", post_ + post_.mirror(0), 0.015)
 rear_mirror()
-car.add("Cabin_Dash", wipers())
 if "stage1" not in sys.argv:
     stack()
     left = door()
@@ -522,4 +529,5 @@ if "slice" in sys.argv:
     car.slice(y=0.10, name="new_doors", low=(-0.95, -0.45), high=(0.95, 0.75))
     car.slice(z=0.18, name="new_plan", low=(-0.95, -0.8), high=(0.95, 0.9))
 sizes(car, Dash=0.016, Console=0.020, Door_L=0.025, Door_R=0.025, Seats=0.034, Roof=0.032, Floor=0.040)
+tuck(car, but=[((-0.70, 0.36, 0.20), (0.70, 0.80, 0.62))])                  # not what meets the glass at its foot (the wipers, which lay here, are car_wipers.py's)
 car.finish(occlusion=not QUICK, to=TO)

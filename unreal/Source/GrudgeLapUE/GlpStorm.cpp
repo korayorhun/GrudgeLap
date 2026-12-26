@@ -1,11 +1,13 @@
 #include "GlpStorm.h"
 
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
 #include "EngineUtils.h"
 #include "GlpSpace.h"
@@ -274,6 +276,7 @@ void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* S
 		Had.Rotation = Sun->GetOwner()->GetActorRotation();
 		Had.Intensity = Sun->Intensity;
 		Had.SourceAngle = Sun->LightSourceAngle;
+		Had.BeamShare = Sun->VolumetricScatteringIntensity;
 		Had.Colour = Sun->GetLightColor();
 		Had.SkyIntensity = SkyLight.IsValid() ? SkyLight->Intensity : 0.f;
 		Borrowed = Had;
@@ -283,7 +286,15 @@ void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* S
 		FLinearColor Air = FLinearColor::White;
 		for (ASkyAtmosphere* Sky : TActorRange<ASkyAtmosphere>(World))
 		{
+			Borrowed->Air = Sky->GetComponent();
+			Borrowed->AirFactor = Sky->GetComponent()->SkyAndAerialPerspectiveLuminanceFactor;
 			Air = Sky->GetComponent()->GetAtmosphereTransmitanceOnGroundAtPlanetTop(Sun);
+			break;
+		}
+		for (AExponentialHeightFog* Haze : TActorRange<AExponentialHeightFog>(World))
+		{
+			Borrowed->Fog = Haze->GetComponent();
+			Borrowed->FogShare = Haze->GetComponent()->SkyAtmosphereAmbientContributionColorScale;
 			break;
 		}
 		FLinearColor Colour(0.70f / FMath::Max(Air.R, 0.02f), 0.82f / FMath::Max(Air.G, 0.02f), 1.f / FMath::Max(Air.B, 0.02f));
@@ -293,6 +304,21 @@ void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* S
 		Sun->SetLightColor(Colour);
 	}
 	Sun->SetIntensity(FMath::Max(Of.Land * AirGain * Now, 0.01f * Borrowed->Intensity));
+	if (Sun->Intensity > 0.f)
+	{
+		// For the same reason the ten kilometres of air before the range took the stroke for a sun, and so did the sky's share of the fog and the rain's lit air: they lie over
+		// the mountains, not over the photographed deck behind them, and by night the range stood as a pale wall under dark clouds.
+		const float Keeps = FMath::Min(Borrowed->Intensity / Sun->Intensity, 1.f);
+		Sun->SetVolumetricScatteringIntensity(Borrowed->BeamShare * Keeps);
+		if (USkyAtmosphereComponent* Far = Borrowed->Air.Get())
+		{
+			Far->SetSkyAndAerialPerspectiveLuminanceFactor(Borrowed->AirFactor * Keeps);
+		}
+		if (UExponentialHeightFogComponent* Haze = Borrowed->Fog.Get())
+		{
+			Haze->SetSkyAtmosphereAmbientContributionColorScale(Borrowed->FogShare * Keeps);
+		}
+	}
 	if (USkyLightComponent* Sky = SkyLight.Get())
 	{
 		// The deck's own light on the land and in the wet road; its new picture of the sky would come some frames late.
@@ -323,7 +349,16 @@ void FGlpStorm::Rest()
 		Sun->GetOwner()->SetActorRotation(Borrowed->Rotation);
 		Sun->SetIntensity(Borrowed->Intensity);
 		Sun->SetLightSourceAngle(Borrowed->SourceAngle);
+		Sun->SetVolumetricScatteringIntensity(Borrowed->BeamShare);
 		Sun->SetLightColor(Borrowed->Colour);
+	}
+	if (USkyAtmosphereComponent* Far = Borrowed->Air.Get())
+	{
+		Far->SetSkyAndAerialPerspectiveLuminanceFactor(Borrowed->AirFactor);
+	}
+	if (UExponentialHeightFogComponent* Haze = Borrowed->Fog.Get())
+	{
+		Haze->SetSkyAtmosphereAmbientContributionColorScale(Borrowed->FogShare);
 	}
 	if (USkyLightComponent* Sky = SkyLight.Get())
 	{

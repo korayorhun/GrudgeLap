@@ -65,6 +65,9 @@ MODEL_KEYS = {
 # Godot game's folder; when they are prepared again, with that entry corrected, this is spent.
 MISSED_PAINT = {"clio": ["Tle_rouge"]}
 
+# Models whose bonnet is two halves that meet at an angle on the middle line, where the real car has none (0.93: Merger.unfold). The Mercedes has that crease in life too; the others are round there.
+FOLDED = ("458", "clio")
+
 PANEL = (1024.0, 400.0)                 # InstrumentCluster.PanelSize, GlpInstruments' PanelWidth and PanelHeight
 MIRROR_GLASS = (0.21, 0.21 * 144 / 512)  # RearMirror.GlassWidth and its 512 x 144 picture
 MIRROR_OFFSET = 0.016                    # the glass 16 mm ahead of RearMirror's origin (CarView.MountMirror)
@@ -431,6 +434,23 @@ class Merger:
                 bucket["uv1s"] &= uv1 is not None
                 bucket["colours"] |= colour is not None
 
+    def unfold(self):
+        """The paint's normals without the fold on the car's middle line (car_panes.unfold): where along the car it was, metres from the nose's side, and how sharp."""
+        paint = [m for m, bucket in self.buckets.items() if m >= 0 and bucket["indices"] and bucket["normals"] and (self.model["materials"][m].get("name") or "").startswith("GLP_Paint")]
+        if not paint:
+            return []
+        parts = [(np.vstack(self.buckets[m]["position"]), np.vstack(self.buckets[m]["normal"]), np.concatenate(self.buckets[m]["indices"]).astype(np.int64).reshape(-1, 3)) for m in paint]
+        first = np.cumsum([0] + [len(p) for p, _, _ in parts])
+        normal, folds = car_panes.unfold(np.vstack([p for p, _, _ in parts]), np.vstack([n for _, n, _ in parts]), np.vstack([t + k for (_, _, t), k in zip(parts, first)]))
+        for m, low, high in zip(paint, first, first[1:]):
+            self.buckets[m]["normal"] = [normal[low:high].astype(np.float32)]
+        return folds
+
+    def put(self, material, position, normal, triangles):
+        """A surface made here, not taken from the model."""
+        self.buckets[material] = {"position": [np.asarray(position, np.float32)], "normal": [np.asarray(normal, np.float32)], "uv0": [np.asarray(position, np.float32)[:, [0, 2]]], "uv1": [np.zeros((len(position), 2), np.float32)],
+                                  "colour": [np.ones((len(position), 4), np.float32)], "indices": [np.asarray(triangles, np.uint32).ravel()], "count": len(position), "normals": True, "uv1s": False, "colours": False}
+
     def build(self, builder, name, material_offset):
         """The baked mesh's index in the builder's document, or None when the group drew nothing."""
         primitives = []
@@ -542,11 +562,12 @@ class Merger:
         """The windows' normals from one smooth surface a pane (car_panes.py). A corner that the pane shares with its rounded rim is copied, so that the rim keeps its bend and the pane loses it."""
         glass = [m for m, bucket in self.buckets.items()
                  if m >= 0 and bucket["indices"] and bucket["normals"] and (self.model["materials"][m].get("name") or "").startswith("GLP_Glass")]
+        self.panes = []
         if not glass:
             return []
         parts = [(np.vstack(self.buckets[m]["position"]), np.vstack(self.buckets[m]["normal"]), np.concatenate(self.buckets[m]["indices"]).astype(np.int64).reshape(-1, 3)) for m in glass]
         first = np.cumsum([0] + [len(p) for p, _, _ in parts])
-        chosen, corner, said = car_panes.smooth(np.vstack([p for p, _, _ in parts]), np.vstack([n for _, n, _ in parts]), np.vstack([t + k for (_, _, t), k in zip(parts, first)]))
+        chosen, corner, said = car_panes.smooth(np.vstack([p for p, _, _ in parts]), np.vstack([n for _, n, _ in parts]), np.vstack([t + k for (_, _, t), k in zip(parts, first)]), self.panes)
         ends = np.cumsum([0] + [len(t) for _, _, t in parts])
         for material, (p, n, t), low, high in zip(glass, parts, ends, ends[1:]):
             pane = chosen[low:high]
@@ -648,6 +669,8 @@ MEASURED_LAMPS = {
     "hothatch": {"LampHeadL": (-0.520, -0.010, -1.438), "LampHeadR": (0.520, -0.010, -1.438),
                  "LampTailL": (-0.622, 0.022, 1.987), "LampTailR": (0.622, 0.022, 1.987)},
     "saloon": {"LampHeadL": (-0.613, 0.031, -1.632), "LampHeadR": (0.598, 0.030, -1.632)},
+    # The 458's projectors, on the cover before them (0.93): the cover sweeps far up the wing, and the glow at its middle hung beside the lamp.
+    "458": {"LampHeadL": (-0.680, -0.046, -2.093), "LampHeadR": (0.687, -0.046, -2.093)},
 }
 
 # A dipped beam stands at least half a metre up (ECE R48); a cluster lower in front is a fog lamp and gives way to one
@@ -1070,6 +1093,9 @@ def main():
         if (key, material.get("name")) in REAL_FINISH:
             base, metallic, roughness = REAL_FINISH[key, material["name"]]
             material["pbrMetallicRoughness"] = {"baseColorFactor": [*base, 1.0], "metallicFactor": metallic, "roughnessFactor": roughness}
+        if key == "458" and material.get("name") == "RearWindowEdges.000":
+            # The plates beside the rear window (0.93): black glass in life, of one piece with the pane, so they get its band's look (car_bands.py) and a name on which paint.py lays no road dust.
+            material["name"], material["pbrMetallicRoughness"] = "GLP_BandEdge", {"baseColorFactor": [0.0045, 0.0045, 0.0048, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.07}
         if material.get("name") in MISSED_PAINT.get(key, ()):
             print(f"{car}: {material['name']} is the model's paint (MISSED_PAINT)")
             material["name"] = "GLP_Paint"
@@ -1117,6 +1143,10 @@ def main():
                     target.add(len(model["meshes"]) - 1, matrix)
                     model["meshes"].pop()
         count["turned"] = count.get("turned", 0) + opaque.turned + glass.turned
+        if label == "Body" and key in FOLDED:
+            folds = opaque.unfold()
+            if folds:
+                print(f"{car}: the fold down its middle taken out of the paint's normals from {folds[0][0]:.2f} to {folds[-1][0]:.2f} m along the car, {max(f for _, f in folds):.1f} degrees at most")
         if label == "Body" or label.startswith("Cabin_"):
             for bucket in opaque.buckets.values():
                 solid_body.append(np.vstack(bucket["position"])[np.concatenate(bucket["indices"]).astype(np.int64).reshape(-1, 3)])
@@ -1125,6 +1155,12 @@ def main():
             for pane in glass.smooth_panes():
                 print(f"{car}: a window of {pane}")
             cowl["point"] = glass.cowl(eye)
+            # The black edge that the models' windows lack (0.93), in the glass's own mesh.
+            bands, told = car_bands.rings(key, glass.panes, np.concatenate(solid_body))
+            for look, (position, normal, triangles) in bands.items():
+                glass.put(b.material("GLP_Band" + look.capitalize(), car_bands.LOOKS[look][0], 0.0, car_bands.LOOKS[look][1]) - offsets["materials"], position, normal, triangles)
+            for line in told:
+                print(f"{car}: {line}")
         nodes = []
         for prefix, merger in (("Mdl_", opaque), ("Mdl_Glass_", glass)):
             mesh = merger.build(b, prefix + label, offsets["materials"])
@@ -1134,7 +1170,8 @@ def main():
         return nodes
 
     children = []
-    import car_blockers  # not above: it needs scipy, which Blender's Python has not, and cabin_lib, car_plates, crash_prepare and driver take read_accessor from this file
+    import car_bands  # not above, as car_blockers: they need scipy, which Blender's Python has not, and cabin_lib, car_plates, crash_prepare and driver take read_accessor from this file
+    import car_blockers
     solid_body = []   # every opaque triangle of the body and its cabin, for car_blockers
 
     # The body, its cabin and whatever else hangs on it (arch liners, the plate), baked in the car's frame.

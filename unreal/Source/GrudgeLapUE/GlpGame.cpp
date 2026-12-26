@@ -7,9 +7,11 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/SkyLight.h"
 #include "Engine/Engine.h"
 #include "Engine/GameEngine.h"
 #include "Engine/GameViewportClient.h"
@@ -168,8 +170,34 @@ void AGlpGame::ProbeUpscaler()
 	FrameGen.Probe();
 }
 
+FIntPoint AGlpGame::WindowSize() const
+{
+	FVector2D Size(0.0, 0.0);
+	if (GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->GetViewportSize(Size);
+	}
+	return FIntPoint(FMath::RoundToInt32(Size.X), FMath::RoundToInt32(Size.Y));
+}
+
+/** The picture's share of the window a side, per cent. The one the card's timing chose for a very large window is not a small one's (F11), which can have all its pixels; the player's own stays. */
+int32 AGlpGame::ShareNow() const
+{
+	const FIntPoint Window = WindowSize();
+	return SuitedFor.X > 0 ? FMath::Max(ResolutionShare, GlpGraphics::FewerPixels(static_cast<int64>(Window.X) * Window.Y)) : ResolutionShare;
+}
+
+FIntPoint AGlpGame::PictureSize() const
+{
+	const FIntPoint Window = WindowSize();
+	const float Share = ShareNow() * 0.01f;
+	return FIntPoint(FMath::CeilToInt32(Window.X * Share), FMath::CeilToInt32(Window.Y * Share));
+}
+
 void AGlpGame::ApplyUpscaling()
 {
+	UpscaledFor = WindowSize();
+	const FIntPoint Picture = PictureSize();
 	// The share of the window's width and height that is rendered, per cent; the upscaler makes the window's picture of
 	// it. TSR's are the game's own: 75 % is the share every picture since 0.44 was judged at (DefaultEngine.ini).
 	static const float TsrPercent[] = { 75.f, 100.f, 75.f, 62.f, 50.f, 50.f };
@@ -185,11 +213,7 @@ void AGlpGame::ApplyUpscaling()
 		if (bOn)
 		{
 			static const UDLSSMode Modes[] = { UDLSSMode::Off, UDLSSMode::DLAA, UDLSSMode::Quality, UDLSSMode::Balanced, UDLSSMode::Performance, UDLSSMode::UltraPerformance };
-			FVector2D Screen(1920.0, 1080.0);
-			if (GEngine && GEngine->GameViewport)
-			{
-				GEngine->GameViewport->GetViewportSize(Screen);
-			}
+			const FVector2D Screen = Picture.X > 0 ? FVector2D(Picture) : FVector2D(1920.0, 1080.0);
 			bool bSupported = false;
 			bool bFixed = false;
 			float Optimal = 0.f, Lowest = 0.f, Highest = 0.f, Sharpness = 0.f;
@@ -217,12 +241,17 @@ void AGlpGame::ApplyUpscaling()
 		}
 	}
 #endif
+	if (IConsoleVariable* Whole = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SecondaryScreenPercentage.GameViewport")))
+	{
+		Whole->Set(static_cast<float>(ShareNow()), ECVF_SetByCode);
+	}
 	if (IConsoleVariable* Share = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
 	{
 		// Over the project's own value, under a console command's (an automated run's -ExecCmds stays the last word).
 		Share->Set(Percent, ECVF_SetByCode);
 	}
-	UE_LOG(LogGlpGame, Log, TEXT("upscaler: %s, %.0f %% of the window a side, Ray Reconstruction %s"), *UpscalingLine(), Percent, bReconstruct ? TEXT("on") : TEXT("off"));
+	UE_LOG(LogGlpGame, Log, TEXT("upscaler: %s, %.0f %% a side of a picture of %dx%d in a window of %dx%d, Ray Reconstruction %s"), *UpscalingLine(), Percent, Picture.X, Picture.Y, UpscaledFor.X, UpscaledFor.Y,
+		bReconstruct ? TEXT("on") : TEXT("off"));
 }
 
 void AGlpGame::StepUpscaling(int32 Direction)
@@ -231,8 +260,8 @@ void AGlpGame::StepUpscaling(int32 Direction)
 	const int32 First = bDlss ? 0 : 1;
 	const int32 Count = (bDlss ? 5 : 4) - First + 1;
 	UpscaleChoice = First + (FMath::Clamp(UpscaleChoice, First, First + Count - 1) - First + (Direction < 0 ? Count - 1 : 1)) % Count;
+	OwnPicture();
 	ApplyUpscaling();
-	SuitNotice.Reset();   // it names the choice made for the player, which this one replaces
 	SaveSettings();
 }
 
@@ -276,6 +305,21 @@ void AGlpGame::BeginPlay()
 	}
 	// The packaged game is the engine's Development build: its warnings are for the log, not for the player's screen.
 	GAreScreenMessagesEnabled = false;
+	// The road and the ground stand in a light channel of their own beside the world's, for the tail lamps' red, which must not light the car it comes out of (FGlpCarView::BuildLamps, 0.93).
+	int32 Underfoot = 0;
+	for (AActor* Actor : TActorRange<AActor>(GetWorld()))
+	{
+		Actor->ForEachComponent<UStaticMeshComponent>(false, [&Underfoot](UStaticMeshComponent* Mesh)
+		{
+			UMaterialInterface* Worn = Mesh->GetStaticMesh() ? Mesh->GetMaterial(0) : nullptr;
+			if (const FString Of = Worn ? GetNameSafe(Worn->GetBaseMaterial()) : FString(); Of.StartsWith(TEXT("M_Road")) || Of == TEXT("M_GroundWorld"))
+			{
+				Mesh->SetLightingChannels(true, false, true);
+				Underfoot++;
+			}
+		});
+	}
+	UE_LOG(LogGlpGame, Log, TEXT("%d pieces of road and ground take the tail lamps' light"), Underfoot);
 	ProbeUpscaler();
 	bAttract = FParse::Param(FCommandLine::Get(), TEXT("GlpAttract"));
 	// What the earlier versions kept comes over before anything is read (0.78), and what the Godot game left in the
@@ -618,7 +662,7 @@ void AGlpGame::BeginPlay()
 	if (FString Preset; FParse::Value(FCommandLine::Get(), TEXT("GlpGraphics="), Preset))
 	{
 		Graphics = GlpGraphics::Named(Preset, Graphics);
-		bPictureChosen = true;
+		OwnPicture();
 	}
 	bPictureChosen |= FApp::IsUnattended() && !FParse::Param(FCommandLine::Get(), TEXT("GlpSuitCard"));   // no automated run may choose for itself
 	GlpGraphics::Apply(Graphics);
@@ -626,6 +670,10 @@ void AGlpGame::BeginPlay()
 	if (FString Mode; FParse::Value(FCommandLine::Get(), TEXT("GlpUpscaling="), Mode))
 	{
 		UpscaleChoice = UpscaleOf(Mode, UpscaleChoice);
+	}
+	if (int32 Percent = 100; FParse::Value(FCommandLine::Get(), TEXT("GlpResolution="), Percent))
+	{
+		ResolutionShare = FMath::Clamp(Percent, 50, 100);
 	}
 	ApplyUpscaling();
 	// Frame generation (0.92): the player's (the settings), -GlpFrameGen for a run, -GlpFrameGenTour for each mode in turn.
@@ -824,6 +872,14 @@ void AGlpGame::ApplyWeather()
 		}
 	}
 	AirLight = bOvercast && Dome ? DomeLight : Look.AirLight;
+	for (ASkyLight* Vault : TActorRange<ASkyLight>(World))
+	{
+		if (USkyLightComponent* Light = Vault->GetLightComponent())
+		{
+			SkyIntensity = SkyIntensity < 0.f ? Light->Intensity : SkyIntensity;
+			Light->SetIntensity(SkyIntensity * (Dome ? Look.SkyLightGain : 1.f));
+		}
+	}
 	USkyAtmosphereComponent* Sky = nullptr;
 	for (ASkyAtmosphere* SkyActor : TActorRange<ASkyAtmosphere>(World))
 	{
@@ -859,7 +915,7 @@ void AGlpGame::ApplyWeather()
 		FVector Towards = FVector(Look.Towards.X, Look.Towards.Z, Look.Towards.Y).GetSafeNormal();
 		if (!Look.bLevelSun && DomeSun.Num() == 2)
 		{
-			const double Up = FMath::DegreesToRadians(DomeSun[1]);
+			const double Up = FMath::DegreesToRadians(FMath::Max(DomeSun[1], static_cast<decltype(DomeSun[1] + 0)>(Look.LowestLight)));
 			const FVector2D Flat = FVector2D(Towards.X, Towards.Y).GetSafeNormal() * FMath::Cos(Up);
 			Towards = FVector(Flat.X, Flat.Y, FMath::Sin(Up));
 		}
@@ -887,6 +943,8 @@ void AGlpGame::ApplyWeather()
 		Light->SetIntensity(LightLux);
 		Light->SetLightColor(LightColour);
 		Light->SetLightSourceAngle(Look.SourceAngle);
+		// Under a deck glass and water mirror the photographed sky itself; the wide soft source that stands for it lay over every windscreen as a white disc, three times as bright (0.93).
+		Light->SetSpecularScale(bOvercast && Dome ? 0.f : 1.f);
 		// The last centimetres of shadow under blades and stones, traced in the picture's own depth (Scripts/world/dress.py look), are for the day's high sun. Under one
 		// eight degrees up the ray of 14 cm stays within two centimetres of the asphalt, and from ten metres on the depth cannot tell the two apart: at dusk the road
 		// ahead lay in a shade that nothing cast, with light tiles in it.
@@ -1172,7 +1230,7 @@ void AGlpGame::ApplyViewLook()
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather")))
 	{
 		// The hour's light on what floats in the air (the rain, the wheels' spray, dust and smoke) and, by its fourth number, on the cabins' surfaces.
-		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, TEXT("AirLight"), FLinearColor(AirLight.R, AirLight.G, AirLight.B, bViewLookInside ? CabinFill * (bNight ? NightCabinFill : 1.f) : ShutCabinFill));
+		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, TEXT("AirLight"), FLinearColor(AirLight.R, AirLight.G, AirLight.B, bViewLookInside ? CabinFill * (bNight ? NightCabinFill : Current.weather == GLP_WEATHER_DRY ? 1.f : Hour == EGlpHour::Dusk ? DuskCabinFill : Hour == EGlpHour::Sunrise ? SunriseCabinFill : 1.f) : ShutCabinFill));
 	}
 }
 
@@ -1201,6 +1259,7 @@ void AGlpGame::StepView(int32 Direction)
 	// EGlpView's order: the seat, behind the car, the film view.
 	Rig.View = static_cast<EGlpView>((static_cast<int32>(Rig.View) + (Direction < 0 ? 2 : 1)) % 3);
 	Rig.Reset();
+	ViewShownFor = OnTitle() ? 3.5f : 0.f;   // the title shows what was chosen, then its own picture again
 	SaveSettings();
 }
 
@@ -1521,8 +1580,8 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 	// As the Godot version's WheelDust: dust off the verge and the plain while a wheel runs there faster than 5 m/s, full
 	// at 30; the pale smoke of rubber while a tyre slides hard on the road (its slip intensity, VehicleSim.SlipIntensity,
 	// from 0.55, full at 0.95, less when the car barely moves); on a wet road a fine mist of spray from 8 m/s, full at
-	// 33, by the road's wetness, behind the player's wheels and the traffic's rear wheels (0.62; the core does not
-	// export the puddles' depth, so the spray is not thickened through a puddle as in Godot). A kind's puffs per
+	// 33, by the road's wetness, behind the player's wheels and the traffic's rear wheels (0.62), and up to two and a half
+	// times as much where the wheel runs through standing water (0.93, wheel_water). A kind's puffs per
 	// emitter over a puff's life at full; each rising at 0.4 to 1.6 m/s within 70 degrees of up, slowed by 1.5 to
 	// 3 m/s2 and carried downwind, growing and thinning out to nothing. None in the replay. -GlpPuffTest throws all
 	// three from every wheel.
@@ -1575,7 +1634,8 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 			const bool bGrass = Current.wheel_contact[w] != 0 && Current.wheel_surface[w] == GLP_SURFACE_GRASS;
 			Throw(Dust, From, Contact, bTest ? 1.f : bGrass ? FMath::Clamp((Speed - 5.f) / 25.f, 0.f, 1.f) : 0.f, PuffDue[w][0]);
 			Throw(Smoke, From, Contact, bTest ? 1.f : bRoad ? FMath::Clamp((Slip - 0.55f) / 0.4f, 0.f, 1.f) * FMath::Clamp(Speed / 6.f + 0.3f, 0.f, 1.f) : 0.f, PuffDue[w][1]);
-			Throw(Spray, From, Contact, bTest ? 0.45f : bRoad ? Wet * FMath::Clamp((Speed - 8.f) / 25.f, 0.f, 1.f) * 0.45f : 0.f, PuffDue[w][2]);
+			const float Deep = FMath::Clamp((Current.wheel_water[w] - 0.5f) / 3.f, 0.f, 1.f);
+			Throw(Spray, From, Contact, bTest ? 0.45f : bRoad ? Wet * FMath::Clamp((Speed - 8.f * (1.f - 0.6f * Deep)) / 25.f, 0.f, 1.f) * (0.45f + 0.7f * Deep) : 0.f, PuffDue[w][2]);
 		}
 		// The traffic's spray: behind each drone's rear wheels, 0.75 m out from its centre, 1.3 m back, at the road (its
 		// Godot frame); the drones have no wheels in the simulation.
@@ -1731,6 +1791,7 @@ void AGlpGame::NewSession()
 {
 	Scores.Dismiss();
 	bScoreOffered = false;
+	RoomCar = INDEX_NONE;
 	CloseSession(true);
 	// The credit's weather: -GlpWeather for an automated run, otherwise the player's choice (clear by default; 4 has
 	// the core draw one for every credit, as the Godot version's RANDOM does).
@@ -1835,6 +1896,31 @@ void AGlpGame::NewSession()
 	Library->Traffic(Session, Bodies.GetData(), Bodies.Num());
 	DroneBodies.Init(glp_traffic_body{}, Bodies.Num());
 	Library->TrafficBodies(Session, DroneBodies.GetData(), DroneBodies.Num());
+	// The mirror's picture is drawn without shadows (RearMirror), and a truck close behind floated over the road in it: each drone carries the dark under its floor with it, for that picture alone (0.93).
+	auto Shade = [this](const FGlpCarView& Drone)
+	{
+		UMaterialInterface* Dark = SkidMaterial.LoadSynchronous();
+		if (!Drone.Root() || !Dark || !LampAssets.Plane)
+		{
+			return;
+		}
+		const FBox& Box = Drone.BodyBox();
+		UStaticMeshComponent* Patch = NewObject<UStaticMeshComponent>(Drone.Root(), TEXT("MirrorShade"));
+		Patch->SetMobility(EComponentMobility::Movable);
+		Patch->SetStaticMesh(LampAssets.Plane);
+		Patch->SetMaterial(0, Dark);
+		Patch->SetCustomPrimitiveDataFloat(0, 1.f);   // M_SkidMark: a patch, not a strip
+		Patch->SetCastShadow(false);
+		Patch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Patch->bVisibleInSceneCaptureOnly = true;
+		Patch->bVisibleInRayTracing = false;
+		Patch->bAffectDynamicIndirectLighting = false;
+		Patch->TranslucencySortPriority = -2;
+		Patch->SetupAttachment(Drone.Root()->GetRootComponent());
+		Patch->SetRelativeLocation(FVector(Box.GetCenter().X, Box.GetCenter().Y, Drone.GroundZ() + 4.0));
+		Patch->SetRelativeScale3D(FVector(Box.GetSize().X * 0.0116, Box.GetSize().Y * 0.0108, 1.0));   // the plane is a metre wide
+		Patch->RegisterComponent();
+	};
 	for (int32 i = 0; i < Drones; i++)
 	{
 		if (const int32 Heavy = DroneBodies[i].kind - GLP_DRONE_TRUCK; Heavy >= 0 && Heavy < UE_ARRAY_COUNT(Heavies) && Heavies[Heavy])
@@ -1843,6 +1929,7 @@ void AGlpGame::NewSession()
 			if (TUniquePtr<FGlpCarView> Copy = Heavies[Heavy]->Clone(GetWorld(), FString::Printf(TEXT("Drone%d"), i), nullptr, nullptr))
 			{
 				Copy->Root()->Tags.Add(TEXT("GLP.Copy"));
+				Shade(*Copy);
 				TrafficCars.Add(MoveTemp(Copy));
 				TrafficModels.Add(Cars.Num() + Heavy);
 			}
@@ -1856,6 +1943,7 @@ void AGlpGame::NewSession()
 		if (TUniquePtr<FGlpCarView> Copy = Source->Clone(GetWorld(), FString::Printf(TEXT("Drone%d"), i), bOwnPaint ? nullptr : &Colour, nullptr))
 		{
 			Copy->Root()->Tags.Add(TEXT("GLP.Copy"));
+			Shade(*Copy);
 			TrafficCars.Add(MoveTemp(Copy));
 			TrafficModels.Add(Index);
 		}
@@ -2089,12 +2177,17 @@ bool AGlpGame::WantsGearOnScreen() const
 bool AGlpGame::InCockpit() const
 {
 	// The showroom looks at the car from outside whatever view the credit is driven in.
-	return Rig.Cockpit() && (Current.phase != GLP_PHASE_REPLAY || (Crash && Crash->Wrecked())) && !Room.bOpen;
+	return Rig.Cockpit() && (Current.phase != GLP_PHASE_REPLAY || (Crash && Crash->Wrecked())) && !Room.bOpen && !OnStage();
+}
+
+bool AGlpGame::OnStage() const
+{
+	return OnTitle() && !bAttract && !bHold && !Room.bOpen && bStartKnown && ViewShownFor <= 0.f && !FixedCamera && !Orbit && Stills.IsEmpty() && PlayerCar();
 }
 
 bool AGlpGame::InFilmView() const
 {
-	return Rig.View == EGlpView::Film && (Current.phase != GLP_PHASE_REPLAY || (Crash && Crash->Wrecked())) && !FixedCamera && !Orbit && !Room.bOpen;
+	return Rig.View == EGlpView::Film && (Current.phase != GLP_PHASE_REPLAY || (Crash && Crash->Wrecked())) && !FixedCamera && !Orbit && !Room.bOpen && !OnTitle();
 }
 
 const UGlpInstruments* AGlpGame::InstrumentPanel() const
@@ -2118,6 +2211,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 		// The window may have lost the focus or moved to a screen with another refresh rate.
 		FrameCapCheck = Time + 1.f;
 		ApplyFrameCap();
+		if (WindowSize() != UpscaledFor)
+		{
+			ApplyUpscaling();   // the upscaler's share goes by the picture's size
+		}
 	}
 	APlayerController* Player = GetWorld()->GetFirstPlayerController();
 	if (Player && Player->GetViewTarget() != this)
@@ -2179,6 +2276,10 @@ void AGlpGame::Tick(float DeltaSeconds)
 		{
 			bRefreshViews = false;
 			Library->GetState(Session, &Current);
+			if (Crash)
+			{
+				Crash->Carry(Current);
+			}
 			MessageText = Library->Message(Session);
 			SyncViews(0.f);
 		}
@@ -2667,6 +2768,7 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 	Set(TEXT("BladeRests"), FVector3f(Blades[0].Rest, Blades[1].Rest, Blades[0].bPainted ? 1.f : 0.f), Blades[1].bPainted ? 1.f : 0.f);
 	Set(TEXT("BladeLeft"), FVector3f(Blades[0].Pivot.X, Blades[0].Pivot.Y, Blades[0].Reach), Blades[0].Top);
 	Set(TEXT("BladeRight"), FVector3f(Blades[1].Pivot.X, Blades[1].Pivot.Y, Blades[1].Reach), Blades[1].Top);
+	Set(TEXT("BladeShapes"), FVector3f(Blades[0].Inner, Blades[1].Inner, Blades[0].Off), Blades[1].Off);
 	// The car in the camera's frame: its right, its back (an imported car's nose is its local -Y, GlpSpace) and its roof,
 	// and the windscreen's lower edge, cm from the eye. With them the material turns a point of the glass into a place on
 	// the pane, so the drops and the blades stay on the car's glass when the head moves in the cabin.
@@ -2683,6 +2785,16 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 
 void AGlpGame::SyncViews(float DeltaSeconds)
 {
+	ViewShownFor = FMath::Max(0.f, ViewShownFor - DeltaSeconds);
+	if (OnStage())
+	{
+		SyncStage(DeltaSeconds);
+		return;
+	}
+	if (bStaged)
+	{
+		LeaveStage();
+	}
 	FGlpCarView* Car = PlayerCar();
 	const bool bInside = InCockpit();
 	const FGlpStill* Still = StillClock >= 0.f && !Stills.IsEmpty() ? &Stills[0] : nullptr;
@@ -2720,7 +2832,9 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 		{
 			bRough |= Current.wheel_contact[i] && Current.wheel_surface[i] != GLP_SURFACE_ROAD;
 		}
-		Shot = Rig.Follow(Car->Root()->GetActorTransform(), GlpSpace::SimToUnreal(Current.velocity), FMath::Abs(Current.speed),
+		// The camera behind a wreck stays level, however that tumbles.
+		const FTransform& Its = Car->Root()->GetActorTransform();
+		Shot = Rig.Follow(Crash && Crash->Wrecked() && !bInside ? Crash->Followed(Its) : Its, GlpSpace::SimToUnreal(Current.velocity), FMath::Abs(Current.speed),
 			FVector2f(Current.lateral_acceleration, Current.longitudinal_acceleration), bRough ? 1.f : 0.f, DeltaSeconds);
 	}
 	if (FixedCamera)
@@ -2746,6 +2860,11 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 		Shot.Location += Car->Root()->GetActorTransform().TransformVector(GlpSpace::GodotLocalToUnreal(Still->Lean.X, Still->Lean.Y, Still->Lean.Z));
 		Shot.Rotation = Shot.Rotation * FRotator(Still->Look.Y, Still->Look.X, 0.0).Quaternion();
 		Shot.HorizontalFov = Still->Fov > 0.f ? GlpSpace::HorizontalFov(Still->Fov) : Shot.HorizontalFov;
+	}
+	if (!InFilmView())   // whose long lens suits any window
+	{
+		const FVector2f Canvas = HudCanvas();
+		Shot.HorizontalFov = GlpSpace::Opened(Shot.HorizontalFov, GlpSpace::NarrowLens(Canvas.X, Canvas.Y));
 	}
 	Camera->SetWorldLocationAndRotation(Shot.Location, Shot.Rotation);
 	Camera->SetFieldOfView(Shot.HorizontalFov);
@@ -3298,6 +3417,16 @@ void AGlpGame::LoadSettings()
 			Graphics = GlpGraphics::Named(Value, Graphics);
 			bPictureChosen = Value != TEXT("auto");   // written until the first start has timed the card
 		}
+		else if (Key == TEXT("resolution"))
+		{
+			ResolutionShare = FMath::Clamp(FCString::Atoi(*Value), 50, 100);
+		}
+		else if (Key == TEXT("suited"))
+		{
+			// The window the card was measured with, or "own": the player's choice.
+			FString Wide, High;
+			SuitedFor = Value.Split(TEXT("x"), &Wide, &High) ? FIntPoint(FCString::Atoi(*Wide), FCString::Atoi(*High)) : FIntPoint(-1, -1);
+		}
 		else if (Key == TEXT("rr"))
 		{
 			bRayReconstruction = FCString::Atoi(*Value) != 0;
@@ -3325,50 +3454,157 @@ void AGlpGame::LoadSettings()
 
 void AGlpGame::SaveSettings() const
 {
-	const FString Text = FString::Printf(TEXT("car=%d\ntransmission=%d\nunits=%s\nweather=%d\nlight=%d\nview=%s\ngraphics=%s\nupscaling=%s\nrr=%d\nframegen=%s\nfps=%d\nhands=%d\n"), CarIndex, Transmission, bKmh ? TEXT("kmh") : TEXT("mph"),
-		WeatherChoice, LightChoice, ViewTag(), bPictureChosen ? *FString(GlpGraphics::Name(Graphics)).ToLower() : TEXT("auto"), UpscaleTags[FMath::Clamp(UpscaleChoice, 0, 5)], bRayReconstruction ? 1 : 0, *FString(FGlpFrameGen::Name(FrameGen.Chosen())).ToLower(), bFrameRate ? 1 : 0, bHands ? 1 : 0);
+	// While the card is being measured the picture is a step's, not a choice: what is kept is the picture the measuring starts from.
+	const GlpGraphics::FSuit& Base = GlpGraphics::Suit(GlpGraphics::SuitBase);
+	const int32 Upscaling = bSuitUnfinished && !bSuitKeepsUpscaler ? Base.Upscaling : UpscaleChoice;
+	const bool bReconstruct = bSuitUnfinished && !bSuitKeepsUpscaler ? Base.bRayReconstruction : bRayReconstruction;
+	FString Text = FString::Printf(TEXT("car=%d\ntransmission=%d\nunits=%s\nweather=%d\nlight=%d\nview=%s\ngraphics=%s\nresolution=%d\nupscaling=%s\nrr=%d\nframegen=%s\nfps=%d\nhands=%d\n"), CarIndex, Transmission, bKmh ? TEXT("kmh") : TEXT("mph"),
+		WeatherChoice, LightChoice, ViewTag(), bPictureChosen ? *FString(GlpGraphics::Name(Graphics)).ToLower() : TEXT("auto"), bSuitUnfinished ? 100 : ResolutionShare, UpscaleTags[FMath::Clamp(Upscaling, 0, 5)], bReconstruct ? 1 : 0, *FString(FGlpFrameGen::Name(FrameGen.Chosen())).ToLower(), bFrameRate ? 1 : 0, bHands ? 1 : 0);
+	if (SuitedFor.X != 0)
+	{
+		Text += SuitedFor.X < 0 ? FString(TEXT("suited=own\n")) : FString::Printf(TEXT("suited=%dx%d\n"), SuitedFor.X, SuitedFor.Y);
+	}
 	// The paints after the rest: one line for every car that is not in its own colour.
 	FFileHelper::SaveStringToFile(Text + Paints.Lines(), *SavedFile(TEXT("settings.ini")));
 }
 
+void AGlpGame::OwnPicture()
+{
+	bPictureChosen = true;
+	bSuitUnfinished = false;
+	ResolutionShare = ShareNow();   // as it is seen now
+	SuitedFor = FIntPoint(-1, -1);
+	SuitNotice.Reset();   // it names the choice made for the player, which this one replaces
+}
+
+void AGlpGame::TakeSuit(int32 Step)
+{
+	const GlpGraphics::FSuit& Suit = GlpGraphics::Suit(Step);
+	const FIntPoint Window = WindowSize();
+	SuitStep = Step;
+	SuitClock = 0.f;
+	SuitRough = 0.f;
+	SuitTimes.Reset();
+	bSuitUnfinished = true;
+	Graphics = Suit.Preset;
+	GlpGraphics::Apply(Graphics);
+	ResolutionShare = Suit.bFewerPixels ? GlpGraphics::FewerPixels(static_cast<int64>(Window.X) * Window.Y) : 100;
+	if (!bSuitKeepsUpscaler)
+	{
+		UpscaleChoice = Suit.Upscaling;
+		bRayReconstruction = Suit.bRayReconstruction;
+	}
+	ApplyUpscaling();
+}
+
 void AGlpGame::SuitCard(float DeltaSeconds)
 {
-	if (bPictureChosen || Current.phase != GLP_PHASE_SELECT_TRANSMISSION || PauseMenu.bOpen || Room.bOpen)
+	const FIntPoint Window = WindowSize();
+	GlpGraphics::FCard Card;
+	Card.Pixels = static_cast<int64>(Window.X) * Window.Y;
+	Card.bDlss = bDlss;
+	Card.bReconstructs = bDlssRR;
+	if (Current.phase != GLP_PHASE_SELECT_TRANSMISSION || PauseMenu.bOpen || Room.bOpen || Window.X < 320)
+	{
+		if (SuitStep != INDEX_NONE && !bPictureChosen && !bSuitKeepsUpscaler && Window.X >= 320)
+		{
+			// Broken off, by a player who starts at once: until the next title screen, which measures from the start again, the picture is the step that the times so far point to. Without any,
+			// a very large window counts as too much for the card. The first credit at 2560x2880 ran in the heaviest picture, at seventeen a second.
+			const float Ms = SuitRough > 0.f ? SuitRough : GlpGraphics::FewerPixels(Card.Pixels) < 100 ? 60.f : 0.f;
+			const int32 Step = Ms <= GlpGraphics::SuitEnoughMs ? INDEX_NONE : SuitStep == GlpGraphics::SuitBase ? GlpGraphics::Suiting(Ms, Card) : GlpGraphics::Lighter(SuitStep, Card);
+			if (Step != INDEX_NONE && Step != SuitStep)
+			{
+				TakeSuit(Step);
+			}
+		}
+		SuitStep = INDEX_NONE;   // an interrupted measuring begins again on the next title screen
+		return;
+	}
+	if (bPictureChosen && SuitedFor.X >= 0 && !FApp::IsUnattended())
+	{
+		// Measured for a much smaller window; or by 0.92, which did not say for which and drew fewer pixels than the screen has where Windows scales it.
+		const int64 Before = static_cast<int64>(SuitedFor.X) * SuitedFor.Y;
+		if (Before > 0 ? Card.Pixels * 10 > Before * 13 : GEngine->GameViewport->GetDPIScale() > 1.05f)
+		{
+			bPictureChosen = false;
+			UpscaleChoice = GlpGraphics::Suit(GlpGraphics::SuitBase).Upscaling;
+		}
+	}
+	if (bPictureChosen)
 	{
 		return;
 	}
-	// The first seconds go to what the level streams in and to the light's first look round.
+	if (SuitStep == INDEX_NONE)
+	{
+		if (!bSuitUnfinished)
+		{
+			// A mode the player chose in an earlier version stays.
+			bSuitKeepsUpscaler = UpscaleChoice != GlpGraphics::Suit(GlpGraphics::SuitBase).Upscaling;
+		}
+		SuitTooSlow = INDEX_NONE;
+		TakeSuit(GlpGraphics::SuitBase);
+	}
+	// The first seconds go to what the level streams in and to the light's first look round, a later step's to the change of the picture.
+	const bool bFirst = SuitStep == GlpGraphics::SuitBase;
+	const float Settling = bFirst ? 4.f : 1.5f;
+	const float Now = static_cast<float>(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+	SuitRough = SuitRough > 0.f ? FMath::Lerp(SuitRough, Now, 0.1f) : Now;
 	SuitClock += DeltaSeconds;
-	if (SuitClock < 4.f)
+	if (LightHurry > 0.f)
+	{
+		// The player changed the hour: while Lumen hurries after it a picture costs more than it will.
+		SuitClock = FMath::Min(SuitClock, Settling - 0.5f);
+		SuitTimes.Reset();
+	}
+	if (SuitClock < Settling)
 	{
 		return;
 	}
-	SuitTimes.Add(static_cast<float>(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles())));
-	if (SuitClock < 6.5f || SuitTimes.Num() < 24)
+	SuitTimes.Add(Now);
+	if (SuitClock < Settling + (bFirst ? 2.5f : 1.2f) || SuitTimes.Num() < 16)
 	{
 		return;
 	}
 	SuitTimes.Sort();
 	const float Ms = SuitTimes[SuitTimes.Num() / 2];
-	bPictureChosen = true;
-	if (Ms < 0.5f)
+	UE_LOG(LogGlpGame, Log, TEXT("the card needs %.1f ms for the title screen at %s, %s, a picture of %dx%d, Ray Reconstruction %s"), Ms, GlpGraphics::Name(Graphics), *UpscalingLine(), PictureSize().X, PictureSize().Y,
+		bDlssRR && bRayReconstruction && UpscaleChoice != 0 ? TEXT("on") : TEXT("off"));
+	int32 Next = INDEX_NONE;
+	if (Ms > GlpGraphics::SuitEnoughMs)
 	{
-		UE_LOG(LogGlpGame, Log, TEXT("first start: the card tells no times; the picture stays as it is"));
+		SuitTooSlow = FMath::Max(SuitTooSlow, SuitStep);
+	}
+	if (bFirst && !bSuitKeepsUpscaler)
+	{
+		Next = GlpGraphics::Suiting(Ms, Card);
+		if (Next <= SuitTooSlow)
+		{
+			Next = INDEX_NONE;   // ULTRA has been tried and was too much
+		}
+	}
+	else if (Ms > GlpGraphics::SuitEnoughMs)
+	{
+		// With the upscaler's mode the player's, only the steps that change the rest are any.
+		Next = SuitStep;
+		do
+		{
+			Next = GlpGraphics::Lighter(Next, Card);
+		}
+		while (bSuitKeepsUpscaler && Next != INDEX_NONE && GlpGraphics::Suit(Next).Preset == Graphics && (!GlpGraphics::Suit(Next).bFewerPixels || GlpGraphics::FewerPixels(Card.Pixels) == ResolutionShare));
+	}
+	else if (!bSuitKeepsUpscaler)
+	{
+		Next = GlpGraphics::Finer(Ms, SuitStep, SuitTooSlow, Card);
+	}
+	if (Next != INDEX_NONE && Next != SuitStep && Ms >= 0.5f)   // a card that tells no times keeps the game's own picture
+	{
+		TakeSuit(Next);
 		return;
 	}
-	const bool bReconstructs = bDlssRR && bRayReconstruction && UpscaleChoice != 0;
-	const GlpGraphics::FSuit Suit = GlpGraphics::Suiting(Ms, bReconstructs);
-	Graphics = Suit.Preset;
-	GlpGraphics::Apply(Graphics);
-	const bool bWithout = bReconstructs && !Suit.bRayReconstruction;
-	if (UpscaleChoice == 2 && (Suit.Upscaling != 2 || bWithout))   // a mode the player chose in an earlier version stays
-	{
-		UpscaleChoice = Suit.Upscaling;
-		bRayReconstruction &= Suit.bRayReconstruction;
-		ApplyUpscaling();
-	}
-	SuitNotice = FString::Printf(TEXT("the picture is set for this graphics card: %s, %s (the menu changes it)"), GlpGraphics::Name(Graphics), *UpscalingLine());
-	UE_LOG(LogGlpGame, Log, TEXT("first start: %.1f ms a picture on this card: %s"), Ms, *SuitNotice);
+	bPictureChosen = true;
+	bSuitUnfinished = false;
+	SuitedFor = Window;
+	SuitNotice = FString::Printf(TEXT("the picture is set for this graphics card: %s, %d x %d, %s (the menu changes it)"), GlpGraphics::Name(Graphics), PictureSize().X, PictureSize().Y, *UpscalingLine());
 	SaveSettings();
 }
 
@@ -3529,8 +3765,11 @@ void AGlpGame::FillMenu()
 	Add(EGlpMenuLine::Car, FString::Printf(TEXT("CAR: %s"), *CarNameText));
 	Add(EGlpMenuLine::Paint, FString::Printf(TEXT("PAINT: %s"), *(RunPaint.IsSet() ? RunPaint->Name() : PaintName())));
 	Add(EGlpMenuLine::Camera, FString::Printf(TEXT("CAMERA: %s"), ViewName()));
-	Add(EGlpMenuLine::Graphics, FString::Printf(TEXT("GRAPHICS: %s"), GlpGraphics::Name(Graphics)));
 	Add(EGlpMenuLine::Hands, FString::Printf(TEXT("HANDS ON THE WHEEL: %s"), bHands ? TEXT("ON") : TEXT("OFF")));
+	Add(EGlpMenuLine::Graphics, FString::Printf(TEXT("GRAPHICS: %s"), GlpGraphics::Name(Graphics)));
+	const FIntPoint Window = WindowSize();
+	const FIntPoint Picture = PictureSize();
+	Add(EGlpMenuLine::Resolution, FString::Printf(TEXT("RESOLUTION: %d X %d"), Picture.X, Picture.Y) + (Picture == Window ? FString() : FString::Printf(TEXT("   (%d %%)"), ShareNow())));
 	Add(EGlpMenuLine::Upscaling, UpscalingLine());
 	if (bDlssRR)
 	{
@@ -3561,6 +3800,7 @@ void AGlpGame::FillMenu()
 	}
 	PauseMenu.Note = Says.IsEmpty() ? FString::Printf(TEXT("GrudgeLap v%s"), *VersionText) : FString::Printf(TEXT("v%s   %s"), *VersionText, *Says);
 	PauseMenu.bNoteWarns = Updater.Running() && Updater.Phase() == GLP_UPDATE_FAILED;
+	PauseMenu.bAside = bTitle && !bAttract;
 	if (const FString Advice = FrameGen.Advice(); !Advice.IsEmpty() && Lines[PauseMenu.Cursor].Kind == EGlpMenuLine::FrameGeneration)
 	{
 		PauseMenu.Note = Advice;
@@ -4190,16 +4430,26 @@ void AGlpGame::FillShowroom(bool bOn, const FVector& Foot, double MiddleCm)
 	}
 }
 
-void AGlpGame::SyncShowroom(float DeltaSeconds)
+FGlpCarView* AGlpGame::StandOnShow(int32 Index, FGlpStand& Stand)
 {
-	FGlpCarView* Car = Cars.IsValidIndex(Room.Index) ? Cars[Room.Index].Get() : nullptr;
-	if (!Car || !Car->Root() || !Specs.IsValidIndex(Room.Index))
+	FGlpCarView* Car = Cars.IsValidIndex(Index) ? Cars[Index].Get() : nullptr;
+	if (!Car || !Car->Root() || !Specs.IsValidIndex(Index))
 	{
-		return;
+		return nullptr;
 	}
 	ShowInside(false);
 	SyncWindscreen(0.f);
-	if (RoomCar != Room.Index)
+	if (bFireExposed)
+	{
+		// The camera stopped down before a crash's fire (SyncCrash), which neither the stage nor the showroom comes past: at night their picture stayed black.
+		Camera->PostProcessSettings.bOverride_AutoExposureMinBrightness = Camera->PostProcessSettings.bOverride_AutoExposureMaxBrightness = false;
+		bFireExposed = false;
+	}
+	if (Crash)
+	{
+		Crash->Body().Rest();
+	}
+	if (RoomCar != Index)
 	{
 		// Only the car on show is drawn, with the traffic and the ghost out of the picture: a drone the menu holds at the
 		// start line would stand in it. The car stands where a credit starts, on its own springs.
@@ -4207,7 +4457,7 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 		{
 			if (Cars[i])
 			{
-				Cars[i]->SetVisible(i == Room.Index);
+				Cars[i]->SetVisible(i == Index);
 			}
 		}
 		for (const TUniquePtr<FGlpCarView>& Drone : TrafficCars)
@@ -4218,8 +4468,10 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 		{
 			Ghost->SetVisible(false);
 		}
-		// Some way on from where a credit starts: the start gantry's post stood out of the car's roof there (0.91). The nose follows the road under the wheels.
-		constexpr float Onward = 18.f, Reach = 1.3f;
+		// Some way on from where a credit starts, whose gantry stood out of the car's roof (0.91): here the first of the title's places has the range's highest peak behind the car.
+		// The nose follows the road under the wheels.
+		static const float Onward = [] { float Metres = 52.f; FParse::Value(FCommandLine::Get(), TEXT("GlpSpot="), Metres); return Metres; }();   // the switch: to try another place on the road
+		constexpr float Reach = 1.3f;
 		const FQuat4f Start(StartOrientation[0], StartOrientation[1], StartOrientation[2], StartOrientation[3]);
 		const FVector3f Ahead = Start.RotateVector(FVector3f(0.f, 0.f, 1.f));   // the simulation's forward axis (GlpSpace::SimForward)
 		auto Under = [this, &Ahead](float Along)
@@ -4232,12 +4484,12 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 		// About the car's right, x, a positive turn takes z, ahead, down.
 		const FQuat4f Nod(Start.RotateVector(FVector3f(1.f, 0.f, 0.f)), FMath::Asin(FMath::Clamp(Ahead.Y, -1.f, 1.f)) - FMath::Atan2(Fore - Aft, 2.f * Reach));
 		const FQuat4f Stands = Nod * Start;
-		const float Position[3] = { StartPosition[0] + Ahead.X * Onward, 0.5f * (Fore + Aft) + Specs[Room.Index].cg_height, StartPosition[2] + Ahead.Z * Onward };
+		const float Position[3] = { StartPosition[0] + Ahead.X * Onward, 0.5f * (Fore + Aft) + Specs[Index].cg_height, StartPosition[2] + Ahead.Z * Onward };
 		const float Orientation[4] = { Stands.X, Stands.Y, Stands.Z, Stands.W };
 		Car->SetPose(Position, Orientation);
-		Car->SetWheelsAtRest(Specs[Room.Index]);
+		Car->SetWheelsAtRest(Specs[Index]);
 		Car->SetBraking(0.f);
-		RoomCar = Room.Index;
+		RoomCar = Index;
 		// Into the fill's own channel beside the world's (FillShowroom).
 		TArray<AActor*> Parts = { Car->Root() };
 		Car->Root()->GetAttachedActors(Parts, false, true);
@@ -4252,8 +4504,8 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	}
 	// The car's lamps as the hour and the weather light them, but out at night, when the showroom's floodlights light
 	// the car (see RoomLights).
-	const bool bFloodlit = ShowroomFloodlit();
-	FGlpLampState Lamps = LampState(Room.Index, true);
+	const bool bFloodlit = Hour == EGlpHour::Night;
+	FGlpLampState Lamps = LampState(Index, true);
 	if (bFloodlit)
 	{
 		Lamps.bBeams = false;
@@ -4262,23 +4514,135 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	Car->SetLamps(Lamps, LampAssets);
 	SyncPaints();
 
-	// The car's measures, from its body's box over the ground under its wheels: the radius it sweeps as the camera goes
-	// round it (half the diagonal of its plan, or five quarters of its height for a short, tall one) and its middle.
+	// The car's measures, from its body's box over the ground under its wheels. The nose is the root's -Y, the right its +X.
 	const FBox& Box = Car->BodyBox();
-	const float Length = static_cast<float>(Box.GetSize().Y) / 100.f;
-	const float Width = static_cast<float>(Box.GetSize().X) / 100.f;
-	const float Height = (static_cast<float>(Box.Max.Z) - Car->GroundZ()) / 100.f;
-	const float Middle = Height * 0.5f;
-	Room.Advance(DeltaSeconds, HudCanvas(), FMath::Max(0.5f * FMath::Sqrt(Length * Length + Width * Width), Height * 1.25f), Middle);
+	Stand.Length = static_cast<float>(Box.GetSize().Y) / 100.f;
+	Stand.Width = static_cast<float>(Box.GetSize().X) / 100.f;
+	Stand.Height = (static_cast<float>(Box.Max.Z) - Car->GroundZ()) / 100.f;
+	const FTransform& Body = Car->Root()->GetActorTransform();
+	Stand.Foot = Body.TransformPosition(FVector(Box.GetCenter().X, Box.GetCenter().Y, Car->GroundZ()));
+	Stand.Nose = (-Body.GetUnitAxis(EAxis::Y)).GetSafeNormal2D();
+	Stand.Right = Body.GetUnitAxis(EAxis::X).GetSafeNormal2D();
+	LightShowroom(bFloodlit, Stand.Foot, Stand.Nose, Stand.Right, Stand.Height * 50.0);
+	FillShowroom(!bFloodlit && Current.weather == GLP_WEATHER_DRY, Stand.Foot, Stand.Height * 50.0);
+	return Car;
+}
+
+void AGlpGame::Focus(double Distance)
+{
+	FPostProcessSettings& Lens = Camera->PostProcessSettings;
+	const bool bOn = Distance > 0.0;
+	Lens.bOverride_DepthOfFieldFocalDistance = Lens.bOverride_DepthOfFieldFstop = Lens.bOverride_DepthOfFieldSensorWidth = bOn;
+	Lens.DepthOfFieldFocalDistance = static_cast<float>(FMath::Max(Distance, 0.0));
+	Lens.DepthOfFieldFstop = 2.f;
+	Lens.DepthOfFieldSensorWidth = 36.f;
+}
+
+void AGlpGame::LeaveStage()
+{
+	bStaged = false;
+	StagePlace = INDEX_NONE;
+	StageDark = 0.f;
+	RoomCar = INDEX_NONE;
+	Focus(0.0);
+	LightShowroom(false);
+	FillShowroom(false);
+	for (int32 i = 0; i < Cars.Num(); i++)
+	{
+		if (Cars[i])
+		{
+			Cars[i]->SetVisible(i == CarIndex);
+		}
+	}
+	for (const TUniquePtr<FGlpCarView>& Drone : TrafficCars)
+	{
+		Drone->SetVisible(true);
+	}
+	Rig.Reset();
+	if (const APlayerController* Player = GetWorld()->GetFirstPlayerController(); Player && Player->PlayerCameraManager)
+	{
+		Player->PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
+}
+
+void AGlpGame::SyncStage(float DeltaSeconds)
+{
+	FGlpStand Stand;
+	const FGlpCarView* Car = StandOnShow(CarIndex, Stand);
+	if (!Car)
+	{
+		return;
+	}
+	// A photographer's places round the car, one after the other, each a slow walk of a dozen degrees through a long lens: From and To in degrees from the nose towards the side in the sun.
+	struct FPlace { float From, To, Height, Lens, Seconds; };   // the eye's height as a share of the car's, the lens upright in degrees
+	static constexpr FPlace Places[] = { { 152.f, 138.f, 1.02f, 27.f, 17.f }, { 27.f, 13.f, 0.70f, 25.f, 17.f }, { 104.f, 86.f, 0.62f, 24.f, 15.f }, { 174.f, 162.f, 0.78f, 25.f, 15.f }, { 15.f, 28.f, 1.15f, 24.f, 15.f } };
+	constexpr float Dip = 0.45f;   // seconds in which the picture goes dark before a cut and comes back after it
+	static const float Rush = [] { float Times = 1.f; FParse::Value(FCommandLine::Get(), TEXT("GlpRush="), Times); return Times; }();   // to photograph all the places in one short run
+	StageClock += DeltaSeconds * Rush;
+	if (StagePlace == INDEX_NONE || StageClock >= Places[StagePlace].Seconds)
+	{
+		StagePlace = (StagePlace + 1) % UE_ARRAY_COUNT(Places);
+		StageClock = 0.f;
+		if (const APlayerController* Player = GetWorld()->GetFirstPlayerController(); Player && Player->PlayerCameraManager)
+		{
+			Player->PlayerCameraManager->SetGameCameraCutThisFrame();
+		}
+	}
+	const FPlace& Place = Places[StagePlace];
+	StageDark = 1.f - FMath::SmoothStep(0.f, Dip, FMath::Min(StageClock, Place.Seconds - StageClock));
+	bStaged = true;
+
+	const float Side = FVector::DotProduct(Stand.Right, FVector(LightTowards.X, LightTowards.Y, 0.0)) >= 0.0 ? 1.f : -1.f;
+	float Sin = 0.f, Cos = 1.f;
+	FMath::SinCos(&Sin, &Cos, FMath::DegreesToRadians(FMath::Lerp(Place.From, Place.To, StageClock / Place.Seconds)));
+	const FVector Away = Stand.Nose * Cos + Stand.Right * (Sin * Side);
+	// As far away as the car's outline from there needs to fill its part of the picture.
+	const FVector2f Canvas = HudCanvas();
+	const FGlpTitle Title(Canvas);
+	const float TanUp = FMath::Tan(FMath::DegreesToRadians(Place.Lens * 0.5f)) * GlpSpace::NarrowLens(Canvas.X, Canvas.Y);
+	const float TanAcross = TanUp * Canvas.X / Canvas.Y;
+	const float Outline = 0.5f * (Stand.Length * FMath::Abs(Sin) + Stand.Width * FMath::Abs(Cos));
+	// In a flat window (21:9) and in a square one it is the car's height that has to fit: the wheels were cut off.
+	const float Upright = 0.5f * Stand.Height * 1.25f / ((1.f - FMath::Abs(Title.Middle().Y)) * 0.88f * TanUp);
+	const float Distance = FMath::Max(Outline / (Title.Reach() * TanAcross), Upright) + 0.5f * (Stand.Length * FMath::Abs(Cos) + Stand.Width * FMath::Abs(Sin));
+	const FVector Middle = Stand.Foot + FVector::UpVector * (Stand.Height * 50.0);
+	FVector Eye = Stand.Foot + Away * (Distance * 100.0) + FVector::UpVector * (Stand.Height * Place.Height * 100.0);
+	if (Rig.Ground)
+	{
+		// The verge may rise beside the road, and its grass with it.
+		if (const TOptional<double> Under = Rig.Ground(Eye); Under.IsSet())
+		{
+			Eye.Z = FMath::Max(Eye.Z, Under.GetValue() + 75.0);
+		}
+	}
+	// Aimed past the car, so that it stands beside the type.
+	const FVector2f At = Title.Middle();
+	const FQuat Look = FRotationMatrix::MakeFromXZ(Middle - Eye, FVector::UpVector).ToQuat()
+		* FRotator(-FMath::RadiansToDegrees(FMath::Atan(At.Y * TanUp)), -FMath::RadiansToDegrees(FMath::Atan(At.X * TanAcross)), 0.f).Quaternion();
+	Camera->SetWorldLocationAndRotation(Eye, Look);
+	Camera->SetFieldOfView(GlpSpace::Opened(GlpSpace::HorizontalFov(Place.Lens), GlpSpace::NarrowLens(Canvas.X, Canvas.Y)));
+	Focus(FVector::Dist(Eye, Middle));
+	SyncRetroreflection(Car);
+	FallRain(DeltaSeconds, Eye, Look);
+}
+
+void AGlpGame::SyncShowroom(float DeltaSeconds)
+{
+	FGlpStand Stand;
+	const FGlpCarView* Car = StandOnShow(Room.Index, Stand);
+	if (!Car)
+	{
+		return;
+	}
+	Focus(0.0);
+	// The radius the car sweeps as the camera goes round it (half the diagonal of its plan, or five quarters of its height for a short, tall one) and its middle.
+	const FVector2f Canvas = HudCanvas();
+	const float Middle = Stand.Height * 0.5f;
+	Room.Advance(DeltaSeconds, Canvas, FMath::Max(0.5f * FMath::Sqrt(FMath::Square(Stand.Length) + FMath::Square(Stand.Width)), Stand.Height * 1.25f), Middle);
 
 	// The camera on a level circle round the car's middle, FGlpShowroom::CameraPitch over it and aimed a little under
-	// it, so the car stands in the stage between the bar and the panel. The nose is the root's -Y, the right its +X.
-	const FTransform& Body = Car->Root()->GetActorTransform();
-	const FVector Foot = Body.TransformPosition(FVector(Box.GetCenter().X, Box.GetCenter().Y, Car->GroundZ()));
-	const FVector Nose = (-Body.GetUnitAxis(EAxis::Y)).GetSafeNormal2D();
-	const FVector Right = Body.GetUnitAxis(EAxis::X).GetSafeNormal2D();
-	LightShowroom(bFloodlit, Foot, Nose, Right, Middle * 100.0);
-	FillShowroom(Hour != EGlpHour::Night && Current.weather == GLP_WEATHER_DRY, Foot, Middle * 100.0);
+	// it, so the car stands in the stage between the bar and the panel.
+	const FVector Foot = Stand.Foot, Nose = Stand.Nose, Right = Stand.Right;
 	float SinYaw = 0.f, CosYaw = 1.f, SinPitch = 0.f, CosPitch = 1.f;
 	FMath::SinCos(&SinYaw, &CosYaw, Room.Yaw);
 	FMath::SinCos(&SinPitch, &CosPitch, FMath::DegreesToRadians(FGlpShowroom::CameraPitch));
@@ -4286,7 +4650,7 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	const double Distance = Room.Distance * 100.0;
 	// With the picker open the camera steps aside, to its right, and the car stands in the stage left of the panel.
 	const FVector Aside = FVector::CrossProduct(FVector::UpVector, -Away) * (Room.Shift * 100.0);
-	const FVector Aim = Foot + FVector::UpVector * (Middle * 100.0 - FGlpShowroom::AimDrop * Distance) + Aside;
+	const FVector Aim = Foot + FVector::UpVector * (Middle * 100.0 - FGlpShowroom::Drop(Canvas) * Distance) + Aside;
 	FVector Eye = Aim + (Away * CosPitch + FVector::UpVector * SinPitch) * Distance;
 	if (Rig.Ground)
 	{
@@ -4298,7 +4662,7 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	}
 	const FQuat Look = FRotationMatrix::MakeFromXZ(Aim - Eye, FVector::UpVector).ToQuat();
 	Camera->SetWorldLocationAndRotation(Eye, Look);
-	Camera->SetFieldOfView(GlpSpace::HorizontalFov(FGlpShowroom::CameraFov));
+	Camera->SetFieldOfView(GlpSpace::Opened(GlpSpace::HorizontalFov(FGlpShowroom::CameraFov), GlpSpace::NarrowLens(Canvas.X, Canvas.Y)));
 
 	SyncRetroreflection(Car);
 	// The weather goes on round the car: the rain falls in the showroom's picture too.
@@ -4342,6 +4706,7 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		break;
 	case EGlpMenuLine::Paint:
 		StepPaint(Step);
+		ViewShownFor = 0.f;   // from the seat, where CAMERA may have left the title's picture, no paint is seen
 		bRefreshViews = true;
 		break;
 	case EGlpMenuLine::Camera:
@@ -4349,16 +4714,22 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		bRefreshViews = true;
 		break;
 	case EGlpMenuLine::Graphics:
-		bPictureChosen = true;
-		SuitNotice.Reset();
+		OwnPicture();
 		Graphics = static_cast<EGlpGraphics>((static_cast<int32>(Graphics) + GlpGraphics::Count + Step) % GlpGraphics::Count);
 		GlpGraphics::Apply(Graphics);
+		SaveSettings();
+		break;
+	case EGlpMenuLine::Resolution:
+		OwnPicture();
+		ResolutionShare = GlpGraphics::NextResolution(ResolutionShare, Step);
+		ApplyUpscaling();
 		SaveSettings();
 		break;
 	case EGlpMenuLine::Upscaling:
 		StepUpscaling(Step);
 		break;
 	case EGlpMenuLine::RayReconstruction:
+		OwnPicture();
 		bRayReconstruction = !bRayReconstruction;
 		ApplyUpscaling();
 		SaveSettings();

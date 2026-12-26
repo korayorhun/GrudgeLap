@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_lib import *  # noqa: E402,F403
+from cabin_tuck import tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("five")
@@ -805,4 +806,5 @@ if "count" in sys.argv:
 car.sees({n: (shifted(FC, *p, -0.003), r) for n, p, r in [(n, PLACES[n], 0.040 if n in ("speed", "revs") else 0.020) for n in PLACES]})
 car.slice(x=X, name="new", low=(-0.4, -0.35), high=(0.8, 0.75))
 car.slice(z=0.25, name="plan", low=(-0.8, -0.65), high=(0.8, 0.7))
+tuck(car, nodes="Cabin_Roof", only=[((-0.56, -0.06, 0.60), (0.56, 0.06, 0.67))], more="^detail_1$")      # the lining's rear edge over the paint and the window's border
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12)

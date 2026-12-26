@@ -119,6 +119,10 @@ struct FGlpLook
 	 * moon's way; SunShare is ignored.
 	 */
 	float GroundLux = 0.f;
+	/** The light stands at least this high, degrees, whatever the photographed sky says: a moon fourteen degrees up gives a level road a quarter of its light and an upright blade nearly all of it (0.93). */
+	float LowestLight = 0.f;
+	/** Times the photographed sky's light on the land, not its picture (0.93): under a moon's film curve the shade of a car was a hole in the road. */
+	float SkyLightGain = 1.f;
 	FLinearColor Colour = FLinearColor::White;
 	/** Degrees across the light's disc (0.5357 the sun's, 12 a sun behind cloud). */
 	float SourceAngle = 0.5357f;
@@ -209,11 +213,11 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		Look.Shutter = 0.12f;   // 1/250 s
 		if (bOvercast)
 		{
-			// A fifth of the grey day's light, 2.3 stops, under 1.8 stops more exposure (1.7 in the rain): the picture stays a little darker than the day's.
+			// A fifth of the grey day's light, 2.3 stops, under about two stops more exposure: the picture stays a little darker than the day's.
 			Look.SunShare = 0.0032f;
 			Look.SkyGain = 0.2f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -4.1f : -3.9f;
+			Look.EvOffset = bRaining ? -4.5f : -4.1f;
 		}
 		else
 		{
@@ -242,11 +246,13 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 		Look.Shutter = 0.25f;   // 1/120 s
 		if (bOvercast)
 		{
-			// A tenth of the grey day's light, 3.3 stops, under 1.7 stops more exposure (1.5 in the rain): plainly evening.
+			// A tenth of the grey day's light, 3.3 stops, under 2.2 stops more exposure: as a dashcam opens up for it. That it is evening its colour says, plainly blue with the lamps as warm
+			// points in it, not a picture half of which is black (0.93).
 			Look.SunShare = 0.0016f;
 			Look.SkyGain = 0.1f;
 			Look.bDisc = false;
-			Look.EvOffset = bRaining ? -3.9f : -3.8f;
+			Look.WhiteTemp = 5200.f;
+			Look.EvOffset = bRaining ? -4.6f : -4.3f;
 		}
 		else
 		{
@@ -279,6 +285,8 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.GroundLux = 0.085f;
 			Look.Colour = FLinearColor(0.60f, 0.71f, 0.95f);
 			Look.bDisc = false;
+			// Under an even deck land has about a tenth of the sky's light; without this it had a thirtieth and lay black under a bright sky (0.93).
+			Look.SkyLightGain = 2.5f;
 		}
 		else
 		{
@@ -288,6 +296,10 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.bLevelSun = false;
 			Look.Towards = FVector(-0.557, 0.293, -0.777);
 			Look.GroundLux = 1.5f;
+			Look.LowestLight = 28.f;
+			Look.SkyLightGain = 2.5f;
+			// By moonlight an old pale road is about as light as the grass beside it: blades that let noon's share of the light through shone beside a black road (0.93).
+			Look.LeafLight = 0.35f;
 			Look.AirLight = FLinearColor(0.10f, 0.12f, 0.16f);
 			Look.Colour = FLinearColor(0.70f, 0.80f, 1.f);
 			Look.SourceAngle = 0.52f;

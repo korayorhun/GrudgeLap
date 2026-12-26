@@ -130,7 +130,13 @@ void FGlpCarNoise::Read(const glp_state& State, const glp_car_spec& Spec, bool b
 	Follow(Following[Scrub], ScrubTo, DeltaSeconds, 45.f, 18.f);
 	Follow(Following[Gravel], Loose / 4.f * (Smooth(Speed / 6.f) * (0.5f + 0.5f * Clamp01(Speed / 30.f)) + 0.6f * LooseSpin), DeltaSeconds, 6.f, 4.f);
 	Follow(Following[Roll], RollGain * FMath::Pow(Pace, 1.5f) * Asphalt / 4.f, DeltaSeconds, 4.f, 4.f);
-	Follow(Following[Spray], SprayGain * Wetness * FMath::Min(FMath::Pow(Pace, 1.5f), 2.f) * Asphalt / 4.f * Smooth((Speed - 1.f) / 4.f), DeltaSeconds, 4.f, 4.f);
+	// Standing water is thrown aside in a burst: it comes at once and goes slower (0.93).
+	float Deep = 0.f;
+	for (int32 i = 0; i < 4; i++)
+	{
+		Deep += 0.25f * FMath::Clamp((State.wheel_water[i] - 0.5f) / 3.f, 0.f, 1.f);
+	}
+	Follow(Following[Spray], SprayGain * Wetness * FMath::Min(FMath::Pow(Pace, 1.5f), 2.f) * Asphalt / 4.f * Smooth((Speed - 1.f) / 4.f) * (1.f + 1.6f * Deep), DeltaSeconds, 4.f + 20.f * Deep, 4.f);
 
 	// A loop dying away keeps the pitch it had: only a frame that has the sound moves it.
 	if (SquealSum > 1e-6f)
@@ -175,7 +181,8 @@ void FGlpCarNoise::Read(const glp_state& State, const glp_car_spec& Spec, bool b
 		Out.Level[i] = Following[i] * Chattering * Share * Heard;
 		Out.Pitch[i] = LoopPitch[i];
 	}
-	Out.Speed = Speed * Heard;
+	// The air's speed past the car, in the prairie's wind (0.93): a gust is heard at the lights too.
+	Out.Speed = FVector3f(State.velocity[0] - State.wind[0], State.velocity[1] - State.wind[1], State.velocity[2] - State.wind[2]).Size() * Heard;
 	Out.Abs = AbsNow * Heard;
 	Out.AbsCycle = AbsNow > 0.01f ? Cycle : 0.f;
 	const int32 Gear = State.gear;

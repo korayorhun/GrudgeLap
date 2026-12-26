@@ -163,6 +163,13 @@ public:
 	/** The lamps are lit, dusk to dawn (WorldBuilder.LampsLit): the cars' beams, the train's lamp, the yards'. */
 	bool LampsLit() const { return Hour == EGlpHour::Dusk || Hour == EGlpHour::Night; }
 	bool InCockpit() const;
+	/**
+	 * The title's picture (0.93): the chosen car from outside on the showroom's spot, as a photographer would stand to it, beside the type. Not for a run that has a camera or a drive of its own, nor for
+	 * the seconds in which the title shows the view that C has chosen.
+	 */
+	bool OnStage() const;
+	/** 0 to 1: how dark the title's picture is while one place of its camera gives way to the next. */
+	float StageDip() const { return StageDark; }
 	/** The crash, for the HUD: the damage gauge, a knock's red edge, the cuts to and from the replay. */
 	const class FGlpCrash* CrashSeen() const { return Crash.Get(); }
 	/** The view the camera key chose (the replay's crane aside). */
@@ -424,6 +431,9 @@ private:
 	static constexpr float ShutCabinFill = 0.08f;
 	/** The night's fill, times CabinFill: the dials' and the sky's light on the dashboard's edge, the pillars and the wheel, which the moonlit air alone left black. */
 	static constexpr float NightCabinFill = 5.f;
+	static constexpr float DuskCabinFill = 2.f;      // at dusk under a deck, which gives a tenth of the grey day's light (0.93)
+	static constexpr float SunriseCabinFill = 1.3f;
+	float SkyIntensity = -1.f;                       // the level's own sky light
 	/** The film view's shutter by day, the share of a thirtieth of a second (0.91): a film's, about 1/85 s, under which the road streaks and the car stays sharp. */
 	static constexpr float FilmShutter = 0.35f;
 	/** The hour's shutter (FGlpLook::Shutter, or the level's), before the view has its say. */
@@ -626,7 +636,24 @@ private:
 	/** Under a clear sky one soft light without a shadow for the car's side away from the sun, as a photographer's reflector (0.91); it lights the car alone (lighting channel 1). */
 	TWeakObjectPtr<class USpotLightComponent> RoomFill;
 	void FillShowroom(bool bOn, const FVector& Foot = FVector::ZeroVector, double MiddleCm = 0.0);
-	bool ShowroomFloodlit() const { return Room.bOpen && Hour == EGlpHour::Night; }
+	/** The car on show and where it stands. */
+	struct FGlpStand
+	{
+		FVector Foot, Nose, Right;                        // the ground under its middle, the way it points and its right (Unreal's)
+		float Length = 0.f, Width = 0.f, Height = 0.f;    // m
+	};
+	/** Puts the car on the showroom's spot, alone, in its light and its lamps. Null when the level has no such car. */
+	FGlpCarView* StandOnShow(int32 Index, FGlpStand& Stand);
+	void SyncStage(float DeltaSeconds);
+	/** The cars, the traffic and the lights as the session has them again. */
+	void LeaveStage();
+	/** The lens sharp at this distance (cm) and a little soft behind it; 0: sharp everywhere, as every driving view. */
+	void Focus(double Distance);
+	bool bStaged = false;
+	int32 StagePlace = INDEX_NONE;          // the camera's place now, and for how long
+	float StageClock = 0.f;
+	float StageDark = 0.f;
+	float ViewShownFor = 0.f;               // seconds left in which the title shows the view chosen with C
 	/**
 	 * The floodlights on their stands round the car on show (Foot: the ground under its middle, Unreal units) and aimed
 	 * at its middle, or out.
@@ -660,10 +687,28 @@ private:
 	// 4 performance, 5 ultra performance (DLSS only).
 	int32 UpscaleChoice = 2;
 	EGlpGraphics Graphics = GlpGraphics::Default;   // the settings' graphics= (0.92)
-	/** The first start (0.92): the title screen's pictures are timed on the card and the preset and the upscaler's mode chosen by it, once; from then on they are the player's. */
+	int32 ResolutionShare = 100;      // the settings' resolution= (0.93): GlpGraphics::Resolutions
+	/** The window's pixels, and the picture's in it. */
+	FIntPoint WindowSize() const;
+	FIntPoint PictureSize() const;
+	int32 ShareNow() const;
+	FIntPoint UpscaledFor = FIntPoint::ZeroValue;   // the window ApplyUpscaling worked for
+	/**
+	 * The first start (0.92): the title screen's pictures are timed on the card and the preset and the upscaler's mode chosen by it; from then on they are the player's. Since 0.93 the choice is timed
+	 * as well and goes on down until the card keeps up, and a card is measured again when its window has become much larger, unless the player has chosen by hand.
+	 */
 	void SuitCard(float DeltaSeconds);
+	void TakeSuit(int32 Step);
+	/** The player has set the picture by hand: no measuring touches it again. */
+	void OwnPicture();
 	bool bPictureChosen = false;      // the settings have a graphics= line, or a run named a preset
+	FIntPoint SuitedFor = FIntPoint::ZeroValue;   // the settings' suited= (0.93): the window the card was measured with; (-1, -1) the player's own choice, zero not known
+	int32 SuitStep = INDEX_NONE;      // the step being timed (GlpGraphics::Suit)
+	int32 SuitTooSlow = INDEX_NONE;   // the lightest step this measuring has found too slow
+	bool bSuitKeepsUpscaler = false;  // a mode chosen before the first measuring is the player's
+	bool bSuitUnfinished = false;     // the picture is a step's that has not been timed to the end: the settings are not to keep it
 	float SuitClock = 0.f;
+	float SuitRough = 0.f;            // ms, the step's times so far, smoothed: what a timing broken off has to go by
 	TArray<float> SuitTimes;          // ms
 	FString SuitNotice;               // what the title screen says about it
 	bool bRayReconstruction = true;   // the settings' rr=

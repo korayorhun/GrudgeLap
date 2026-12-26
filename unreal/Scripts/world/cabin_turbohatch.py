@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_lib import *  # noqa: E402,F403
+from cabin_tuck import tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("turbohatch")
@@ -1209,4 +1210,7 @@ car.slice(x=X, name="new", low=(-0.4, -0.35), high=(0.8, 0.75))
 car.slice(x=0.001, name="mid", low=(-0.5, -0.35), high=(0.8, 0.75))
 car.slice(z=0.25, name="plan", low=(-0.8, -0.65), high=(0.8, 0.7))
 car.slice(y=0.05, name="door", low=(-0.85, -0.40), high=(0.05, 0.75))
+tuck(car, nodes="Cabin_(Door|Roof)", only=[((-0.75, -2.20, 0.22), (0.75, -1.75, 0.70))]                                          # the border of the rear window over the tailgate's paint,
+     + [((x[0], -1.66, 0.25), (x[1], -1.50, 0.29)) for x in ((-0.77, -0.69), (0.69, 0.77))]                                  # the side trims' rear ends,
+     + [((x[0], -1.76, 0.65), (x[1], -1.56, 0.70)) for x in ((-0.53, -0.47), (0.47, 0.53))])                                 # the roof's trim; the doors' tops are to lie over the paint's edge
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12)

@@ -105,8 +105,8 @@ float occlusion = 1.0;
     // Close by the soil is soil; its plants' colour belongs to it only where they cannot be told apart from it.
     float3 tint = lerp(float3(1.0, 1.0, 1.0), far / max(dot(far, float3(0.33, 0.34, 0.33)), 0.01) * 0.98, lerp(0.10, 0.40, smoothstep(15.0, 140.0, metres)));
     float3 soil = c.rgb * patches * tint;
-    // The strip's burnt orange, dusted over the greyer soil: its own colour, thinning out (0.91; twice as bright as the strip until then, a band of beach sand beside it).
-    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(0.84, 0.36, 0.13) * patches, 0.85 * spill);
+    // The strip's burnt orange, dusted over the greyer soil and thinning out: in the strip's own colour and shade, or the line where the terrain comes through the strip shows as a knife's edge (0.93).
+    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(0.90, 0.28, 0.05) * patches, 0.97 * spill);
     // Under standing grass and brush little light reaches the soil between the stems.
     float cover = afar.a * (1.0 - saturate(b.b)) * (1.0 - spill) * inside;
     soil *= lerp(1.0, 0.72, cover);
@@ -120,8 +120,9 @@ float occlusion = 1.0;
 }
 
 float wet = Wetness * (0.6 + 0.4 * saturate(1.0 - fine.b));
-colour *= lerp(1.0, 0.58, wet);
-roughness = lerp(roughness, 0.38, wet * 0.8);
+// Wet soil is dark and dull; smoother, it mirrored the white sky at a flat look and lay beside the wet gravel as a pale band (0.93).
+colour *= lerp(1.0, 0.42, wet);
+roughness = lerp(roughness, 0.75, wet * 0.8);
 
 float3 up = normalize(Up);
 WorldNormal = normalize(up + bump - up * dot(bump, up));

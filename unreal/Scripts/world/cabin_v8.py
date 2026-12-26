@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_coupe import *  # noqa: E402,F403
+from cabin_tuck import behind_glass, clear_of_arch, tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("v8")
@@ -26,7 +27,7 @@ car.material("C_Plastic", "plastic_fine", 0.034, rough=1.05, bump=0.6)
 car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Frit", "gloss_black", 0.030, rough=1.6)
 car.material("C_Trim", "plastic_fine", 0.030, rough=1.2, bump=0.5)
-car.material("C_Needle", "plain", (0.85, 0.20, 0.02), rough=0.5, lit=(0.9, 0.6, 0.5))
+car.material("C_Needle", "plain", (0.85, 0.20, 0.02), rough=0.5, lit=(0.9, 0.25, 0.03))
 car.material("C_Red", "gloss_black", (0.42, 0.012, 0.010))
 car.material("C_Carpet", "carpet", 0.034)
 car.material("C_Belt", "cloth_a", 0.034)
@@ -275,9 +276,7 @@ def arc_scale(low, high, a0, a1):
 
 def cluster(outline):
     """The display behind its glass: a big rev counter with the speed and the gear in it, the journey on the left, temperatures and fuel on the right."""
-    d = Picture(car, "cluster", 0.340, 0.130, 4096, "#060708", 0.16, 0.002)
-    lcd = [(-0.128, 0.0445), (0.128, 0.0445), (0.128, -0.0440), (-0.128, -0.0440)]
-    d.shape(lcd, "#0b0d10", soft=0.0010)
+    d = Picture(car, "cluster", 0.340, 0.130, 4096, "#030304", 0.16, 0.002)                                          # as black as the ground of the game's figures: a lighter one stood round them as boxes at night
     # The rev counter.
     d.arc(0, 0, 0.0365, REVS(0), REVS(9.35), 0.0145, "#15181c")
     d.arc(0, 0, 0.0303, REVS(0), REVS(9.35), 0.0022, "#22262b")
@@ -718,4 +717,7 @@ if only is None:
     car.slice(x=X, name="new_x", low=(0.35, -0.15), high=(1.45, 0.55))
     car.slice(x=0.0, name="new_0", low=(0.35, -0.25), high=(1.45, 0.55))
 keep_in(car)
+clear_of_arch(car)
+tuck(car)                                                                 # the doors as well: the mirrors' corner plates came through the paint and lay on it as light lines
+behind_glass(car, "Cabin_Roof", [((s * 0.63 - 0.13, 0.42, 0.15), (s * 0.63 + 0.13, 0.98, 0.45)) for s in (-1, 1)])   # the pillars' cloth came through the windscreen beside its black border: light teeth along the pillar
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.9}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")

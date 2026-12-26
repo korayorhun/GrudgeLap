@@ -53,8 +53,9 @@ def surface(points, weights, way):
     return at
 
 
-def smooth(positions, normals, triangles):
-    """The panes' triangles, the normals of their three corners, and a line on each pane: (which triangles, (n, 3, 3), [what was found])."""
+def smooth(positions, normals, triangles, panes=None):
+    """The panes' triangles, the normals of their three corners, and a line on each pane: (which triangles, (n, 3, 3), [what was found]). panes: a list that gets each pane's corners, the way
+    it looks and its smooth surface (car_bands.py)."""
     p, t = np.asarray(positions, float), np.asarray(triangles, np.int64)
     corner = p[t]
     face = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
@@ -95,6 +96,8 @@ def smooth(positions, normals, triangles):
             if share < 0.5:
                 said.append(f"{size[sheet].sum():.2f} m2 left as it is, only {100 * share:.0f} % of it on one surface")
                 continue
+            if panes is not None:
+                panes.append((corner[sheet], way, at))
             there = at(corner[good])[1]
             turn = np.degrees(np.arccos(np.clip(np.einsum("ijk,ijk->ij", there, new[good]), -1, 1)))
             order = np.argsort(turn.max(1))
@@ -102,3 +105,81 @@ def smooth(positions, normals, triangles):
             said.append(f"{size[sheet].sum():.2f} m2: normals turned by {turn.max(1)[order][np.searchsorted(reach, 0.5)]:.1f} degrees over half of it, {turn.max(1)[order][min(np.searchsorted(reach, 0.9), len(order) - 1)]:.0f} over the worst tenth")
             new[good], chosen[good] = there, True
     return chosen, new, said
+
+
+HALF = 0.15        # metres to either side of the car's middle over which a fold is spread
+
+
+def unfold(positions, normals, triangles, step=0.01):
+    """The normals of paint that was modelled as two halves meeting at an angle on the car's middle line: bonnets of cars that have no crease there mirrored the sky in two pieces with a ruler's
+    line between (0.93). Where the sideways lean jumps from one side to the other it runs evenly instead, from what it is HALF away from the middle to nothing on it; what is evenly round already,
+    and what is small (a vent, a rolled edge), keeps its shape. No corner moves. Returns the new normals and, along the car, how large the jump was (metres, degrees)."""
+    p, n, t = np.array(positions, float), np.array(normals, float), np.asarray(triangles, np.int64)
+    # The fold's own place: the model's middle is not always the car's (the Clio's lies 12 mm to the right).
+    upward = (np.abs(p[:, 0]) < 0.04) & (n[:, 1] > 0.9) & (np.abs(n[:, 0]) > 0.005) & (np.abs(n[:, 0]) < 0.09)
+    places, times = np.unique(np.round(p[upward, 0] * 1000).astype(int), return_counts=True)
+    both = [min((n[upward, 0][np.round(p[upward, 0] * 1000).astype(int) == x] > 0).sum(), (n[upward, 0][np.round(p[upward, 0] * 1000).astype(int) == x] < 0).sum()) for x in places]
+    middle = places[int(np.argmax(both))] / 1000 if len(places) and max(both) > 3 else 0.0
+    p[:, 0] -= middle
+    far = HALF + 0.02
+    rows = np.concatenate([p[t], n[t]], 2)
+    rows = rows[(rows[..., 0].min(1) < far) & (rows[..., 0].max(1) > -far) & (rows[..., 4].min(1) > 0.6)]
+    strewn = []
+    while len(rows):                                                   # points all over these faces, with the normal that shades them
+        edge = np.linalg.norm(np.roll(rows[..., :3], -1, axis=1) - rows[..., :3], axis=2)
+        done = edge.max(1) < 0.8 * step
+        strewn.append(rows[done].mean(1))
+        rows, edge = rows[~done], edge[~done]
+        k, i = edge.argmax(1), np.arange(len(rows))
+        a, b, c = rows[i, k], rows[i, (k + 1) % 3], rows[i, (k + 2) % 3]
+        rows = np.concatenate([np.stack([a, (a + b) / 2, c], 1), np.stack([(a + b) / 2, b, c], 1)])
+        rows = rows[(rows[..., 0].min(1) < far) & (rows[..., 0].max(1) > -far)]
+    q = np.concatenate(strewn) if strewn else np.zeros((0, 6))
+    if not len(q):
+        return n, []
+    lean = q[:, 3] / np.maximum(np.linalg.norm(q[:, 3:], axis=1), 1e-9)
+    low, wide = q[:, 2].min(), round(far / step)
+    long = int((q[:, 2].max() - low) / (2 * step)) + 1
+    cell = lambda x, z: (np.clip(np.floor(x / step).astype(int) + wide, 0, 2 * wide - 1), np.clip(((z - low) / (2 * step)).astype(int), 0, long - 1))
+    at = cell(q[:, 0], q[:, 2])
+    top = np.full((2 * wide, long), -np.inf)
+    np.maximum.at(top, at, q[:, 1])
+    good = q[:, 1] > top[at] - 0.004                                   # the outer skin alone
+    total, count = np.zeros_like(top), np.zeros_like(top)
+    np.add.at(total, (at[0][good], at[1][good]), lean[good])
+    np.add.at(count, (at[0][good], at[1][good]), 1.0)
+    with np.errstate(all="ignore"):
+        found = np.where(count > 0, total / count, np.nan)
+        shifted = np.stack([np.pad(found, ((0, 0), (4, 4)), constant_values=np.nan)[:, 4 + d:4 + d + long] for d in range(-4, 5)])
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            usual = np.nanmedian(shifted, axis=0)                      # a hand's breadth along the car: details do not count
+    known = np.isfinite(usual)
+    z = np.arange(long)
+    usual = np.stack([np.interp(z, z[k], row[k]) if k.any() else np.zeros(long) for row, k in zip(usual, known)])
+    even = lambda row: np.convolve(np.pad(row, 2, mode="edge"), np.ones(5) / 5, "valid")
+    edge = round(HALF / step)
+    right, left = even(usual[wide + edge]), even(usual[wide - 1 - edge])
+    near = np.minimum(usual[wide + 1:wide + 4].mean(0), -usual[wide - 4:wide - 1].mean(0))          # the lean two and a half centimetres from the middle, both ways outwards
+    jump = near - (right - left) / 2 * 0.025 / HALF                    # over what an even curve has there
+    # A steeper one is a thing that stands there (an aerial), not a fold.
+    share = np.clip((jump - math.sin(math.radians(0.15))) / math.sin(math.radians(0.25)), 0, 1) * (near < math.sin(math.radians(5.5))) * (known[wide + 1:wide + 4].any(0) & known[wide - 4:wide - 1].any(0))
+    share = even(share)
+    mine = np.flatnonzero((np.abs(p[:, 0]) < HALF) & (n[:, 1] > 0.7) & (p[:, 2] > low) & (p[:, 2] < low + 2 * step * long))
+    i, j = cell(p[mine, 0], p[mine, 2])
+    mine, i, j = (a[p[mine, 1] > top[i, j] - 0.008] for a in (mine, i, j))
+    x = p[mine, 0]
+    even_lean = np.where(x > 0, right[j], -left[j]) * np.abs(x) / HALF * np.sign(x)
+    # The profile between the cells' middles, never across the car's middle.
+    side = np.where(x > 0, 1, -1)
+    u = np.maximum(np.abs(x) / step - 0.5, 0.0)
+    k = np.floor(u).astype(int)
+    row = lambda m: np.where(side > 0, wide + m, wide - 1 - m).clip(0, 2 * wide - 1)
+    profile = usual[row(k), j] * (1 - u + k) + usual[row(k + 1), j] * (u - k)
+    small = np.abs(n[mine, 0] - np.where(np.abs(x) < 0.004, 0.0, profile)) > math.sin(math.radians(6.0))                  # a rolled edge, a badge's foot: it turns with the skin round it
+    change = np.where(small, np.where(np.abs(x) < 0.004, 0.0, even_lean - profile), even_lean - n[mine, 0])
+    n[mine, 0] += share[j] * change
+    n[mine] /= np.linalg.norm(n[mine], axis=1, keepdims=True)
+    folds = [(low + 2 * step * (k + 0.5), math.degrees(2 * near[k])) for k in range(long) if share[k] > 0.5]
+    return n, folds

@@ -62,6 +62,7 @@ def surface_inputs(m, maps):
         "Wetness": ue.weather(m, "Wetness", -900, -500),
         "Seed": ue.scalar(m, "Seed", 0.0, -900, -400),
         "Span": ue.scalar(m, "Span", 88.0, -900, -350),
+        "PathLength": ue.scalar(m, "PathLength", 1.0e6, -900, -325),
         "Relief": ue.scalar(m, "Relief", 1.0, -900, -300),
         "Tint": (ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, -200), "RGBA"),
         "DecksA": (ue.vector(m, "DecksA", (-1.0, -1.0, -1.0, -1.0), -900, -50), "RGBA"),
@@ -184,10 +185,16 @@ def stone_material():
     return ue.finish(m, usages=("nanite", "instances"), base=(look, "return"), normal=(bump, "RGB"), roughness=(look, "Roughness"), specular=0.05)
 
 
+def whole(path):
+    """A path's length in metres, 0 without the exported frames."""
+    table = os.path.join(SOURCES, "Data", "frames.f32")
+    return max((row[13] for row in ue.floats(table, 17) if int(row[0]) == PATHS.index(path)), default=0.0) if os.path.exists(table) else 0.0
+
+
 def span(path):
     """How long one of the 88 m sections lies on a path, so that a whole number of them fills it (road_shaders.py Section)."""
-    ends = [row[13] for row in ue.floats(os.path.join(SOURCES, "Data", "frames.f32"), 17) if int(row[0]) == PATHS.index(path)] if os.path.exists(os.path.join(SOURCES, "Data", "frames.f32")) else []
-    return max(ends) / max(1, round(max(ends) / 88.0)) if ends else 88.0
+    length = whole(path)
+    return length / max(1, round(length / 88.0)) if length else 88.0
 
 
 def decks(path):
@@ -216,13 +223,13 @@ def materials():
     pad(maps)
     made = {"stone": stone_material()}
     for seed, path in enumerate(PATHS):
-        d, long = decks(path), span(path)
-        log(f"road: {path}'s sections lie {long:.2f} m long")
-        common = dict(scalars={"Seed": float(seed), "Span": long}, vectors={"DecksA": d[:4], "DecksB": d[4:]})
+        d, long, length = decks(path), span(path), whole(path) or 1.0e6
+        log(f"road: {path} is {length:.1f} m, its sections lie {long:.2f} m long")
+        common = dict(scalars={"Seed": float(seed), "Span": long, "PathLength": length}, vectors={"DecksA": d[:4], "DecksB": d[4:]})
         made["Road", path] = ue.instance("Road", f"MI_Road_{path}", road, **common)
         made["Shoulder", path] = ue.instance("Road", f"MI_RoadShoulder_{path}", shoulder, scalars={"Seed": float(seed)})
-        made["Lines", path] = ue.instance("Road", f"MI_RoadPaint_{path}", paint, scalars={"Seed": float(seed), "Span": long, "Edge": 0.0}, vectors=common["vectors"])
-        made["EdgeLines", path] = ue.instance("Road", f"MI_RoadEdge_{path}", paint, scalars={"Seed": float(seed), "Span": long, "Edge": 1.0}, vectors=common["vectors"])
+        made["Lines", path] = ue.instance("Road", f"MI_RoadPaint_{path}", paint, scalars={**common["scalars"], "Edge": 0.0}, vectors=common["vectors"])
+        made["EdgeLines", path] = ue.instance("Road", f"MI_RoadEdge_{path}", paint, scalars={**common["scalars"], "Edge": 1.0}, vectors=common["vectors"])
     return made
 
 

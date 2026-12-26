@@ -12,10 +12,38 @@ import sys
 import time
 
 import numpy as np
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from leaf_wood import read
 from plan import OUTER_HALF, OUTER_STEP, noise, smooth
+
+COTTONWOODS = 4      # models of them (dress.py: woody_cottonwood_[efgh])
+
+
+def concrete(steel, names, origin, box, ground, step=0.1):
+    """Metres to the nearest concrete that stands on or in the ground, inside a box (west, south's low, east, south's high): the footings, piers and abutments of these files of the
+    package Steel, seen from above. origin: where built.py sets them down."""
+    west, z0, east, z1 = box
+    mask = Image.new("1", (int((east - west) / step) + 1, int((z1 - z0) / step) + 1))
+    draw = ImageDraw.Draw(mask)
+    for name in names:
+        doc, blob = read(os.path.join(steel, name + ".glb"))
+
+        def values(number, kind, width):
+            a = doc["accessors"][number]
+            return np.frombuffer(blob, kind, a["count"] * width, doc["bufferViews"][a["bufferView"]].get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, width)
+        for primitive in doc["meshes"][0]["primitives"]:
+            if not doc["materials"][primitive["material"]]["name"].startswith("W_Steel_Concrete"):
+                continue
+            p = values(primitive["attributes"]["POSITION"], "<f4", 3) + (origin[0], 0.0, origin[1])
+            faces = values(primitive["indices"], {5123: "<u2", 5125: "<u4"}[doc["accessors"][primitive["indices"]]["componentType"]], 1).reshape(-1, 3)
+            low = (p[:, 1] < ground(p[:, 0], p[:, 2]) + 0.5)[faces].any(1)
+            for corner in ((p[faces[low]][..., [0, 2]] - (west, z0)) / step).reshape(-1, 6).tolist():
+                draw.polygon(corner, fill=1, outline=1)
+    solid = np.asarray(mask)
+    return ndimage.distance_transform_edt(~ndimage.binary_fill_holes(solid)) * step
 
 
 def main():
@@ -250,25 +278,49 @@ def main():
         q = np.concatenate(parts)
         lists[name] = np.stack([q[:, 0], q[:, 1], q[:, 2], 90.0 * rng.integers(0, 4, len(q)), np.ones(len(q)), -q[:, 3], -q[:, 4], rng.random(len(q)), rng.random(len(q))], 1).astype(np.float32)
 
-    # The ground between the loop's feet. The plan counts the whole loop as road, also where it hangs metres above the grass, and so nothing was sown under it.
-    # What stands there now keeps clear of every piece of the track that lies low. This comes last, so that everything before it falls where it always fell.
+    # A grove of five stood there with one tree four times, drawn by chance: every cottonwood now takes the model whose nearest other tree is farthest from it.
+    # The first model has the evenest outline: it stands among others only, for alone in the open it would look clipped.
+    both = np.concatenate([lists["tree_solid"], lists["tree_cottonwood"]])
+    apart = np.hypot(both[:, None, 0] - both[None, :, 0], both[:, None, 2] - both[None, :, 2]) + np.diag(np.full(len(both), 1e6))
+    alone = apart.min(1) > 18.0
+    model = np.arange(len(both)) % COTTONWOODS
+    for _ in range(6):
+        for i in range(len(both)):
+            nearest = [np.where(model == k, apart[i], 1e6).min() if k > 0 or not alone[i] else -1.0 for k in range(COTTONWOODS)]
+            if max(nearest) > nearest[model[i]] + 0.5:
+                model[i] = int(np.argmax(nearest))
+    both[:, 8] = (model + 0.5) / COTTONWOODS
+    lists["tree_solid"], lists["tree_cottonwood"] = both[:len(lists["tree_solid"])], both[len(lists["tree_solid"]):]
+
+    # The ground between the loop's feet and under the drawbridge's raised leaves. The plan counts all of the track as road, also where it hangs metres above the grass, and so nothing
+    # was sown under it. What stands there now keeps clear of every piece of the track that lies low, and of the concrete. This comes last, so that everything before it falls where it always fell.
     world = json.load(open(os.path.join(data, "world.json")))["frames"]
     column = {name: i for i, name in enumerate(world["columns"])}
     track = np.fromfile(os.path.join(data, "frames.f32"), np.float32).reshape(-1, len(column))
-    loop = track[track[:, column["kind"]].astype(int) == world["kind"].index("Loop")]
-    west, east, south, north = loop[:, column["x"]].min() - 10.0, loop[:, column["x"]].max() + 10.0, -loop[:, column["z"]].max() - 10.0, -loop[:, column["z"]].min() + 10.0
-    low = track[(track[:, column["y"]] < 2.5) & (track[:, column["x"]] > west - 20.0) & (track[:, column["x"]] < east + 20.0) & (-track[:, column["z"]] > south - 20.0) & (-track[:, column["z"]] < north + 20.0)]
-    for name, per_m2, least, most, sink in (("verge_clump", 0.55, 0.5, 1.1, 0.01), ("thatch", 0.10, 0.9, 1.4, 0.0), ("grass_between", 0.22, 0.42, 0.75, 0.01), ("rock", 0.010, 0.2, 0.7, 0.12)):
-        count = int(per_m2 * (east - west) * (north - south))
-        x, z = rng.uniform(west, east, count), rng.uniform(south, north, count)
-        aside = np.hypot(x[:, None] - low[None, :, column["x"]], z[:, None] + low[None, :, column["z"]]) - low[None, :, column["halfWidth"]]
-        # Only where nothing was sown: the plan's own distance to the road is small there.
-        keep = (aside.min(1) > (3.0 if name == "grass_between" else 0.5)) & (at(road, x, z) < 4.0) & (rng.random(count) < 0.35 + 0.65 * smooth(-0.6, 0.8, at(small, x, z)))
-        add(name, x[keep], z[keep], rng.uniform(least, most, int(keep.sum())), sink)
+    home = os.path.dirname(os.path.abspath(data))      # Import/World, wherever the tables go
+    steel = os.path.join(home, "Steel")
+    for kinds_there, files, origin in ((("Loop",), ("SM_Loop_Ground", "SM_Loop_Guys"), (35.73, 442.87)),
+                                       (("RampUp", "Gap", "RampDown"), [f"SM_Drawbridge_{side}_{part}" for side in ("Near", "Far") for part in ("Abutment", "Pier", "Heel", "Tower")], (238.56, 337.47))):
+        hung = track[np.isin(track[:, column["kind"]].astype(int), [world["kind"].index(k) for k in kinds_there])]
+        west, east, south, north = hung[:, column["x"]].min() - 10.0, hung[:, column["x"]].max() + 10.0, -hung[:, column["z"]].max() - 10.0, -hung[:, column["z"]].min() + 10.0
+        over = track[(track[:, column["x"]] > west - 20.0) & (track[:, column["x"]] < east + 20.0) & (-track[:, column["z"]] > south - 20.0) & (-track[:, column["z"]] < north + 20.0)]
+        # Lower than 0.7 m over the ground nothing of it may be grown through.
+        deck = over[:, column["y"]] - linear(ground, over[:, column["x"]], -over[:, column["z"]])
+        cast = concrete(steel, files, origin, (west, south, east, north), lambda x, z: linear(ground, x, z))
+        for name, per_m2, least, most, sink, room in (("verge_clump", 0.85, 0.5, 1.1, 0.01, 0.12), ("thatch", 0.20, 0.9, 1.4, 0.0, 0.3), ("grass_between", 0.26, 0.42, 0.75, 0.01, 0.9), ("rock", 0.05, 0.15, 0.5, 0.12, 0.15)):
+            count = int(per_m2 * (east - west) * (north - south))
+            x, z = rng.uniform(west, east, count), rng.uniform(south, north, count)
+            aside = np.hypot(x[:, None] - over[None, :, column["x"]], z[:, None] + over[None, :, column["z"]]) - over[None, :, column["halfWidth"]]
+            # Only where nothing was sown: the plan's own distance to the road is small there. In the shade under the deck, where no rain falls either, less comes up.
+            keep = (aside[:, deck < 0.7].min(1) > (3.0 if name == "grass_between" else 0.5)) & (at(road, x, z) < 4.0) & (rng.random(count) < 0.35 + 0.65 * smooth(-0.6, 0.8, at(small, x, z)))
+            keep &= cast[((z - south) / 0.1).astype(int), ((x - west) / 0.1).astype(int)] > room
+            keep &= rng.random(count) < (1.0 if name == "rock" else np.where(aside[:, (deck >= 0.7) & (deck < 6.0)].min(1) < -1.0, 0.45, 1.0))
+            add(name, x[keep], z[keep], rng.uniform(least, most, int(keep.sum())), sink)
 
     # Nothing grows through a floor or an apron (buildings_places.py; x east and z south of a piece's own axes turn clockwise from above). A patch of grass
     # reaches a little over the edge, for the walls stand in grass.
-    built = os.path.join(os.path.dirname(os.path.abspath(out)), "Buildings", "buildings_places.json")
+    # (0.92 went out with sagebrush and grass on the floors: the tables had been written to a folder of their own, beside which no buildings were found.)
+    built = os.path.join(home, "Buildings", "buildings_places.json")
     gone = 0
     for piece in json.load(open(built))["places"] if os.path.exists(built) else ():
         turn = np.radians(piece["yaw_degrees"])

@@ -9,8 +9,9 @@ eight-valve 1.9, a four-wheel-drive two-litre turbo and a four-wheel-drive 3.2 V
 2001, a 2.0 boxer coupe of 2013, and two everyday cars of Turkey's roads (a 1.4 estate of the 1990s and a 2.1
 rear-wheel-drive diesel fleet saloon of the 2010s). A fork between a long *speed* route and a short *stunt* route with
 an open drawbridge, a vertical loop and a banked 180, dips, traffic in both directions that keeps its distance,
-checkpoints against the clock, knocks that bounce the car off (only a hard hit, or one too many, is a crash), an
-instant replay with its own music after every crash, a hidden skid pad and the *grudge match*: the ghost of your best
+checkpoints against the clock, knocks that dent the car and throw it off its line (only a hard hit, or one too many,
+is a crash: the bonnet folds up, the windscreen turns into a web of cracks and the petrol burns), an instant replay
+with its own music after every crash, a hidden skid pad and the *grudge match*: the ghost of your best
 lap races you on every lap after. The track follows the original's plan: the start at the foot of a bare hill with the
 fork on its crest, a speed route that sweeps round the east side and passes under the open drawbridge, a stunt route
 that jumps the speed route on that drawbridge, runs the loop and the banked 180 and crosses over itself. The scenery
@@ -32,8 +33,9 @@ kabiniyle, yayımlanmış ağırlık, vites ve güç değerleriyle, gerçek moto
 (7 vites), 2010 4.5 düz krank V8, 1988-2003'ten üç hatchback (önden çekişli 1.9 8V, dört çeker 2.0 turbo, dört çeker
 3.2 V6), 2001 1.6 16V hatchback, 2013 2.0 boxer coupe ve Türkiye yollarından iki gündelik araba (1990'ların 1.4
 station'ı, 2010'ların 2.1 arkadan itişli dizel filo sedanı). Uzun *speed* ve kısa *stunt* rotaları (açık köprü, dikey
-loop, eğimli 180°), çukurlar, iki yönlü trafik, süreye karşı kontrol noktaları, her kazadan sonra kendi müziğiyle
-anlık tekrar, gizli skid pad ve *grudge match*: en iyi turunuzun hayaleti sonraki her turda sizinle yarışır. Manzara
+loop, eğimli 180°), çukurlar, iki yönlü trafik, süreye karşı kontrol noktaları, arabayı ezip savuran
+darbeler (yalnız sert bir çarpma ya da birikenler kaza olur: kaput katlanır, ön cam ağ gibi çatlar, benzin tutuşur), her
+kazadan sonra kendi müziğiyle anlık tekrar, gizli skid pad ve *grudge match*: en iyi turunuzun hayaleti sonraki her turda sizinle yarışır. Manzara
 hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve uydunun
 ölçtüğü renklerle gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, yaprak yaprak büyütülmüş 780
 bin bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar
@@ -53,13 +55,14 @@ kaynak.
 |---|---|
 | ![a thunderstorm at dusk](docs/images/ue-rain.jpg) | ![night](docs/images/ue-night.jpg) |
 | ![the showroom](docs/images/ue-showroom.jpg) | ![in a colour of one's own](docs/images/ue-paint.jpg) |
+| ![the title](docs/images/ue-title.jpg) | ![a crash, in the replay](docs/images/ue-crash.jpg) |
 
 The name, track and sounds are our own. The ideas come from a game we loved; nothing from it is copied. The cars are
 named by description; the models that draw them, the engine and tyre recordings and the scanned scenery are CC0 or
 CC BY, each credited in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Until 0.77 the game ran on Godot. That version is frozen (tag `v0.77.0`); what it had and this one does not have yet
-(the crash scene with its damage, the 1989 look, the placed sounds and more) is being brought over, listed in section
+(the 1989 look and more) is being brought over, listed in section
 12 of [docs/ISTERLER.md](docs/ISTERLER.md); the showroom and the paints came with 0.79, the windscreen's drops and
 wipers with 0.80.
 
@@ -77,7 +80,9 @@ anyway*. Scoop and winget packages wait for the 1.0 release.
 
 Needs 64-bit Windows 10 or 11 and a DirectX 12 graphics card with Shader Model 6.6 (the graphics built into Intel's processors is not enough). A card with ray tracing gets
 ray-traced reflections and shadows; an NVIDIA RTX card gets DLSS and DLSS Ray Reconstruction, one of the
-40 or 50 series also DLSS Frame Generation (off until chosen in the menu, then on from the next start); any other card is upscaled by the engine's own TSR.
+40 or 50 series also DLSS Frame Generation (off until chosen in the menu, then on from the next start; NVIDIA's own updater on your computer may then fetch some 13 MB for it into
+`C:\ProgramData\NVIDIA\NGX`); any other card is upscaled by the engine's own TSR. On the first start, and again in a much larger window than it was timed for, the title screen times the card for some seconds and
+chooses the graphics it can keep up with; the menu changes them.
 
 One copy runs per computer: starting it again brings the running game to the front. The settings, the high scores,
 the best laps and the updater's log are kept in `%LOCALAPPDATA%\GrudgeLap`; the first start takes over what an earlier
@@ -119,7 +124,7 @@ again.
 | C | the camera: the driver's seat, behind the car, the film view (remembered) |
 | U | km/h / mph (remembered) |
 | Down / S (title screen) | the showroom: choose the car by sight, and its paint |
-| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, DLSS frame generation, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
+| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, graphics (low, medium, high, ultra), resolution (a share of the screen's own, for very large screens), DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, DLSS frame generation, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
 | F5 | new game |
 | F6 | the frame rate under the clock (remembered) |
 | F9 | attract mode (the scripted driver drives) |

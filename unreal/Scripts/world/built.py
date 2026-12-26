@@ -53,13 +53,19 @@ def surface(m):
     return dict(base=(made, "return"), normal=bump, roughness=(made, "Roughness"), metallic=(made, "Metallic"), occlusion=(made, "Occlusion"))
 
 
-def returned_light(m, coefficient, lobe, entrance):
-    """What a retroreflector sends back of the player's two low beams (build_scene.py RETRO_HLSL), cd/m2."""
+def returned_light(m, coefficient, lobe, entrance, soft=False):
+    """What a retroreflector sends back of the player's two low beams (build_scene.py RETRO_HLSL), cd/m2. soft: a sign's face, whose white ends just under the picture's white and whose green and black
+    stay green and black (0.93; held at four thousand times white, letters, ground and arrows all burned out alike)."""
     node = scene.node
 
     def night(name, y):
         return node(m, unreal.MaterialExpressionCollectionParameter, -1400, y, collection=eal.load_asset(NIGHT), parameter_name=name)
     code = scene.LOW_BEAM_HLSL + scene.RETRO_HLSL.replace("ALPHA0", f"({lobe:.6g})").replace("COEFFICIENT", f"({coefficient:.6g})").replace("ENTRANCE", entrance).replace("EXTRA", "1.0")
+    if soft:
+        last = "return min(L * Exposure, 4000.0) / max(Exposure, 1e-8);"
+        if code.count(last) != 1:
+            raise RuntimeError("build_scene.RETRO_HLSL has changed: the signs' soft end must be fitted to it again")
+        code = code.replace(last, "float X = L * Exposure;\nreturn 1.5 * X / (1.5 + X) / max(Exposure, 1e-8);")
     return ue.custom(m, code, {
         "P": node(m, unreal.MaterialExpressionWorldPosition, -1400, 2100), "N": node(m, unreal.MaterialExpressionVertexNormalWS, -1400, 2200), "Cam": node(m, unreal.MaterialExpressionCameraPositionWS, -1400, 2300),
         "LampLeft": night("LampLeft", 2400), "LampRight": night("LampRight", 2500), "Forward": night("LampForward", 2600), "Upward": night("LampUp", 2700), "Candela": night("LampCandela", 2800),
@@ -70,7 +76,15 @@ def returned_light(m, coefficient, lobe, entrance):
 # "rough" (a share of the scan's roughness), "specular". Sheeting is beads under a clear, glossy film: as rough as the paint it was scanned as, a low sun behind the player veiled the whole
 # sign; and the engine's highlight has so long a tail that even the glossy film's lay over the green four degrees beside the sun's mirror image, where a photograph shows none: a fifth of it is left.
 # "wire": as thick as it must be to stay a line.
-KINDS = {"plain": {}, "wire": dict(wire=True), "sheeting": dict(retro=(70.0, 1.5), rough=0.3, specular=0.1), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
+KINDS = {"plain": {}, "wire": dict(wire=True), "sheeting": dict(retro=(70.0, 1.5), rough=0.3, specular=0.1, soft=True), "prism": dict(retro=(500.0, 1.5)), "lit": dict(glow=True), "leaf": dict(two_sided=True)}
+
+
+def wide(m, y):
+    """wire.hlsl on the material m; once for its vertices, once for its pixels."""
+    return ue.custom(m, ue.shader("wire.hlsl"), {
+        "Away": scene.node(m, unreal.MaterialExpressionWorldPosition, -900, y, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS),
+        "Normal": scene.node(m, unreal.MaterialExpressionVertexNormalWS, -900, y + 100), "Radius": ue.scalar(m, "Radius", 0.75, -900, y + 200)},
+        {"Cover": 1, "Share": 1}, x=-500, y=y, description="Wire")
 
 
 def master(kind):
@@ -81,7 +95,7 @@ def master(kind):
         if "retro" in how:
             back = scene.node(m, unreal.MaterialExpressionMultiply, -300, 1200)
             mel.connect_material_expressions(outputs["base"][0], outputs["base"][1], back, "A")
-            mel.connect_material_expressions(returned_light(m, *how["retro"], "saturate(2.0 * dot(normalize(N), l))"), "", back, "B")
+            mel.connect_material_expressions(returned_light(m, *how["retro"], "saturate(2.0 * dot(normalize(N), l))", how.get("soft", False)), "", back, "B")
             outputs["emissive"] = back
         if "specular" in how:
             outputs["specular"] = how["specular"]
@@ -90,18 +104,21 @@ def master(kind):
         if how.get("wire"):
             m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
             m.set_editor_property("opacity_mask_clip_value", 0.5)
-
-            def wide(y):
-                """wire.hlsl; once for the vertices, once for the pixels."""
-                return ue.custom(m, ue.shader("wire.hlsl"), {
-                    "Away": scene.node(m, unreal.MaterialExpressionWorldPosition, -900, y, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS),
-                    "Normal": scene.node(m, unreal.MaterialExpressionVertexNormalWS, -900, y + 100), "Radius": ue.scalar(m, "Radius", 0.75, -900, y + 200)},
-                    {"Cover": 1}, x=-500, y=y, description="Wire")
-            outputs["offset"] = (wide(2000), "return")
-            holes = ue.custom(m, "return Cover + 0.5 - InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8);", {"Cover": (wide(2400), "Cover")}, {}, x=-200, y=2400, size=1, description="Holes")
+            outputs["offset"] = (wide(m, 2000), "return")
+            holes = ue.custom(m, "return Cover + 0.5 - InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8);", {"Cover": (wide(m, 2400), "Cover")}, {}, x=-200, y=2400, size=1, description="Holes")
             outputs["mask"] = holes
         _masters[kind] = ue.finish(m, **outputs)
     return _masters[kind]
+
+
+def line():
+    """A power line's conductor: drawn a pixel wide where it is thinner, and as much paler by its opacity (0.93). With holes in its mask it stood before the sky as a beaded rope and before the woods
+    as a pale one, six to twenty times too strong: no opaque line is right before both."""
+    if "line" not in _masters:
+        m = ue.new_material(BUILT, "M_BuiltLine", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        _masters["line"] = ue.finish(m, usages=("instances",), base=ue.vector(m, "Tint", (0.30, 0.305, 0.31, 1.0), -400, 0), roughness=0.6, specular=0.3,
+                                     offset=(wide(m, 2000), "return"), opacity=(wide(m, 2400), "Share"))
+    return _masters["line"]
 
 
 def pane():
@@ -114,7 +131,7 @@ def pane():
 
 
 # Slots whose surface is not the plain one; everything else follows from the file's own material.
-SURFACES = {"W_Rural_Wire": "wire", "W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_Lens": "prism", "W_Steel_LampGreen": "lit"}
+SURFACES = {"W_Rural_Wire": "wire", "W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_LampGreen": "lit"}
 
 
 def looks(package, path, plant=None):
@@ -261,7 +278,7 @@ def rural(plant):
     if pieces:
         mesh, path = piece("Rural", "poles/wire_1m.glb", nanite=False)
         # Its material moves its vertices as far as it is drawn (ue.instances, wind).
-        ue.instances("Rural-Wires", mesh, pieces, materials=looks("Rural", path), shadows=False, folder="World/Built", cull=1500.0, wind=1500.0)
+        ue.instances("Rural-Wires", mesh, pieces, materials={slot: line() for slot in looks("Rural", path)}, shadows=False, folder="World/Built", cull=700.0, wind=700.0)
 
     # The game moves the train's vehicles by their tags, hangs the headlamp on the first and shows them only while the train runs: any place will do.
     for i, name in enumerate(TRAIN):

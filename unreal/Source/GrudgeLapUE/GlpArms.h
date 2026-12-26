@@ -10,7 +10,7 @@ class UPoseableMeshComponent;
  * the level under the car's root (tag GLP.Arms), made holding the rim with the wheel straight. The hands turn with the rim; the one that has
  * gone as far as an arm goes lets go and takes a new hold further back, so that the arms never cross, and on the wheel's way back both take
  * their own places again. The shoulders stand still and the elbows follow, two bones a side, by inverse kinematics. For a change of gear the
- * right hand goes to the lever and back.
+ * right hand goes to the lever and back. A hand on its way opens its fingers, and closes them where it arrives.
  *
  * Everything is reckoned in the car's frame (the root's: cm, x right, the nose at -y, z up), which is the mesh's own.
  */
@@ -46,9 +46,16 @@ private:
 		FName Name;
 		FTransform Made;   // in the mesh's frame, as it was made
 	};
+	struct FFinger
+	{
+		FBone Joints[3];
+		FVector Hinge;   // what it opens about, in the mesh's frame, as it was made
+	};
 	struct FArm
 	{
 		FBone Upper, Fore, Twist, Hand;
+		TArray<FFinger, TInlineAllocator<5>> Fingers;   // the thumb first; none in a mesh whose hands are in one piece
+		float Opened = 0.f;                             // how far the fingers' bones were last set open, 0 to 1
 	};
 	/** How a hand holds the rim: Grip is the angle between its hold and its place at rest; while Step goes from 0 to 1 it is on its way there from the angle From. */
 	struct FHold

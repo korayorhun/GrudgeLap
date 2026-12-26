@@ -288,7 +288,10 @@ public sealed class ScriptedDriver
         if (ahead < 0f) return float.MaxValue;   // already on it: keep going
         // Brake to a stop 14 m before the crossing.
         var stopIn = MathF.Max(ahead - 14f, 0f);
-        return MathF.Sqrt(2f * BrakingDecel * WeatherModel.Grip(session.Car.Weather, SurfaceType.Road) * stopIn);
+        var limit = MathF.Sqrt(2f * BrakingDecel * WeatherModel.Grip(session.Car.Weather, SurfaceType.Road) * stopIn);
+        // Too near to stop when the lights begin to flash, with the train still far: over it, as a driver does. Until 0.93 the
+        // small estate locked its wheels here in the rain, slid across the road and stood on the rails when the train came.
+        return speed > limit * 1.1f && !due ? float.MaxValue : limit;
     }
 
     /// <summary>Distance round the traffic loop (start straight, speed route, final stretch).</summary>

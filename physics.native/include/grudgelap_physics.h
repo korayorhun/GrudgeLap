@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define GLP_ABI_VERSION 11
+#define GLP_ABI_VERSION 12
 
 typedef intptr_t glp_session; /* 0 is no session */
 typedef intptr_t glp_engine;  /* 0 is no engine voice */
@@ -153,6 +153,10 @@ typedef struct glp_state
     /* ABI 7: the weather of the credit */
     int32_t weather;          /* GLP_WEATHER_* */
     float wetness;            /* 0 dry .. 1 streaming: the view's darkening, roughness and puddles */
+    /* ABI 12: the water the tyres stand in and the wind the car drives through */
+    float wheel_water[4];     /* mm under the tyre: a film of 0.5 in the rain, up to 5 in a puddle; 0 on a dry road and in the air */
+    float wheel_afloat[4];    /* 0 the tyre is on the road .. 1 it floats (aquaplaning) and holds nothing */
+    float wind[3];            /* the air's velocity, m/s, x east, y up, z north */
 } glp_state;
 
 /* The catalogue's static facts about a car: what instruments and a car body need. */

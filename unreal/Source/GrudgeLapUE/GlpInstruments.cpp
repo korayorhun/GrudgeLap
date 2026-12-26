@@ -290,11 +290,14 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 	// What the picture would show, to the fineness the eye could tell: it is drawn again when that changes.
 	const FString Shows = Kind == TEXT("odo") ? FString::Printf(TEXT("%.2f"), Odometer) : Kind == TEXT("trip") ? FString::Printf(TEXT("%.2f"), Away) : Kind == TEXT("gear") ? GearText
 		: Kind == TEXT("speed") ? FString::FromInt(Figures) : FString::Printf(TEXT("%s %s %.1f"), *GearText, *Clock, Odometer);
-	if (Shows == Picture.Shown || !Picture.Target)
+	// A digital speedometer holds its figures long enough to be read, as the real ones do.
+	const bool bHeld = Kind == TEXT("speed") && Picture.Since >= 0.0 && ClockRun >= Picture.Since && ClockRun - Picture.Since < 0.2;
+	if (Shows == Picture.Shown || !Picture.Target || bHeld)
 	{
 		return;
 	}
 	Picture.Shown = Shows;
+	Picture.Since = ClockRun;
 	UCanvas* Canvas = nullptr;
 	FVector2D Size;
 	FDrawToRenderTargetContext Context;

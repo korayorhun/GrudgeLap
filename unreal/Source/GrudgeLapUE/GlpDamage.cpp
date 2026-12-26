@@ -575,7 +575,7 @@ void FGlpDamage::Leave()
 	Car = nullptr;
 	Root.Reset();
 	Lid.Init();
-	bReady = bBent = bScreen = bCabin = false;
+	bReady = bBent = bScreen = bCabin = bRests = false;
 	SootAmount = SootShown = 0.f;
 }
 
@@ -767,7 +767,7 @@ void FGlpDamage::Stand(TArray<FGlpBlow> InBlows)
 	Broken.Reset();
 	Blows = MoveTemp(InBlows);
 	SootAmount = 0.f;
-	bScreen = false;
+	bScreen = bRests = false;
 	for (const TUniquePtr<FPiece>& Piece : Pieces)
 	{
 		Piece->bGone = false;
@@ -922,10 +922,26 @@ void FGlpDamage::Strike(const FGlpBlow& Blow, float Seconds)
 	});
 }
 
+void FGlpDamage::Rest()
+{
+	if (bBent)
+	{
+		Swap(false);
+		bRests = true;
+	}
+}
+
 void FGlpDamage::Tick(float DeltaSeconds, bool bInside)
 {
 	const bool bTurned = bInside != bInsideNow;
 	bInsideNow = bInside;
+	if (bRests)
+	{
+		// Back from the showroom, perhaps in another paint.
+		bRests = false;
+		Dress();
+		Swap(true);
+	}
 	Collect(false);
 	if (!bBent)
 	{

@@ -95,6 +95,8 @@ namespace GlpWindscreen
 	/**
 	 * A wiper on the pane: its pivot (metres right of the car's middle and up the glass from its lower edge), how far it reaches (below nothing: it rests to the
 	 * left and its angles are counted from there), the angle it sweeps up to and the one it rests at, radians, and whether the glass's picture paints it.
+	 * A real blade's line does not run through its pivot: Inner is how far from there it begins (nothing: a fifth of the reach), Off how far its line passes the
+	 * pivot, ahead of it on the way up.
 	 */
 	struct FBlade
 	{
@@ -103,11 +105,16 @@ namespace GlpWindscreen
 		float Top = 1.62f;
 		float Rest = 0.10f;
 		bool bPainted = true;
+		float Inner = 0.f;
+		float Off = 0.f;
+
+		/** The share of the sweep (0 at rest, 1 at the turn) at which the blade passes a place of the pane, metres as the pivot's; below nothing where it never does. The glass's shader reckons the same. */
+		float Passes(const FVector2f& Place) const;
 	};
 
 	/**
-	 * A catalogue car's wipers, the driver's first. bModelled: the car's own model has them (nodes Wiper_L and Wiper_R, 0.92, the Testarossa's), the game turns them
-	 * (FGlpCarView::TurnNeedles) and the glass only has to know which fans they clear. No reach, no wiper.
+	 * A catalogue car's wipers, the driver's first. bModelled: the car's own model has them (nodes Wiper_L and Wiper_R, 0.92 the Testarossa's, 0.93 every driver's car's:
+	 * Scripts/world/car_wipers.py), the game turns them (FGlpCarView::TurnNeedles) and the glass only has to know which fans they clear. No reach, no wiper.
 	 */
 	TStaticArray<FBlade, 2> Blades(int32 Catalogue, bool bModelled = false);
 

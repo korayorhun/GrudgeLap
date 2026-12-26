@@ -56,8 +56,11 @@ float whole = Alpha * saturate((Behind - Depth) / Soft) * saturate((Depth - 45.0
 Cover = saturate(cover * whole);
 // Film before a flame: it gives way first (by night the light is a thousand times too strong), then its layers fill up one after the other, the red one first: that is why a flame's middle is
 // yellow on a photograph and its edges red, where the engine's own curve would bleach both to peach. Each layer sees a little of its neighbour's light. Sun.a: the picture's white.
+// A flame thinner than the daylight behind it is not seen at all: without that step every rim laid a violet veil over the blue sky and a pink one over the clouds.
 float3 seen = glow / Sun.a;
-float most = max(seen.r, max(seen.g, seen.b));
+float most = max(seen.r, max(seen.g, seen.b)), faint = most * most;
+seen *= faint / (faint + 0.05);
+most = max(seen.r, max(seen.g, seen.b));
 seen *= most > 1e-3 ? log(1.0 + most) / most : 1.0;
 seen = float3(seen.r, seen.g + 0.02 * seen.r, seen.b + 0.05 * seen.g);
 glow = 1.3 * Sun.a * (1.0 - exp(-seen / 1.3));
@@ -92,6 +95,13 @@ Specular = lerp(Shine, 0.4, max(chipped, bare));
 float left = (1.0 - chipped) * (1.0 - bare);
 Coat = CoatWas * left * (1.0 - 0.75 * scuffed);
 CoatRoughness = CoatRough + 0.35 * scuffed * left;
+// The belly is black underseal with a little of the road's dirt on it, darker than the tyres. A car on its roof shows it, and the paint's own dust, laid on from the side, drew planks there.
+float under = smoothstep(0.40, 0.72, -n.z) * out_;
+colour = lerp(colour, lerp(float3(0.029, 0.028, 0.027), float3(0.082, 0.072, 0.058), t.g * t.g), under);
+Metallic *= 1.0 - under;
+Roughness = lerp(Roughness, 0.88, under);
+Specular = lerp(Specular, 0.30, under);
+Coat *= 1.0 - under;
 colour = lerp(colour, float3(0.011, 0.0105, 0.010), soot * 0.97);
 Metallic *= 1.0 - soot;
 Roughness = lerp(Roughness, 0.95, soot);
@@ -99,18 +109,28 @@ Specular = lerp(Specular, 0.12, soot);
 Coat *= 1.0 - soot;
 return colour;"""
 
-CRACK_HLSL = """// The web in the windscreen (crash_sheets.py, glass): laid on the pane round the place it was struck. A crack is a mirror a hair wide: it throws the sky or the sun back where it is
-// turned right and is dark where it is not.
+CRACK_HLSL = """// The web in the windscreen (crash_sheets.py, glass): laid on the pane round the place it was struck. A crack is a gap a hair wide between two
+// rough faces: it throws the light of the sky and of the sun every way, a white line on every photograph, and is a little brighter where it stands right for the sun. (With a sharp glint and
+// nothing beside it only pieces of the web lit up, like straws in the air.)
 float3 off = Local - Hit;
 float2 at = 0.5 + float2(off.x, -(off.y * 0.86 + off.z * 0.51)) / 170.0;
 float2 dx = ddx(at), dy = ddy(at);
 if (any(at < 0.0) || any(at > 1.0)) { Cover = 0.0; return 0.0; }
 float4 t = Texture2DSampleGrad(Web, WebSampler, at, dx, dy);
-float crack = saturate(t.r * 1.5), crushed = t.b;
-float glint = t.g;
-float3 light = Sky.rgb * (0.10 + 0.62 * glint * glint) + Sun.rgb * pow(glint, 9.0) * 0.30 + Fire.rgb * 0.10 * glint;
-light = lerp(light, Sky.rgb * 0.75 + Sun.rgb * 0.18, saturate(crushed * 1.3));
-Cover = saturate(crack * (0.40 + 0.30 * glint) + crushed * 0.80);
+float crushed = t.b;
+// Red falls to nothing 2.5 mm beside a crack: near by a line of a millimetre is drawn from it, over the pixel's own width; where a pixel is wider than that, what the picture has on the average.
+float pixel = max(850.0 * (length(dx) + length(dy)), 0.05), off_mm = (1.0 - t.r) * 2.5;
+float crack = lerp(min(saturate((0.50 + 0.5 * pixel - off_mm) / pixel), 1.0 / pixel), t.r * 0.40, smoothstep(1.0, 2.2, pixel));
+// The way it runs, from twice its angle in the pane, whose upper edge lies back; and how much light this stretch throws.
+float2 twice = t.ga * 2.0 - 1.004;
+crack *= saturate(length(twice) * 1.6);
+float level = saturate(0.5 + 0.5 * twice.x / max(length(twice), 1e-3));
+float3 along = float3(sqrt(level), (twice.y < 0.0 ? 1.0 : -1.0) * sqrt(1.0 - level) * float2(0.86, 0.51));
+float across = dot(along, normalize(normalize(Eye) + normalize(Towards)));
+float glint = pow(saturate(1.0 - across * across), 5.0);
+float3 light = Sky.rgb * (0.42 + 0.28 * level) + Sun.rgb * (0.20 + 0.24 * glint) + Fire.rgb * (0.02 + 0.06 * level);
+light = lerp(light, Sky.rgb * 0.75 + Sun.rgb * 0.26, saturate(crushed * 1.3));
+Cover = saturate(crack * 0.90 + crushed * 0.80);
 return light;"""
 
 SPARK_HLSL = """// A spark's streak: bright along its middle, thinning out towards its tail.
@@ -122,7 +142,8 @@ return made * min(1.0, 60.0 * Sun.a / max(top, 1e-4));"""
 
 
 def collection():
-    """MPC_Crash: the light GlpCrash tells the sheets, the sparks and the cracks each frame (cd/m2 of something white; Sun's alpha the luminance that comes out white in the picture)."""
+    """MPC_Crash: the light GlpCrash tells the sheets, the sparks and the cracks each frame (cd/m2 of something white; Sun's alpha the luminance that comes out white in the picture, the three
+    others' the way to the sun)."""
     path = f"{ue.GAME}/Crash/Materials/MPC_Crash"
     wanted = {"Sun": (21000.0, 20500.0, 20000.0, 13400.0), "Sky": (4300.0, 4600.0, 5100.0, 1.0), "Ground": (3400.0, 3100.0, 2500.0, 1.0), "Fire": (3600.0, 1300.0, 260.0, 1.0)}
     if eal.does_asset_exist(path):
@@ -195,8 +216,8 @@ def hurt_paints():
     names = {"M_CarPaintSolid": "M_HurtPaintSolid", "M_CarPaintTextured": "M_HurtPaintTextured"}
     blank, coat = scene.blank_material, scene.clear_coat
 
-    def clear_coat(material, local, camera, facing, colour, lined, finish):
-        pins = coat(material, local, camera, facing, colour, lined, finish)
+    def clear_coat(material, local, camera, facing, colour, lined, *rest):
+        pins = coat(material, local, camera, facing, colour, lined, *rest)
         took = scene.node(material, unreal.MaterialExpressionVertexColor, 100, 2600)
         made = ue.custom(material, HURT_HLSL, {"Local": local, "Normal": facing, "Lined": lined, "Took": took, "TookA": (took, "A"), "Colour": pins["BaseColor"], "Metal": pins["Metallic"], "Rough": pins["Roughness"], "Shine": pins["Specular"],
                                                "CoatWas": pins["ClearCoat"], "CoatRough": pins["ClearCoatRoughness"], "Hurt": ue.texture_object(material, texture, "linear", -200, 2700)},
@@ -219,8 +240,14 @@ def hurt_paints():
 def small_things(mpc):
     web = number_texture("cracks", os.path.join(FOLDER, "cracks.png"), address=unreal.TextureAddress.TA_CLAMP)
     m = ue.new_material("Crash", "M_CrackedGlass", blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
+    sun, sky, ground, fire = (told(m, mpc, name, -1300, 500 + 100 * i) for i, name in enumerate(("Sun", "Sky", "Ground", "Fire")))
+    way = ue.custom(m, "return float3(Sky.a, Ground.a, Fire.a);", {"Sky": sky, "Ground": ground, "Fire": fire}, {}, x=-1100, y=900, description="GrudgeLap way to the sun")
+    towards, eye = (scene.node(m, unreal.MaterialExpressionTransform, -900, y, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                               transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL) for y in (900, 1050))
+    mel.connect_material_expressions(way, "", towards, "")
+    mel.connect_material_expressions(scene.node(m, unreal.MaterialExpressionCameraVectorWS, -1100, 1050), "", eye, "")
     made = ue.custom(m, CRACK_HLSL, {"Local": scene.node(m, unreal.MaterialExpressionLocalPosition, -900, 0), "Hit": ue.vector(m, "Hit", (0.0, -90.0, 40.0, 0.0), -900, 150), "Web": ue.texture_object(m, web, "linear", -900, 300),
-                                     "Sun": told(m, mpc, "Sun", -900, 500), "Sky": told(m, mpc, "Sky", -900, 600), "Fire": told(m, mpc, "Fire", -900, 700)}, {"Cover": 1}, description="GrudgeLap cracks")
+                                     "Sun": sun, "Sky": sky, "Fire": fire, "Towards": towards, "Eye": eye}, {"Cover": 1}, description="GrudgeLap cracks")
     ue.finish(m, usages=(), emissive=made, opacity=(made, "Cover"))
     m = ue.new_material("Crash", "M_CrashSpark", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True)
     made = ue.custom(m, SPARK_HLSL, {"UV": scene.node(m, unreal.MaterialExpressionTextureCoordinate, -900, 0), "Colour": scene.node(m, unreal.MaterialExpressionPerInstanceCustomData3Vector, -900, 150, data_index=0),
@@ -246,8 +273,9 @@ def file(path, innards):
     for mesh in made.values():
         settings = library.get_lod_build_settings(mesh, 0)
         fresh = not mesh.get_editor_property("allow_cpu_access")
-        if fresh or not settings.use_high_precision_tangent_basis:
+        if fresh or not settings.use_high_precision_tangent_basis or settings.build_reversed_index_buffer:
             settings.use_high_precision_tangent_basis = True
+            settings.build_reversed_index_buffer = False      # only a mirrored mesh draws with it, and it is a quarter of what the crash adds to the package
             settings.recompute_normals = False
             mesh.modify()
             mesh.set_editor_property("allow_cpu_access", True)

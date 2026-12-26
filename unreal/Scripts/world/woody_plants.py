@@ -38,9 +38,9 @@ def branch_sides(r):
     return int(np.clip(round(5 + 90 * r ** 0.75), 5, 40))
 
 
-def wood(plant, sk, bark, twig_row, dead_row, rng, thick, tone, bark_tint, sides=branch_sides, lobes=0.05, smooth=lambda r: np.clip(6 * r, 0.004, 0.2), tol=0.25, base=None, start_rough=lambda order, r: False, relief=0.0, flare=0.45, twist=0.0, slack=0.0002, ends=lambda r: True):
+def wood(plant, sk, bark, twig_row, dead_row, rng, thick, tone, bark_tint, sides=branch_sides, lobes=0.05, smooth=lambda r: np.clip(6 * r, 0.004, 0.2), tol=0.25, base=None, start_rough=lambda order, r: False, relief=0.0, flare=0.45, twist=0.0, slack=0.0002, ends=lambda r: True, hidden=None):
     """Turns the skeleton into skins: what is thicker than `thick` gets bark, the rest goes to the leaf slot as twigs.
-    tone(sk, nodes) -> palette place of twigs; bark_tint: palette row the bark is tinted with."""
+    tone(sk, nodes) -> palette place of twigs; bark_tint: palette row the bark is tinted with; hidden(points) -> whether a twig is left out, because nobody sees it."""
     L, R, T, S, V = [], [], [], [], []
     for par, c in sk.axes():
         nodes = c if par < 0 else np.concatenate([[par], c]); P = sk.pos[nodes]; r = sk.rad[nodes].copy()
@@ -56,7 +56,7 @@ def wood(plant, sk, bark, twig_row, dead_row, rng, thick, tone, bark_tint, sides
             tube(plant.wood, Q, q, bark, rng, sides, row_v(bark_tint), rng.random(), tint_u=np.interp(t, np.arange(j), tone(sk, nodes[:j])), start_rough=start_rough(sk.order[c[0]], r[min(1, k - 1)]), lobes=lobes, relief=relief, flare=fl, cap=ends(r[j - 1]) if j == len(nodes) else False, first=par_r, twist=twist)
             nodes, P, r = nodes[k - 1:], P[k - 1:], r[k - 1:]
             if j == len(nodes) + k - 1 and len(nodes) < 2: continue
-        if len(nodes) < 2: continue
+        if len(nodes) < 2 or (hidden is not None and r[0] < 0.006 and hidden(P)): continue
         i = thin_out(P, r, tol * float(np.median(r)) + slack); L.append(P[i]); R.append(r[i]); T.append(tone(sk, nodes[i]) * (1.0 if live else 0.35)); S.append(4 if r[0] > (0.010 if callable(thick) else 0.8 * thick) else 3); V.append(row_v(twig_row if live else dead_row))
     twigs(plant.leaf, L, R, T, S, V, rng)
 
@@ -213,11 +213,12 @@ def neighbours(rng, n, near, far, height, crown=1.5, base=0.45, dens=0.55, gap=N
     return out
 
 
-def broadleaf(p, sk, seed, rng, leafy, spacing, size, aspect, stalk, inc, droop, shape, row, tone, noise_size, thin, per=1.0, bend=0.12, fold=0.3, dry=0.002, hang=0.6, face=0.35, lo=0.25, round_=0.35, stalk_w=0.0013, short=(0.030, 0.0065), far=None, split=1e9, spur=(0.0, 4.0)):
+def broadleaf(p, sk, seed, rng, leafy, spacing, size, aspect, stalk, inc, droop, shape, row, tone, noise_size, thin, per=1.0, bend=0.12, fold=0.3, dry=0.002, hang=0.6, face=0.35, lo=0.25, round_=0.35, stalk_w=0.0013, short=(0.030, 0.0065), far=None, split=1e9, spur=(0.0, 4.0), most=None, core=(0, 1.0), lowest=-9.0):
     """Leaves on stalks along the youngest shoots of a tree. inc: degrees between stalk and shoot; droop: how far the blade turns down;
     face: how much the blades turn their upper side to the light; short: length and leaf spacing of the short shoots, old tips that put out
     only a cluster of leaves every year; spur: share of the sleeping side buds on two- to six-year-old wood that carry a cluster, and
-    leaves in it. Returns the leaf places for the occlusion."""
+    leaves in it; most: how many leaves can be paid for: of more, those are left out that are hardly seen from beside the tree; core: how
+    many of these are kept as leaves so many times as large, deep inside where nobody makes out a leaf: without them the sky shows through the crown as it does through no real one. Returns the leaf places for the occlusion."""
     live = np.nonzero(sk.term & sk.alive & ~sk.removed)[0]; q = np.clip(sk.light[live] / 0.30, lo, 1.1); m = len(live); young = sk.years - 1 - sk.born[live] < 1
     S, D, dist, A, T = stations(sk, live, np.where(young, leafy * rng.uniform(0.6, 1.35, m), short[0] * rng.uniform(0.7, 1.3, m)) * q, np.where(young, spacing, short[1]) / q ** 0.35 * rng.uniform(0.85, 1.2, m), seed, ages=np.where(young, 1, 99))
     k = rng.random(len(S)) < per; S, D, dist, A = S[k], D[k], dist[k], A[k]
@@ -228,11 +229,18 @@ def broadleaf(p, sk, seed, rng, leafy, spacing, size, aspect, stalk, inc, droop,
         j = np.nonzero((near > 0.08) & (sk.lat < 0) & ~sk.term & sk.alive & ~sk.removed & (sk.par >= 0) & (sk.rad < 0.02))[0]; age = sk.years - 1 - sk.born[j]; j = j[(age >= 1) & (age <= 6) & (rng.random(len(j)) < spur[0])]
         c = rng.poisson(spur[1] * np.clip(near[j] / 0.30, lo, 1.1)); j = np.repeat(j, c); o1 = np.concatenate([np.arange(x) for x in c]) if len(c) else np.zeros(0); e = around(sk.dir[j], sk.pos[j, 0] * 97 + sk.pos[j, 2] * 61); d1 = unit(e + 0.5 * sk.dir[j])
         S = np.concatenate([S, sk.pos[j] + e * sk.rad[j][:, None] + d1 * (0.004 * o1)[:, None]]); D = np.concatenate([D, d1]); dist = np.concatenate([dist, np.full(len(j), 0.03)]); A = np.concatenate([A, o1 * 2.4 + sk.pos[j, 1] * 53])
+    k = S[:, 2] > lowest; S, D, dist, A = S[k], D[k], dist[k], A[k]; large = np.ones(len(S))
+    if most and len(S) > most:
+        seen = Occlusion(S, 0.62 * size * size * aspect * 0.8, 0.30, k=0.55, to=Occlusion.EYES).at(S); w = np.clip(seen / 0.35, 0.06, 1.0); low, high = 0.0, 1e3
+        for _ in range(40): share = 0.5 * (low + high); low, high = (share, high) if np.minimum(share * w, 1).sum() < most else (low, share)
+        k = rng.random(len(S)) < np.minimum(share * w, 1); deep = np.nonzero(~k & (seen < 0.16))[0]
+        if core[0] and len(deep): j = rng.choice(deep, min(core[0], len(deep)), replace=False); k[j] = True; large[j] = core[1]
+        S, D, dist, A, large = S[k], D[k], dist[k], A[k], large[k]
     n = len(S); o = around(D, A); g = np.radians(np.clip(rng.normal(inc, 14, n) - 22 * (dist < 0.02), 8, 105)); d = unit(D * np.cos(g)[:, None] + o * np.sin(g)[:, None]); ls = stalk * rng.uniform(0.65, 1.25, n)
     e = unit(d + np.array([0, 0, -0.35]) * rng.uniform(0, 1, (n, 1))); foot = S + 0.5 * ls[:, None] * (d + e); b = unit(e + np.array([0, 0, -1.0]) * droop * rng.uniform(0.3, 1.5, (n, 1)) + 0.30 * rng.standard_normal((n, 3)))
-    light = np.array([0.0, -0.25, 1.0]); N = unit(light * face + rng.standard_normal((n, 3)) * (1 - face) * hang + D * 0.1); L = size * np.clip(rng.normal(1, 0.17, n), 0.5, 1.4) * np.clip(0.62 + dist / 0.05 * 0.38, 0.62, 1.0)
+    light = np.array([0.0, -0.25, 1.0]); N = unit(light * face + rng.standard_normal((n, 3)) * (1 - face) * hang + D * 0.1); L = size * large * np.clip(rng.normal(1, 0.17, n), 0.5, 1.4) * np.clip(0.62 + dist / 0.05 * 0.38, 0.62, 1.0)
     t = tone + 0.13 * noise3(S, noise_size, seed + 3) + 0.10 * noise3(S, noise_size * 0.25, seed + 4) + 0.11 * rng.standard_normal(n) + 0.12 * (dist < 0.03); t = np.where(rng.random(n) < dry, rng.uniform(0.95, 1.0, n), np.clip(t, 0.01, 0.92))
-    W = L * aspect * rng.uniform(0.88, 1.12, n); rn = rng.random(n); be = rng.normal(bend, 0.12, n); fo = fold * rng.uniform(0.3, 1.5, n); tw = rng.normal(0, 0.25, n); low = S[:, 2] < split
+    W = L * aspect * rng.uniform(0.88, 1.12, n); rn = rng.random(n); be = rng.normal(bend, 0.12, n); fo = fold * rng.uniform(0.3, 1.5, n); tw = rng.normal(0, 0.25, n); low = (S[:, 2] < split) & (large == 1.0)
     for sh, k in ((shape, low), (far or shape, ~low)):       # above `split` metres nobody can stand beside the leaves: the simpler shape does
         if k.any(): leaves(p.leaf, sh, foot[k], b[k], N[k], L[k], W[k], t[k], row_v(row), rn[k], stalk=S[k] if k is low else None, bend=be[k], fold=fo[k], round_=round_, twist=tw[k], thin=thin, stalk_w=stalk_w)
     p.info = dict(leaves=n, shoots=m); return foot + b * L[:, None] * 0.5, 0.62 * L * L * aspect
@@ -264,29 +272,50 @@ def aspen_sapling(seed, height, width, base, years, tone=0.55, lean=(0.0, 0.0), 
 # ------------------------------------------------------------------------------------------------------- narrowleaf cottonwood
 
 def trunk_sides(r):
-    """Corners of a thick stem: fine enough (2.8 cm) to carry the furrows of the bark in the shape itself."""
-    return int(np.clip(round(2 * np.pi * r / 0.028), 20, 100)) if r > 0.11 else int(np.clip(round(4 + 66 * r ** 0.75), 5, 20))
+    """Corners of a thick stem: fine enough (3.4 cm) to carry the furrows of the bark in the shape itself."""
+    return int(np.clip(round(2 * np.pi * r / 0.034), 20, 100)) if r > 0.16 else int(np.clip(round(3.6 + 56 * r ** 0.75), 5, 18))
 
 
-def trunk_step(r): return 0.036 if r > 0.11 else float(np.clip(9 * r, 0.12, 0.4))
+def trunk_step(r): return 0.046 if r > 0.16 else float(np.clip(9 * r, 0.14, 0.5))
 
 
-def cottonwood(seed, height, width, base, stems=1, years=24, tone=0.42, leaf=0.105, spur=15.0, dead=5, hurt=((0.75, 0.05), (0.85, 0.03)), spread=0.5, splay=0.16, crook=0.10, lean=(0.05, 0.0), flare_=0.30, browse=2.2, **own):
-    """Populus angustifolia: thick furrowed trunk or several, limbs that climb in clumps, a broad ragged crown, some dead tops."""
+def dome(rng, height, width, lobe=0.32, tall=1.7, rough=0.20, side=0.0, core=0.52, high=()):
+    """The masses a cottonwood in the open rounds itself into: the stem's own, a core, and rings of upright lobes, each about a big limb's own top. The rings' outline is that of the
+    trees of Mormon Row, measured on photographs: a tenth of the height below the top 0.50 to 0.64 of the greatest width, a quarter below it 0.83 to 0.88, two fifths below it 0.87 to 0.95.
+    lobe, core: their half width as a share of the crown's; tall: a lobe's height for its width; rough: how unevenly they stand; side: how much further one side reaches;
+    high: lobes that stand above the others, each (metres higher, distance from the stem as a share of the half width, direction in turns): without any a crown looks clipped,
+    two alike on opposite sides are horns."""
+    w = width / 2; out = [(0.0, 0.0, 0.0, 0.5 * w, 0.4 * height), (0.0, 0.0, 0.47 * height, core * w, 0.44 * height)]; a0 = rng.random() * 6.283; to = rng.random() * 6.283
+    for z, share, n in ((0.14, 0.94, 6), (0.34, 1.0, 6), (0.54, 1.0, 6), (0.72, 0.95, 6), (0.88, 0.80, 5), (0.98, 0.52, 3)):
+        a0 += 2.4
+        for i in range(n):
+            a = a0 + 6.283 * (i + rng.uniform(-0.28, 0.28)) / n; r = lobe * w * rng.uniform(0.80, 1.22); d = max(w * share * (1 + side * math.cos(a - to)) * (1 + rough * rng.uniform(-1.4, 0.8)) - r, 0.0)
+            h = min(height * (z + 0.5 * rough * rng.uniform(-1, 0.6)), height * (1 + 0.3 * rough) - tall * r); out.append((d * math.cos(a), d * math.sin(a), max(h, 0.7 * r), r, tall * r))
+    for more, d, a in high: r = 0.80 * lobe * w; out.append((d * w * math.cos(6.283 * a), d * w * math.sin(6.283 * a), height * (1 + 0.3 * rough) + more - tall * r, r, tall * r))
+    return out
+
+
+def cottonwood(seed, height, width, base, most, stems=1, years=26, tone=0.42, leaf=0.132, spur=8.0, dead=5, hurt=((0.75, 0.05), (0.88, 0.03)), spread=0.5, splay=0.16, crook=0.10, lean=(0.0, 0.0), flare_=0.30, browse=1.0, plume=0.16, core=14000, rim={}, **own):
+    """Populus angustifolia in the open: thick furrowed trunk or several, a dense dome of many lobes that keeps its width almost to the top, leafy down to where cattle reach; some dead tops.
+    (Until 0.93 the leaders ran on beyond an even ceiling, and the crowns ended in spires.) most: leaves; plume: share of the outermost shoots that stand up out of the outline."""
     rng = np.random.default_rng(seed); w = width / 2
-    g = dict(L0=0.185, alpha=3.4, lam0=0.55, lam1=0.52, nlead=5, nlat=4, ang=48, angv=13, xi=0.26, eta0=0.18, eta1=0.13, noise0=crook, noise1=0.14, hmax=height * 0.94, hpow=5, widthlim=w * 0.84, lump=0.26, lumpk=0.42 * width, lumpz=0.20, oval=0.40,
-             kext=0.70, h=0.45, shed=0.09, minq=0.14, grace=4, pbud=0.76, acro=1.5, sag=0.12, leafarea=0.028, gexp=2.1, r0=0.0021, south=0.25, sky_low=1.0, vigsd=0.25, pdie=0.12, spurs=99); g.update(own); P = params(**g)
+    g = dict(L0=0.185, alpha=3.4, lam0=0.55, lam1=0.52, nlead=5, nlat=4, ang=48, angv=13, xi=0.26, eta0=0.18, eta1=0.13, noise0=crook, noise1=0.14, hpow=5,
+             kext=0.56, h=0.45, shed=0.040, minq=0.07, grace=4, pbud=0.76, acro=1.5, sag=0.12, leafarea=0.030, gexp=2.1, r0=0.0021, south=0.25, sky_low=2.6, vigsd=0.25, pdie=0.12, spurs=99, etalow=-0.30, zlow=4.5); g.update(own); P = params(**g)
     roots = []; a0 = rng.random() * 6.283
     for i in range(stems):
         a = a0 + 6.283 * (i + rng.uniform(-0.2, 0.2)) / stems; q = spread * rng.uniform(0.6, 1.1) if stems > 1 else 0.0; t = splay * rng.uniform(0.6, 1.4) if stems > 1 else 0.0
         roots.append(((q * math.cos(a), q * math.sin(a), -0.35), (lean[0] + t * math.cos(a), lean[1] + t * math.sin(a), 1), rng.uniform(0.75, 1.2) if stems > 1 else 1.0))
-    R = w * 1.7; sk = Skeleton(P, seed, roots, years, ((-R, R), (-R, R), (-0.4, height * 1.25)), cap=400000, events=[(int(years * y), q, 1) for y, q in hurt])
+    R = w * 1.7; sk = Skeleton(P, seed, roots, years, ((-R, R), (-R, R), (-0.4, height * 1.25)), cap=400000, events=[(int(years * y), q, 1) for y, q in hurt], lobes=dome(rng, height, width, **rim))
+    j = np.nonzero(sk.term & sk.alive & (sk.light > 0.42))[0]; j = j[rng.random(len(j)) < plume]; extend(sk, j, rng.uniform(0.30, 0.85, len(j)) * (0.6 + 0.4 * np.clip(sk.pos[j, 2] / height, 0, 1)), rng, up=1.1, wob=0.10, pieces=3)
     sk.weather(seed, dead, fine=1.0); prune(sk, browse, 0.1, rng); sk.rescale_radii(base, tip=0.0021); p = Plant("cottonwood", BARKS["cottonwood"]())
     def tn(s, n): return np.clip(1.0 - 0.75 * (s.rad[n] - 0.0021) / 0.008, 0.0, 1.0)
     fl = rng.random(3) * 6.283
     def flare(th, s, r): return 1 + np.exp(-np.maximum(s - 0.35, 0) / 0.45) * (flare_ + 0.14 * np.cos(3 * th + fl[0]) + 0.10 * np.cos(5 * th + fl[1]) + 0.05 * np.cos(8 * th + fl[2]))
-    wood(p, sk, p.bark, "cottonwood_twig", "dead_twig", rng, lambda z: np.where(z < 3.5, 0.008, 0.0140), tn, "cottonwood_twig", lobes=0.05, smooth=trunk_step, base=flare, start_rough=lambda o, r: r > 0.055, sides=trunk_sides, tol=0.9, relief=1.0, flare=0.40, slack=0.008)
-    c, a = broadleaf(p, sk, seed, rng, leafy=0.36, spacing=0.016, size=leaf, aspect=0.33, stalk=leaf * 0.18, lo=0.70, inc=52, droop=0.45, shape="lance", far="lance2", split=3.2, row="cottonwood_leaf", tone=tone, noise_size=2.2, thin=0.85, bend=0.16, short=(0.072, 0.0053), stalk_w=0.0014, spur=(0.95, spur))
+    aspect = 0.47; live = np.nonzero(sk.term & sk.alive & ~sk.removed)[0]; dark = Occlusion(sk.pos[live], 1.5 * most * 0.62 * leaf * leaf * aspect * 0.8 / len(live), 0.40, k=0.55, to=Occlusion.EYES)
+    def hidden(P): return rng.random() > np.clip(float(dark.at(P[-1:])[0]) / 0.30, 0.05, 1.0)
+    wood(p, sk, p.bark, "cottonwood_twig", "dead_twig", rng, lambda z: np.where(z < 3.0, 0.009, 0.022), tn, "cottonwood_twig", lobes=0.05, smooth=trunk_step, base=flare, start_rough=lambda o, r: r > 0.055, sides=trunk_sides, tol=0.9, relief=1.0, flare=0.40, slack=0.040, hidden=hidden)
+    # The blades hang and show themselves to an eye on the ground, as a poplar's do.
+    c, a = broadleaf(p, sk, seed, rng, leafy=0.36, spacing=0.016, size=leaf, aspect=aspect, stalk=leaf * 0.18, lo=0.70, inc=52, droop=0.80, face=0.24, shape="lance", far="lance2", split=1.0, row="cottonwood_leaf", tone=tone, noise_size=2.2, thin=0.85, bend=0.16, short=(0.072, 0.0053), stalk_w=0.0014, spur=(0.95, spur), most=most, core=(core, 2.2), lowest=0.5)
     occ = Occlusion(np.concatenate([c, sk.pos[~sk.removed]]), np.concatenate([a, 2 * sk.rad[~sk.removed] * sk.len[~sk.removed]]), 0.30, k=0.55); p.sk = sk; return p.finish(occ)
 
 
@@ -367,10 +396,10 @@ SPECIES = {
     "aspen_sapling_a": lambda: aspen_sapling(31, 1.9, 0.9, 0.012, 5),
     "aspen_sapling_b": lambda: aspen_sapling(32, 3.0, 1.3, 0.018, 7, lean=(0.02, 0.0)),
     "aspen_sapling_c": lambda: aspen_sapling(33, 4.3, 1.8, 0.028, 9, lean=(-0.012, 0.01), alpha=5.0),
-    "cottonwood_a": lambda: cottonwood(3, 16.0, 10.5, 0.40, kext=1.0, lump=0.40, hurt=((0.6, 0.08), (0.75, 0.06), (0.85, 0.05), (0.9, 0.03))),
-    "cottonwood_b": lambda: cottonwood(4, 15.0, 7.2, 0.22, stems=4, shed=0.07, tone=0.36, spur=11.0, hurt=((0.8, 0.05), (0.88, 0.02))),
-    "cottonwood_c": lambda: cottonwood(7, 19.5, 11.5, 0.38, years=28, stand=1.25, xi=0.28, eta1=0.07, ang=54, alpha=4.6, kext=0.85, tone=0.46, hurt=((0.6, 0.10), (0.8, 0.06), (0.9, 0.04), (0.93, 0.02))),
-    "cottonwood_d": lambda: cottonwood(8, 12.2, 7.5, 0.21, years=20, lean=(0.10, 0.02), tone=0.52, hurt=((0.85, 0.04),)),
+    "cottonwood_e": lambda: cottonwood(33, 16.0, 13.0, 0.42, 218000, years=27, lean=(0.02, 0.0), rim=dict(rough=0.14)),
+    "cottonwood_f": lambda: cottonwood(5, 15.5, 12.0, 0.24, 208000, stems=4, years=27, splay=0.24, tone=0.36, hurt=((0.8, 0.05),), plume=0.18, core=6000, rim=dict(rough=0.17, high=((1.3, 0.30, 0.30), (0.9, 0.42, 0.80)))),
+    "cottonwood_g": lambda: cottonwood(12, 14.6, 12.4, 0.30, 212000, stems=2, years=26, splay=0.30, lean=(0.03, 0.02), tone=0.46, hurt=((0.7, 0.08), (0.85, 0.05)), core=6000, rim=dict(tall=1.6, rough=0.18, side=0.08, high=((1.3, 0.20, 0.15), (0.8, 0.48, 0.42)))),
+    "cottonwood_h": lambda: cottonwood(8, 12.4, 9.6, 0.24, 145000, years=23, lean=(0.05, 0.02), tone=0.52, hurt=((0.85, 0.04),), plume=0.18, core=4500, rim=dict(lobe=0.34, tall=1.6, rough=0.18, high=((1.2, 0.22, 0.35), (0.8, 0.46, 0.62)))),
     "rabbitbrush_a": lambda: rabbitbrush(41, 0.85, 1.05, stems=16),
     "rabbitbrush_b": lambda: rabbitbrush(42, 0.68, 0.85, stems=13, tone=0.62, heads=0.55),
     "rabbitbrush_c": lambda: rabbitbrush(43, 0.52, 0.72, stems=11, tone=0.35, heads=0.25),

@@ -62,9 +62,10 @@ def _rot(vx, vy, vz, ax, ay, az, ang):
 
 
 @njit(cache=True)
-def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events):
+def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events, lobes):
     """nbr: neighbours' crowns (x, y, crown radius, final height, crown base share, leaf density, growth time).
-    events: (year, share of the crown lost, 1 = keep the dead part)."""
+    events: (year, share of the crown lost, 1 = keep the dead part).
+    lobes: the masses a crown rounds itself into (centre x, y, z, half width, half height); where there are any, they together are its outline, in place of hmax, widthlim and lumps."""
     np.random.seed(seed)
     pos = np.zeros((cap, 3)); di = np.zeros((cap, 3)); uu = np.zeros((cap, 3)); ln = np.zeros(cap)
     par = np.full(cap, -1, np.int32); cont = np.full(cap, -1, np.int32); lat = np.full(cap, -1, np.int32)
@@ -155,6 +156,11 @@ def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events):
                 up = 1 - min(1.0, max(0.0, pos[i, 2] / (P[HMAX] * lu))) ** P[HPOW]
                 an = math.atan2(pos[i, 1], pos[i, 0]); zz = min(1.0, max(0.0, pos[i, 2] / P[HMAX])); wl = 1 + 0.7 * P[LUMP] * (math.sin(3 * an + lp[4]) + 0.5 * math.sin(5 * an + lp[5])) + P[LUMPZ] * (math.sin(k1 * pos[i, 2] / 1.5 + 2 * an + lp[0]) + 0.6 * math.sin(k1 * pos[i, 2] / 0.8 - 3 * an + lp[1])); rr = math.sqrt(pos[i, 0] ** 2 + pos[i, 1] ** 2) / (P[WIDTHLIM] * max(0.3, wl) * (1 - P[OVAL] * (1 - math.sin(math.pi * zz ** 0.85))))
                 if rr > 1: up *= math.exp(-6 * (rr - 1))
+                if lobes.shape[0] > 0:
+                    e2 = 1.0
+                    for k in range(lobes.shape[0]): e2 = min(e2, ((pos[i, 0] - lobes[k, 0]) ** 2 + (pos[i, 1] - lobes[k, 1]) ** 2) / lobes[k, 3] ** 2 + ((pos[i, 2] - lobes[k, 2]) / lobes[k, 4]) ** 2)
+                    up = 1 - e2 ** (0.5 * P[HPOW])
+                    if order[i] + side > 0: up *= min(1.0, max(0.0, (pos[i, 2] - 0.3) / 0.6))      # a low branch turns aside before the ground
                 g *= max(up, 0.0)
                 nm = int(g * (0.8 + 0.4 * np.random.random())); nm = min(nm, int(P[NLEAD]) if o == 0 else int(P[NLAT]))
                 if nm <= 0 or n + nm >= cap:
@@ -263,12 +269,12 @@ def grow(P, seed, rpos, rdir, rvig, years, cap, dims, origin, nbr, events):
 
 class Skeleton:
     """The grown plant as arrays, dead wood already weathered away as far as its age says."""
-    def __init__(s, P, seed, roots, years, extent, cap=400000, neighbours=(), events=()):
+    def __init__(s, P, seed, roots, years, extent, cap=400000, neighbours=(), events=(), lobes=()):
         rp = np.array([r[0] for r in roots], float); rd = np.array([r[1] for r in roots], float); rv = np.zeros(cap); rv[:len(roots)] = [r[2] for r in roots]
         h = P[HV]; (x0, x1), (y0, y1), (z0, z1) = extent
         dims = (int((x1 - x0) / h) + 1, int((y1 - y0) / h) + 1, int((z1 - z0) / h) + 1); org = np.array([x0, y0, z0], float)
         nb = np.array(neighbours, float).reshape(-1, 7); ev = np.array(events, float).reshape(-1, 3)
-        r = grow(P, seed, rp, rd, rv, years, cap, dims, org, nb, ev); n = r[0]
+        r = grow(P, seed, rp, rd, rv, years, cap, dims, org, nb, ev, np.array(lobes, float).reshape(-1, 5)); n = r[0]
         s.n = n; s.years = years; s.P = P
         for name, a in zip("pos dir u len par cont lat order born died rad term light fall spur".split(), r[1:]): setattr(s, name, a[:n].copy())
         s.alive = s.died == 32000
@@ -607,13 +613,16 @@ def _open(lad, h, ground, k, D, W):
 
 
 class Occlusion:
-    """How open every place in the crown is: light from the whole sky weakened by the leaf area on the way (Beer's law)."""
-    def __init__(s, P, area, h, k=0.55, floor=0.0):
+    """How open every place in the crown is: light from the whole sky weakened by the leaf area on the way (Beer's law). to: from where, rings of (degrees up, directions, weight):
+    SKY, or EYES, which asks how much of a place somebody on the road beside the tree can see."""
+    SKY = ((90, 1, .10), (62, 6, .34), (35, 10, .34), (12, 10, .16), (-12, 8, .06)); EYES = ((3, 14, .55), (18, 14, .45))
+
+    def __init__(s, P, area, h, k=0.55, floor=0.0, to=SKY):
         P = np.asarray(P, float); lo = P.min(0) - 2 * h; hi = P.max(0) + 2 * h; lo[2] = min(lo[2], floor); s.lo, s.h = lo, h
         dims = np.ceil((hi - lo) / h).astype(int) + 1; lad = np.zeros(dims, np.float32); i = ((P - lo) / h).astype(int)
         np.add.at(lad, (i[:, 0], i[:, 1], i[:, 2]), np.broadcast_to(area, (len(P),)) / h ** 3)
         D = []; W = []
-        for e, n, w in ((90, 1, .10), (62, 6, .34), (35, 10, .34), (12, 10, .16), (-12, 8, .06)):
+        for e, n, w in to:
             for j in range(n):
                 a = 2 * math.pi * (j + 0.37 * (e % 7)) / n; D.append((math.cos(math.radians(e)) * math.cos(a), math.cos(math.radians(e)) * math.sin(a), math.sin(math.radians(e)))); W.append(w / n)
         s.vol = _open(lad, h, floor, k, np.array(D), np.array(W)); s.lad = lad

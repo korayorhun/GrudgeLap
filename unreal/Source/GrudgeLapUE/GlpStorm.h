@@ -5,7 +5,9 @@
 
 struct FGlpStrike;
 class UDirectionalLightComponent;
+class UExponentialHeightFogComponent;
 class UInstancedStaticMeshComponent;
+class USkyAtmosphereComponent;
 class USkyLightComponent;
 
 /**
@@ -32,8 +34,10 @@ private:
 	struct FBorrowed
 	{
 		FRotator Rotation = FRotator::ZeroRotator;
-		float Intensity = 0.f, SourceAngle = 0.f, SkyIntensity = 0.f;
-		FLinearColor Colour = FLinearColor::White;
+		float Intensity = 0.f, SourceAngle = 0.f, SkyIntensity = 0.f, BeamShare = 1.f;
+		FLinearColor Colour = FLinearColor::White, AirFactor = FLinearColor::White, FogShare = FLinearColor::White;
+		TWeakObjectPtr<USkyAtmosphereComponent> Air;
+		TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	};
 
 	void Lay(const FGlpStrike& Stroke, const FVector& Eye);

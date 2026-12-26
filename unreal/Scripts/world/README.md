@@ -28,12 +28,12 @@ Python 3 with numpy, scipy, numba, pillow, pyproj and tifffile (with imagecodecs
 | The Teton range and the valley | `range_fetch.py lidar cliffs far sentinel naip` (1.9 GB of open data, kept in W/Range/_src or under `GLP_RANGE_WORK`), `range_land.py`, `range_view.py`, `range_prep.py`, `range_colour.py base near far horizon`, `range_mesh.py canopy mesh`, `range_check.py` |
 | The clear day's clouds and their shadows | `sky_clouds.py <kloofendal_48d_partly_cloudy_puresky .hdr> W/Sky`, `sky_shadows.py W/Sky` |
 | The lightning's channel, a rod of light drawn many times over (GlpStorm lays it) | `sky_bolt.py` |
-| The other hours' and weathers' skies (8K .hdr of Poly Haven's pure skies) | `sky_photo.py <.hdr> <name> W/Sky`: rocky_ridge sky_sunrise, kloppenheim_06 sky_dusk, qwantani_moonrise sky_night, overcast_soil sky_grey (contrast 1.4), mud_road sky_rain (1.5), kloppenheim_07 sky_grey_night; then `sky_photo.py range <name> W/Sky <degrees>`: sky_night 141, sky_sunrise 200, sky_dusk 0 |
+| The other hours' and weathers' skies (8K .hdr of Poly Haven's pure skies) | `sky_photo.py <.hdr> <name> W/Sky`: rocky_ridge sky_sunrise, kloppenheim_06 sky_dusk, qwantani_moonrise sky_night, overcast_soil sky_grey (contrast 1.4), mud_road sky_rain (1.5), kloppenheim_07 sky_grey_night; then `sky_photo.py range <name> W/Sky <degrees>`: sky_night 141, sky_sunrise 200, sky_dusk 0, sky_grey 126, sky_grey_night 126 |
 | The cars: cabins, small maps | `cabin_fetch.py`, `cabin_tiles.py`, `blender … cabin_<car>.py`, `car_outside.py` (next row), `cars_join.py`, `cars_prepare.py` (with `../prepare_model_car.py`, `../car_blockers.py`, which closes the openings a model lets the light through, `../car_panes.py`, which makes the windows' normals smooth, and `../car_mirrors.py`), `car_maps.py W/Cars`, `car_mirror_own.py` (what each mirror sees of its own car) |
 | The cars' outside: plates, exhausts, tyres, brake discs, tail lamps and headlamps, the 205's rims and trim, the Testarossa's name | `car_outside.py [car …]`, half a minute to two a car; it starts `car_plates.py`, `car_lamps.py`, `car_headlamps.py`, `car_rims.py`, `car_trim.py` itself and writes Import/Cars/outside, which `cars_join.py` hangs on the car |
 | Where everything stands | `scatter.py W/Data W/Plan W/Terrain W/Scatter`, `place.py ../../Import`, `road_place.py`, `buildings_places.py`, then `scatter.py` once more (it clears the buildings' floors) |
 
-The crash (0.92), after the cars; `K` is a folder for the simulations (300 MB, not needed afterwards):
+The crash (0.93), after the cars; `K` is a folder for the simulations (1.5 GB, not needed afterwards):
 
 | What | Steps |
 |---|---|

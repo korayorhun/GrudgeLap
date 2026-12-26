@@ -38,7 +38,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     target = lambda key: os.path.join(out, f"car_{key}.glb")
     beside = lambda path: os.path.splitext(path)[0] + ".json"
-    makers = [os.path.join(os.path.dirname(HERE), f"{name}.py") for name in ("prepare_model_car", "prepare_car_model", "car_mirrors", "car_blockers")]
+    makers = [os.path.join(os.path.dirname(HERE), f"{name}.py") for name in ("prepare_model_car", "prepare_car_model", "car_mirrors", "car_blockers", "car_panes", "car_bands")]
     figure = lambda path: DRIVER.format(os.path.splitext(os.path.basename(path))[0])
     changed = lambda path: max(os.path.getmtime(p) for p in (path, beside(path), figure(path), *makers) if os.path.exists(p))
     keys = sys.argv[1:] or [k for k, p in models.items() if not os.path.exists(target(k)) or os.path.getmtime(target(k)) < changed(p)]

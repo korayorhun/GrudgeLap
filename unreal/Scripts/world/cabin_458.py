@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_coupe import *  # noqa: E402,F403
+from cabin_tuck import clear_of_arch, tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("458")
@@ -483,7 +484,7 @@ def screens(outline):
     for x0, x1 in (L, R):
         d.shape([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "#0c1118", soft=0.0006)
         d.shape([(x0, y1 - 0.0070), (x1, y1 - 0.0070), (x1, y1), (x0, y1)], "#c9ced4")
-        d.line([(x0, y0 + 0.0085), (x1, y0 + 0.0085)], 0.00025, "#4a5560")
+        d.shape([(x0, y0), (x1, y0), (x1, y0 + 0.0085), (x0, y0 + 0.0085)], "#030304").line([(x0, y0 + 0.0085), (x1, y0 + 0.0085)], 0.00025, "#4a5560")
     d.words("21\u00b0C", -0.0900, y1 - 0.0035, 0.0032, "#10151b", "bahnschrift", squeeze=1.15).words("10:24", -0.1230, y1 - 0.0035, 0.0032, "#10151b", "bahnschrift", squeeze=1.15)
     d.words("km/h", 0.1450, y1 - 0.0035, 0.0030, "#10151b", "bahnschrift", squeeze=1.15).words("SPORT", 0.0800, y1 - 0.0035, 0.0030, "#10151b", "bahnschrift", squeeze=1.15)
     # Left: water, oil's warmth and pressure, fuel: four small round scales.
@@ -498,13 +499,13 @@ def screens(outline):
         d.words(marks[0], x - 0.0125, y - 0.0085, 0.0016, DIM, "bahnschrift").words(marks[1], x + 0.0125, y - 0.0085, 0.0016, DIM, "bahnschrift")
     # Right: the speedometer.
     x, y = SPEEDO
+    d.disc(x, y, 0.0230, "#030304")                                       # as black as the ground of the game's figure, which lies on it
     d.arc(x, y, 0.0258, -135, 135, 0.0005, "#c3cad1")
-    d.ticks(x, y, 0.0226, 0.0258, [SPEED(v) if callable(SPEED) else 0 for v in range(0, 341, 20)], 0.00055, WHITE).ticks(x, y, 0.0240, 0.0258, [SPEED(v) for v in range(0, 341, 10)], 0.00032, DIM)
-    for v in range(0, 341, 40):
+    d.ticks(x, y, 0.0233, 0.0258, [SPEED(v) if callable(SPEED) else 0 for v in range(0, 341, 20)], 0.00055, WHITE).ticks(x, y, 0.0244, 0.0258, [SPEED(v) for v in range(0, 341, 10)], 0.00032, DIM)
+    for v in range(0, 341, 80):
         a = math.radians(float(SPEED(v)))
-        d.words(str(v), x + 0.0190 * math.sin(a), y + 0.0190 * math.cos(a), 0.0027, WHITE, "bahnschrift", squeeze=1.1)
-    d.disc(x, y, 0.0110, "#0c1118", rim="#4a5560", rim_w=0.0003)
-    d.words("km", 0.1510, y0 + 0.0042, 0.0020, DIM, "bahnschrift").words("km/h", x, y - 0.0066, 0.0016, DIM, "bahnschrift")
+        d.words(str(v), x + 0.0189 * math.sin(a), y + 0.0189 * math.cos(a), 0.0037, WHITE, "bahnschrift", squeeze=0.95)
+    d.words("km", 0.1510, y0 + 0.0042, 0.0020, DIM, "bahnschrift").words("km/h", x, y - 0.0106, 0.0019, DIM, "bahnschrift")
     for i, sign in enumerate(("belt", "battery", "brake", "oil", "park")):
         d.icon(sign, -0.1320 + i * 0.0130, 0.0310, 0.0062, "#1d1715")
         d.icon(("beam", "fog", "lamp", "temp", "lock")[i], 0.0800 + i * 0.0130, 0.0310, 0.0062, "#1d1715")
@@ -513,7 +514,7 @@ def screens(outline):
 
 
 MINI = ((-0.1235, -0.0035), (-0.0905, -0.0035), (-0.1235, -0.0275), (-0.0905, -0.0275))
-SPEEDO = (0.1090, -0.0150)
+SPEEDO = (0.1090, -0.0162)
 
 
 def gauges():
@@ -524,11 +525,11 @@ def gauges():
     car.needle("rpm", D, n.scale(SMALL), [[0, float(REVS(0))], [10, float(REVS(10))]])
     small = lambda r, w, mat: (sheet2(np.array([(-w, 0.0), (w, 0.0), (w * 0.5, r), (-w * 0.5, r)]), mat=mat, z=0.0008) + sheet2(circle(w * 1.9, 20), mat=mat, z=0.0009)).aged(0, 0)
     x, y = SPEEDO
-    hand = (sheet2(np.array([(-0.00065, 0.0113), (0.00065, 0.0113), (0.0004, 0.0245), (-0.0004, 0.0245)]), mat="C_Needle", z=0.0008)).aged(0, 0)
+    hand = (sheet2(np.array([(-0.00075, 0.0166), (0.00075, 0.0166), (0.0005, 0.0250), (-0.0005, 0.0250)]), mat="C_Needle", z=0.0008)).aged(0, 0)
     car.needle("speed_kmh", shifted(F, x, y), hand, [[0, -135.0], [340, 135.0]])
     for (gx, gy), name, low, high in zip(MINI, ("water", "oil_temp", "oil_pressure", "fuel"), (50, 50, 0, 0), (130, 150, 10, 1)):
         car.needle(name, shifted(F, gx, gy), small(0.0105, 0.00055, "C_White"), [[low, -120.0], [high, 120.0]])
-    car.live("speed", shifted(F, x, y + 0.0004, 0.0006), 0.0170, 0.0085, "white")
+    car.live("speed", shifted(F, x, y + 0.0004, 0.0006), 0.0300, 0.0150, "white")                                    # 17 mm wide it was 12 x 9 pixels: nobody could read it while driving
     car.live("gear", shifted(D, 0.0208 * SMALL, -0.0150 * SMALL, 0.0006), 0.0128, 0.0128, "amber")
     car.live("odo", shifted(F, 0.1300, -0.0437, 0.0006), 0.0300, 0.0043, "white")
 
@@ -814,7 +815,7 @@ def door():
     net = region([skin.find((xb(y) + 0.034, y, z)) for y, z in ((0.93, -0.215), (0.62, -0.175))], [skin.find((xb(y) + 0.034, y, z)) for y, z in ((0.44, -0.305), (0.93, -0.310))], r=0.03)
     lowr = skin.lifted(pad(low_o, 0.0020, 0.012), wave(0.0008, 0.18, 35))
     piece = piece + panel(lowr, low_o, [Hole(net, 0.008, 0.0030, "C_Carpet", "C_Tan")], 0.0022, 0.010, 0.030, mat="C_Tan")
-    waist = np.array([(xb(y) + 0.0050, y, zb(y) + 0.0068) for y in np.linspace(0.93, -0.28, 40)])
+    waist = np.array([(xb(y) + 0.0050, y, zb(y) + 0.0068) for y in np.linspace(0.84, -0.28, 38)])            # further ahead it came up through the paint at the mirror's foot
     piece = piece + sweep(waist, box2(0.009, 0.012, 0.003, 3), up=(0.25, 0, 1), mat="C_Rubber")
     # The mirror's corner: a black plate inside the fixed triangle.
     c = np.array([(xb(0.965) + 0.010, 0.965, 0.150), (xb(0.735) + 0.010, 0.735, 0.154), (-0.768, 0.735, 0.228), (-0.752, 0.790, 0.236), (-0.762, 0.880, 0.196), (-0.778, 0.950, 0.164)])
@@ -884,5 +885,7 @@ if only is None or want("look"):
     car.slice(x=0.30, name="new_p", low=(0.35, -0.35), high=(1.45, 0.55))
     car.slice(y=0.40, name="new_y", low=(-1.0, -0.50), high=(0.1, 0.60))
 keep_in(car)
+clear_of_arch(car)
+tuck(car)                                                                 # the doors as well: the mirrors' corner plates came through the paint and lay on it as light lines
 car.drop(node=r"^ScreenInnerBand$", low=(-0.9, -0.9, 0.0), high=(0.9, 0.474, 0.9))     # the old windscreen's black band where the new header stands (last: the scans above need it)
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.9}, to=None if "to=car" in sys.argv or only is None else car.work + "/trial")

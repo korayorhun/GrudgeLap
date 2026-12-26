@@ -303,6 +303,15 @@ int32 GlpHudLines::SelfTest(TArray<FString>& Failures)
 	FGlpMenu Full;
 	Full.Lines.SetNum(static_cast<int32>(EGlpMenuLine::Quit) + 1);
 	Check(Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("the menu with all its lines stands on the screen"));
+	for (const FVector2f& Canvas : { FVector2f(1600.f, 900.f), FVector2f(1600.f, 1000.f), FVector2f(1600.f, 1200.f), FVector2f(1600.f, 1800.f), FVector2f(2133.f, 900.f), FVector2f(3200.f, 900.f) })
+	{
+		// The title's type stands on the screen, and the car has room beside or under it.
+		const FGlpTitle Title(Canvas);
+		const FVector2f Corner = Title.Corner(), Middle = Title.Middle();
+		Check(Corner.X >= 0.f && Corner.Y >= 0.f && Corner.X + FGlpTitle::Width <= Canvas.X && Corner.Y + FGlpTitle::Height <= Canvas.Y, TEXT("the title's type stands on the screen"));
+		Check(Title.bNarrow ? Canvas.Y * 0.5f * (1.f - Middle.Y) > Corner.Y + FGlpTitle::Height : Canvas.X * 0.5f * (1.f + Middle.X - Title.Reach()) >= Corner.X + FGlpTitle::Width - 1.f, TEXT("the title's car stands clear of the type"));
+		Check(Middle.X + Title.Reach() <= 1.f && Title.Reach() > 0.4f, TEXT("the title's car is in the picture"));
+	}
 
 	// The weather's line: the core's names, nothing on a clear day or for a number it does not know.
 	Check(FCString::Strcmp(WeatherLabel(GLP_WEATHER_OVERCAST), TEXT("OVERCAST")) == 0 && FCString::Strcmp(WeatherLabel(GLP_WEATHER_WET), TEXT("WET ROAD")) == 0
@@ -334,6 +343,118 @@ AGlpGame* AGlpHud::Game()
 	return GameActor.Get();
 }
 
+namespace
+{
+	/** The Esc menu. */
+	void DrawMenu(const FGlpPainter& P, AGlpGame& G)
+	{
+		using EAlign = FGlpPainter::EAlign;
+		const FGlpMenu& Menu = G.Menu();
+		const FVector2D Size = P.Size();
+		const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f);
+		const FLinearColor Grey = FGlpPainter::Srgb(0.72f, 0.75f, 0.8f);
+		const FLinearColor Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f);
+		if (!Menu.bAside)
+		{
+			P.Rect(0.f, 0.f, Size.X, Size.Y, FGlpPainter::Srgb(0.f, 0.f, 0.f, 0.45f));
+		}
+		const FVector2f Corner = Menu.Origin(FVector2f(static_cast<float>(Size.X), static_cast<float>(Size.Y)));
+		const float Height = Menu.Height();
+		P.Rect(Corner.X, Corner.Y, FGlpMenu::Width, Height, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, Menu.bAside ? 0.86f : 0.95f));
+		P.Text(Menu.bAside ? TEXT("GRUDGELAP") : TEXT("PAUSED"), Corner.X, Corner.Y + 62.f, EAlign::Centre, FGlpMenu::Width, 40.f, White);
+		for (int32 i = 0; i < Menu.Lines.Num(); i++)
+		{
+			const float Top = Corner.Y + FGlpMenu::LineTop + i * FGlpMenu::LinePitch;
+			const bool bCurrent = i == Menu.Cursor;
+			if (bCurrent)
+			{
+				P.Rect(Corner.X + FGlpMenu::Margin, Top, FGlpMenu::Width - 2.f * FGlpMenu::Margin, FGlpMenu::LineHeight, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.16f));
+			}
+			P.Text(Menu.Lines[i].Text, Corner.X + FGlpMenu::Margin + 20.f, Top + FGlpMenu::LineHeight * 0.5f + 9.f, EAlign::Left, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f, 24.f, bCurrent ? Gold : Grey);
+		}
+		const float Under = Corner.Y + FGlpMenu::LineTop + Menu.Lines.Num() * FGlpMenu::LinePitch;
+		P.Text(Menu.Note, Corner.X + 20.f, Under + 30.f, EAlign::Centre, FGlpMenu::Width - 40.f, 15.f, Menu.bNoteWarns ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+		P.Text(TEXT("up / down: choose     ENTER, A or a click: take it     left / right: change"), Corner.X, Under + 62.f, EAlign::Centre, FGlpMenu::Width, 14.f, Grey);
+		P.Text(TEXT("ESC, SPACE or B: back to the game"), Corner.X, Under + 84.f, EAlign::Centre, FGlpMenu::Width, 14.f, Grey);
+	}
+
+	/** The title (0.93): the type in a column with the picture running on under it, one thing to do in gold, and the car beside it. */
+	void DrawTitle(const FGlpPainter& P, AGlpGame& G, double Flash, int32 Pictures)
+	{
+		using EAlign = FGlpPainter::EAlign;
+		const FVector2D Size = P.Size();
+		const FGlpTitle Title{ FVector2f(Size) };
+		const glp_state& S = G.State();
+		const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f);
+		const FLinearColor Grey = FGlpPainter::Srgb(0.80f, 0.83f, 0.88f);
+		const FLinearColor Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f);
+		const FLinearColor Blue = FGlpPainter::Srgb(0.6f, 0.9f, 1.f);
+		if (const float Dark = G.StageDip(); Dark > 0.003f)
+		{
+			P.Rect(0.f, 0.f, Size.X, Size.Y, FLinearColor(0.f, 0.f, 0.f, Dark));
+		}
+		auto Under = [&Title](float Along) { return FLinearColor(0.f, 0.f, 0.f, 0.62f * (1.f - FMath::SmoothStep(Title.bNarrow ? 0.68f : 0.35f, 1.f, Along))); };
+		if (Title.bNarrow)
+		{
+			P.Shade(0.f, 0.f, Size.X, Title.Shade(), 1, 32, [&Under](float, float Down) { return Under(Down); });
+		}
+		else
+		{
+			P.Shade(0.f, 0.f, Title.Shade(), Size.Y, 32, 1, [&Under](float Across, float) { return Under(Across); });
+		}
+		const float X = Title.Corner().X, Y = Title.Corner().Y;
+		constexpr float W = FGlpTitle::Width;
+		auto Line = [&P, X, Y](const FString& Text, float Down, float FontSize, const FLinearColor& Colour, float Right = 0.f) { P.Text(Text, X + Right, Y + Down, EAlign::Left, -1.f, FontSize, Colour, true); };
+		Line(TEXT("GRUDGELAP"), 60.f, 74.f, White, -4.f);
+		P.Rect(X, Y + 80.f, 92.f, 4.f, Gold);
+		Line(FString::Printf(TEXT("<   %s   >"), *G.CarName()), 130.f, 30.f, White);
+		int32 Number = 0, Count = 0;
+		G.Place(G.DrivenCar(), Number, Count);
+		Line(G.TitleFacts(), 156.f, 16.f, Grey);
+		Line(FString::Printf(TEXT("left / right: car %d of %d     down: showroom and paints"), Number, Count), 180.f, 15.f, Grey);
+		// The gearbox: what the chosen one asks of the player stands under the three.
+		const TCHAR* Labels[] = { TEXT("1  AUTOMATIC"), TEXT("2  STICK"), TEXT("3  STICK + CLUTCH") };
+		const TCHAR* Asks[] = { TEXT("the car changes gear by itself"), TEXT("you shift, the clutch is worked for you"), TEXT("you work the clutch as well, and can stall") };
+		for (int32 i = 0; i < 3; i++)
+		{
+			const float Box = (W - 16.f) / 3.f, Left = X + i * (Box + 8.f);
+			const bool bChosen = G.Gearbox() == i;
+			P.Rect(Left, Y + 204.f, Box, 42.f, bChosen ? FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.22f) : FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.07f));
+			P.Text(Labels[i], Left, Y + 232.f, EAlign::Centre, Box, 18.f, bChosen ? Gold : Grey);
+		}
+		Line(Asks[FMath::Clamp(G.Gearbox(), 0, 2)], 270.f, 15.f, Grey);
+		const float Pulse = 0.72f + 0.28f * static_cast<float>(FMath::Sin(Flash * 4.0));
+		Line(TEXT("PRESS ENTER OR A TO START"), 328.f, 37.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Pulse));
+		Line(S.grudge_match ? FString::Printf(TEXT("grudge match: the ghost of your best lap, %s, is waiting"), *LapTime(S.best_lap_time)) : FString(TEXT("finish a lap and its ghost will race you next time")), 358.f, 17.f, Blue);
+		// The keys, two to a line, each under the one before it.
+		struct FKey { const TCHAR* Key; FString Does; };
+		const FKey Keys[] = { { TEXT("ESC"), TEXT("menu") }, { TEXT("C"), FString::Printf(TEXT("camera: %s"), G.ViewName()) }, { TEXT("H"), FString::Printf(TEXT("weather: %s"), G.WeatherName()) },
+			{ TEXT("L"), FString::Printf(TEXT("light: %s"), G.LightName()) }, { TEXT("U"), FString::Printf(TEXT("units: %s"), G.UsesKmh() ? TEXT("KM/H") : TEXT("MPH")) }, { TEXT("F11"), TEXT("full screen") },
+			{ TEXT("M"), TEXT("replay music folder") }, { TEXT("F6"), TEXT("frame rate") } };
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Keys); i++)
+		{
+			const float Right = (i % 2) * W * 0.5f, Down = 402.f + (i / 2) * 24.f;
+			Line(Keys[i].Key, Down, 15.f, White, Right);
+			Line(Keys[i].Does, Down, 15.f, Grey, Right + 44.f);
+		}
+		Line(TEXT("pad: stick steers   RT gas   LT brake   RB / LB shift (here: gearbox)   X clutch   A start   Y camera"), 502.f, 13.f, Grey);
+		// This copy's version and what its updater has to say (0.78). Nothing is looked for until the player asks.
+		const FString Notice = G.UpdateNotice();
+		Line(FString::Printf(TEXT("v%s   %s"), *G.Version(), Notice.IsEmpty() ? TEXT("F10 or the menu: check for updates") : *Notice), 530.f, 14.f,
+			Notice.IsEmpty() ? Grey : G.UpdatePhase() == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : Blue);
+		// The engine's and NVIDIA's credits, as their licences ask of a product's splash or credits (0.76; THIRD_PARTY.md).
+		Line(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), 554.f, 13.f, FGlpPainter::Srgb(0.66f, 0.69f, 0.74f));
+		if (!G.PictureNotice().IsEmpty())
+		{
+			Line(G.PictureNotice(), 582.f, 14.f, Blue);
+		}
+		if (G.ShowsFrameRate() && Pictures > 0)
+		{
+			P.Text(FString::Printf(TEXT("%d FPS"), Pictures), Size.X - 320.f, 40.f, EAlign::Right, 300.f, 16.f, FGlpPainter::Srgb(0.75f, 0.85f, 1.f), true);
+		}
+	}
+}
+
 void AGlpHud::DrawHUD()
 {
 	Super::DrawHUD();
@@ -356,6 +477,19 @@ void AGlpHud::DrawHUD()
 	{
 		// The showroom has the screen (0.79): the title, the readouts and the menu it was opened from wait behind it undrawn.
 		DrawShowroom(P, *G);
+		return;
+	}
+	if (G->State().phase == GLP_PHASE_SELECT_TRANSMISSION && !G->Attract())
+	{
+		// The title has the screen to itself (0.93): no clock, no score and no dials before there is a drive.
+		if (G->Menu().bOpen)
+		{
+			DrawMenu(P, *G);
+		}
+		else
+		{
+			DrawTitle(P, *G, GetWorld()->GetRealTimeSeconds(), FrameRate.Shown());
+		}
 		return;
 	}
 	const FVector2D Size = P.Size();
@@ -539,59 +673,7 @@ void AGlpHud::DrawHUD()
 	// The Esc menu stands in the same place as the title's and the game-over panel: they wait behind it undrawn (their
 	// type showed through the menu's panel).
 	const bool bMenu = G->Menu().bOpen;
-	if (S.phase == GLP_PHASE_SELECT_TRANSMISSION && !G->Attract() && !bMenu)
-	{
-		// The title on a dark panel, readable over the cockpit behind it, with one thing to do: press Enter.
-		const FLinearColor Grey = FGlpPainter::Srgb(0.72f, 0.75f, 0.8f);
-		const FLinearColor Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f);
-		auto Centred = [&](const FString& Text, float Y, float FontSize, const FLinearColor& Colour) { P.Text(Text, 0.f, Y, EAlign::Centre, Size.X, FontSize, Colour); };
-		const float PanelY = Size.Y * 0.22f;
-		// A line longer when it says how the picture was set for this card (the first start alone).
-		P.Rect(Size.X * 0.5f - 440.f, PanelY, 880.f, G->PictureNotice().IsEmpty() ? 474.f : 502.f, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, 0.8f));
-		const float Y = PanelY + 70.f;
-		Centred(TEXT("GRUDGELAP"), Y, 58.f, White);
-		Centred(FString::Printf(TEXT("<   %s   >"), *G->CarName()), Y + 62.f, 28.f, White);
-		// The car's figures and the way to the others, as the Godot version's title (0.79: the figures, the car's place in
-		// the line-up and the showroom came over; until 0.78 the line read "left / right or the stick: car").
-		int32 Number = 0, Count = 0;
-		G->Place(G->DrivenCar(), Number, Count);
-		Centred(FString::Printf(TEXT("%s     left / right: car %d of %d     down: showroom and paints"), *G->TitleFacts(), Number, Count), Y + 90.f, 15.f, Grey);
-		const TCHAR* Labels[] = { TEXT("1  AUTOMATIC"), TEXT("2  STICK"), TEXT("3  STICK + CLUTCH") };
-		for (int32 i = 0; i < 3; i++)
-		{
-			const bool bChosen = G->Gearbox() == i;
-			const float X = Size.X * 0.5f - 420.f + i * 280.f;
-			if (bChosen)
-			{
-				P.Rect(X + 10.f, Y + 112.f, 260.f, 46.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.16f));
-			}
-			P.Text(Labels[i], X, Y + 144.f, EAlign::Centre, 280.f, 22.f, bChosen ? Gold : Grey);
-		}
-		Centred(TEXT("STICK: you shift, the clutch is worked for you     STICK + CLUTCH: you can stall"), Y + 186.f, 15.f, Grey);
-		Centred(TEXT("pad: stick steers   RT gas   LT brake   RB / LB shift (here: gearbox)   X clutch   A start   B skip   Y camera"), Y + 212.f, 14.f, Grey);
-		const float Pulse = 0.7f + 0.3f * FMath::Sin(Flash * 4.f);
-		Centred(TEXT("PRESS ENTER OR A TO START"), Y + 258.f, 38.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Pulse));
-		Centred(S.grudge_match ? FString::Printf(TEXT("grudge match: the ghost of your best lap, %s, is waiting"), *LapTime(S.best_lap_time)) : FString(TEXT("finish a lap and its ghost will race you next time")),
-			Y + 312.f, 18.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
-		Centred(FString::Printf(TEXT("ESC menu   C camera: %s   U units   H weather: %s   L light: %s   M replay music folder   F11 full screen"), G->ViewName(), G->WeatherName(), G->LightName()), Y + 346.f, 15.f, Grey);
-		// This copy's version and what its updater has to say (0.78). Nothing is looked for until the player asks.
-		const FString Notice = G->UpdateNotice();
-		if (Notice.IsEmpty())
-		{
-			Centred(FString::Printf(TEXT("v%s   F6 frame rate   F10 or the menu: check for updates"), *G->Version()), Y + 370.f, 15.f, Grey);
-		}
-		else
-		{
-			Centred(FString::Printf(TEXT("v%s   %s"), *G->Version(), *Notice), Y + 370.f, 15.f, G->UpdatePhase() == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
-		}
-		if (!G->PictureNotice().IsEmpty())
-		{
-			Centred(G->PictureNotice(), Y + 416.f, 14.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
-		}
-		// The engine's and NVIDIA's credits, as their licences ask of a product's splash or credits (0.76; THIRD_PARTY.md).
-		Centred(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), Y + 394.f, 13.f, FGlpPainter::Srgb(0.55f, 0.58f, 0.62f));
-	}
-	else if (S.phase == GLP_PHASE_FINISHED && !bMenu)
+	if (S.phase == GLP_PHASE_FINISHED && !bMenu)
 	{
 		// The end of the credit (Hud.DrawFinished): the score, the entry of the initials when it made the table, and the table.
 		const FLinearColor Grey = FGlpPainter::Srgb(0.72f, 0.75f, 0.8f);
@@ -666,28 +748,8 @@ void AGlpHud::DrawHUD()
 	}
 
 	// ---- the Esc menu, over everything (0.78; Hud.DrawMenu's measures) -------------------------------------
-	if (const FGlpMenu& Menu = G->Menu(); Menu.bOpen)
+	if (G->Menu().bOpen)
 	{
-		const FLinearColor Grey = FGlpPainter::Srgb(0.72f, 0.75f, 0.8f);
-		const FLinearColor Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f);
-		P.Rect(0.f, 0.f, Size.X, Size.Y, FGlpPainter::Srgb(0.f, 0.f, 0.f, 0.45f));
-		const FVector2f Corner = Menu.Origin(FVector2f(static_cast<float>(Size.X), static_cast<float>(Size.Y)));
-		const float Height = Menu.Height();
-		P.Rect(Corner.X, Corner.Y, FGlpMenu::Width, Height, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, 0.95f));
-		P.Text(S.phase == GLP_PHASE_SELECT_TRANSMISSION ? TEXT("GRUDGELAP") : TEXT("PAUSED"), Corner.X, Corner.Y + 62.f, EAlign::Centre, FGlpMenu::Width, 40.f, White);
-		for (int32 i = 0; i < Menu.Lines.Num(); i++)
-		{
-			const float Top = Corner.Y + FGlpMenu::LineTop + i * FGlpMenu::LinePitch;
-			const bool bCurrent = i == Menu.Cursor;
-			if (bCurrent)
-			{
-				P.Rect(Corner.X + FGlpMenu::Margin, Top, FGlpMenu::Width - 2.f * FGlpMenu::Margin, FGlpMenu::LineHeight, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.16f));
-			}
-			P.Text(Menu.Lines[i].Text, Corner.X + FGlpMenu::Margin + 20.f, Top + FGlpMenu::LineHeight * 0.5f + 9.f, EAlign::Left, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f, 24.f, bCurrent ? Gold : Grey);
-		}
-		const float Under = Corner.Y + FGlpMenu::LineTop + Menu.Lines.Num() * FGlpMenu::LinePitch;
-		P.Text(Menu.Note, Corner.X + 20.f, Under + 30.f, EAlign::Centre, FGlpMenu::Width - 40.f, 15.f, Menu.bNoteWarns ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
-		P.Text(TEXT("up / down: choose     ENTER, A or a click: take it     left / right: change"), Corner.X, Under + 62.f, EAlign::Centre, FGlpMenu::Width, 14.f, Grey);
-		P.Text(TEXT("ESC, SPACE or B: back to the game"), Corner.X, Under + 84.f, EAlign::Centre, FGlpMenu::Width, 14.f, Grey);
+		DrawMenu(P, *G);
 	}
 }

@@ -68,6 +68,21 @@ namespace GlpSpace
 		return FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Tan(FMath::DegreesToRadians(VerticalDegrees) * 0.5f) * 16.f / 9.f));
 	}
 
+	/**
+	 * How much further both ways the picture reaches in a window narrower than 16:9 (0.93), a factor on the tangent of half its angle: what such a window lacks across is made up by half, and by as much
+	 * upwards and down. Held to its upright angle alone, a window as high as it is wide showed little more than the steering wheel from the seat.
+	 */
+	inline float NarrowLens(float Width, float Height)
+	{
+		return Width > 0.f && Height > 0.f ? FMath::Clamp(FMath::Sqrt(Height * 16.f / (Width * 9.f)), 1.f, 1.5f) : 1.f;
+	}
+
+	/** An angle opened by a factor on the tangent of its half. */
+	inline float Opened(float Degrees, float Factor)
+	{
+		return FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Tan(FMath::DegreesToRadians(Degrees) * 0.5f) * Factor));
+	}
+
 	constexpr float MphPerMps = 2.2369363f;
 	constexpr float KmhPerMps = 3.6f;
 }

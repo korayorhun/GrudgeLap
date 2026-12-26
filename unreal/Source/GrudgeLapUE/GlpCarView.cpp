@@ -425,10 +425,10 @@ void FGlpCarView::ApplyTail()
 	}
 	for (const TWeakObjectPtr<ULocalLightComponent>& Pool : TailPools)
 	{
-		// The tail lamps' red on the road behind, both lamps' together: four times as much braking. (At 10 cd, the first value, the road came out a saturated red, at 1.8 a red spot.)
+		// The tail lamps' red on the road behind: four times as much braking. (At 5 cd a lamp, the first value, the road came out a saturated red, at 0.9 a red spot.)
 		if (ULocalLightComponent* Light = Pool.Get())
 		{
-			Light->SetIntensity(bBraking ? 3.6f : 0.8f);
+			Light->SetIntensity(bBraking ? 4.f * TailPoolCandela : TailPoolCandela);
 		}
 	}
 }
@@ -562,27 +562,32 @@ void FGlpCarView::BuildLamps(const FGlpLampAssets& Assets, bool bPlayer, const F
 				Beams.Add(Beam);
 			}
 		}
-		// The tail lamps' red on the road behind (0.92): one flat light as wide as the tail, a foot inside it, looking straight back as a lamp's lens
-		// does: its light comes up from nothing under the car's tail, is brightest just behind the bumper and thins out over the next metres, as a photograph has it (tipped down it began at an edge;
+		// The tail lamps' red on the road behind (0.92): flat lights a foot inside the tail, looking straight back as a lamp's lens
+		// does: their light comes up from nothing under the car's tail, is brightest just behind the bumper and thins out over the next metres, as a photograph has it (tipped down it began at an edge;
 		// at the bumper or tipped up it was a red patch by itself, away from the car). A spot at each lamp drew two red discs a metre behind the car whatever its cone,
-		// and an omni light lit the cabin red through the rear window.
-		URectLightComponent* Pool = NewObject<URectLightComponent>(Root);
-		Pool->SetMobility(EComponentMobility::Movable);
-		Pool->SetupAttachment(Frame);
-		Pool->SetRelativeTransform(FTransform(FRotator(0.f, 90.f, 0.f), FVector(0.5 * (LampRest[2].X + LampRest[3].X), Body.Max.Y - 32.0, 0.5 * (LampRest[2].Z + LampRest[3].Z))));
-		Pool->SetIntensityUnits(ELightUnits::Candelas);
-		Pool->SetIntensity(0.8f);
-		Pool->SetLightColor(FLinearColor::FromSRGBColor(FColor(255, 20, 10)));
-		Pool->SetSourceWidth(static_cast<float>(FMath::Clamp(FMath::Abs(LampRest[3].X - LampRest[2].X) + 20.0, 100.0, 170.0)));
-		Pool->SetSourceHeight(25.f);
-		Pool->SetBarnDoorAngle(88.f);
-		Pool->SetBarnDoorLength(1.f);
-		Pool->SetAttenuationRadius(700.f);
-		Pool->SetCastShadows(false);
-		Pool->SetVolumetricScatteringIntensity(0.5f);
-		Pool->bAllowMegaLights = true;
-		Pool->RegisterComponent();
-		TailPools.Add(Pool);
+		// and an omni light lit the cabin red through the rear window. One for each lamp (0.93): a single one as wide as the tail lay on a wet road as a red sheet.
+		for (int32 i = 2; i < 4; i++)
+		{
+			URectLightComponent* Pool = NewObject<URectLightComponent>(Root);
+			Pool->SetMobility(EComponentMobility::Movable);
+			Pool->SetupAttachment(Frame);
+			Pool->SetRelativeTransform(FTransform(FRotator(0.f, 90.f, 0.f), FVector(LampRest[i].X, Body.Max.Y - 32.0, LampRest[i].Z)));
+			Pool->SetIntensityUnits(ELightUnits::Candelas);
+			Pool->SetIntensity(TailPoolCandela);
+			Pool->SetLightColor(FLinearColor::FromSRGBColor(FColor(255, 20, 10)));
+			Pool->SetSourceWidth(45.f);
+			Pool->SetSourceHeight(14.f);
+			Pool->SetBarnDoorAngle(88.f);
+			Pool->SetBarnDoorLength(1.f);
+			Pool->SetAttenuationRadius(700.f);
+			Pool->SetCastShadows(false);
+			Pool->SetSpecularScale(0.5f);
+			Pool->SetLightingChannels(false, false, true);   // the ground's own channel (AGlpGame::BeginPlay): from inside the tail it lit the bumper like a light bar (0.93)
+			Pool->SetVolumetricScatteringIntensity(0.5f);
+			Pool->bAllowMegaLights = true;
+			Pool->RegisterComponent();
+			TailPools.Add(Pool);
+		}
 	}
 	else
 	{

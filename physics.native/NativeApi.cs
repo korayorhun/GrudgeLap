@@ -22,7 +22,7 @@ internal sealed class NativeSession(RaceSession session, int car)
 /// </summary>
 internal static class NativeApi
 {
-    public const int AbiVersion = 11;
+    public const int AbiVersion = 12;
     public const int TrafficFlag = 1;
     public const int SpeedRouteFlag = 2;
     /// <summary>With <see cref="TrafficFlag"/>: one of the drones is a truck and one a school bus (ABI 11), for a host that has models for them.</summary>
@@ -147,6 +147,7 @@ internal static class NativeApi
         var options = ((flags & TrafficFlag) != 0 ? RaceOptions.Medium : RaceOptions.MediumNoTraffic) with { Weather = weather, HeavyTraffic = (flags & HeavyTrafficFlag) != 0 };
         var native = new NativeSession(new RaceSession(OriginalInspiredTrack.Build(), Spec(car), options), car);
         native.Driver.PreferStunt = (flags & SpeedRouteFlag) == 0;
+        native.Session.Car.Puddles = RoadWater.Road;
         return native;
     }
 
@@ -160,7 +161,13 @@ internal static class NativeApi
 
     public static NativeInputs ScriptedInputs(NativeSession native) => ToNative(native.Driver.Next(native.Session));
 
-    public static void Step(NativeSession native, in NativeInputs inputs, float dt) => native.Session.Step(FromNative(inputs), dt);
+    /// <summary>One step of the credit, in the prairie's wind (ABI 12; <see cref="PrairieWind"/>) and through the water that stands on the road
+    /// (<see cref="RoadWater"/>).</summary>
+    public static void Step(NativeSession native, in NativeInputs inputs, float dt)
+    {
+        native.Session.Car.Wind = PrairieWind.At(native.Session.Elapsed);
+        native.Session.Step(FromNative(inputs), dt);
+    }
 
     /// <summary>
     /// The pedals a driver on keys actually holds (ABI 9): a key is all or nothing, so the Godot host eased a key's
@@ -259,7 +266,10 @@ internal static class NativeApi
             state.WheelSurface[i] = wheel.InContact ? (int)wheel.Surface : (int)SurfaceType.None;
             state.WheelSlipAngle[i] = wheel.SlipAngle;
             state.WheelSlipRatio[i] = wheel.SlipRatio;
+            state.WheelWater[i] = wheel.InContact ? wheel.WaterDepth : 0f;
+            state.WheelAfloat[i] = wheel.InContact ? wheel.Aquaplaning : 0f;
         }
+        Write(state.Wind, car.Wind);
         return state;
     }
 

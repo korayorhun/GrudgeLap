@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_lib import *  # noqa: E402,F403
 from cabin_old import Old, flat_map, outer, parts_by, pick, said, smooth_box, thin, two_sided  # noqa: E402
+from cabin_tuck import tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("estate")
@@ -409,4 +410,16 @@ said(old, 60)
 if "slice" in sys.argv:
     car.slice(x=-0.39, name="new_dial", low=(-0.05, -0.1), high=(0.60, 0.72))
     car.slice(x=0.0, name="new_mid", low=(-0.15, -0.1), high=(0.60, 0.75))
+# The rear bench's lower edge hung out of the body's floor, which rises there, and showed in the rear wheel arches: it goes up to the floor.
+for i, g in enumerate(car.nodes["Cabin_Seats"]["geo"]):
+    P = g.P.copy()
+    for k in np.flatnonzero((np.abs(P[:, 0]) < 0.62) & (P[:, 1] > -1.26) & (P[:, 1] < -1.10) & (P[:, 2] < -0.17)):
+        floor = car.shell.ray((P[k, 0], P[k, 1], -0.90), (0, 0, 1), "body", True)
+        if floor and 0 < floor[1][2] + 0.003 - P[k, 2] < 0.08:
+            P[k, 2] = floor[1][2] + 0.003
+    car.nodes["Cabin_Seats"]["geo"][i] = g.like(P=P)
+# What came through the paint, place by place: the doors' new frames are not in the shell, so elsewhere tuck() would take the open window for the outside.
+both = lambda x0, y0, z0, x1, y1, z1: [((-x1, y0, z0), (-x0, y1, z1)), ((x0, y0, z0), (x1, y1, z1))]
+tuck(car, nodes="Cabin_Seats", only=both(0.46, -1.24, -0.32, 0.62, -1.08, -0.17))                       # the rear bench's ends in the wheel arches
+tuck(car, nodes="Cabin_Door", leave=("C_Rubber", "C_Thread", "C_Frame"), only=both(0.66, 0.385, 0.225, 0.70, 0.520, 0.310))                                       # joint()'s sheets at the windows' front corner
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, to=car.work + "/trial" if "trial" in sys.argv else None)

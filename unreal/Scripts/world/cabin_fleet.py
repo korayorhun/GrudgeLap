@@ -596,6 +596,8 @@ def roof():
     car.add("Cabin_Seats", take(561, 621, mat="C_Seat", k=1), 0.05)
     car.add("Cabin_Roof", take(554, 606, mat="C_Lining", k=2, angle=50, shift=4), 0.03)
     car.add("Cabin_Roof", take(592, 596, mat="C_Visor", k=3) + keys(282))
+    # The lamp over the rear seats, in its opening in the lining: without it the roof's bare paint showed there.
+    car.add("Cabin_Roof", take(*old.find(node="mesh_Body_mat_inside_gauges_0", low=(-0.16, -1.47, 0.68), high=(0.16, -1.34, 0.73)), mat="C_Visor", k=1), 0.02)
     car.add("Cabin_Roof", take(555, 622, 623, mat="C_Visor", k=2), 0.02)
     car.add("Cabin_Roof", take(347, 348, 393, 394, mat="C_Satin", k=1))
     car.add("Cabin_Roof", take(538, 632, mat="C_Small", k=2) + take(342, 343, 400, mat="C_Satin", k=1))

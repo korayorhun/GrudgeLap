@@ -73,7 +73,7 @@ def dress(mat, row, tint, rough, metal, extras, mode="full", layer="Color"):
     link(back.outputs[0], front.inputs[2])
     link(front.outputs[0], out.inputs[0])
     uv, scale = new("ShaderNodeUVMap"), new("ShaderNodeMapping")
-    scale.inputs["Scale"].default_value = (1 / row.get("metres", 1.0),) * 2 + (1,)
+    scale.inputs["Scale"].default_value = (1 / (row.get("metres", 1.0) * extras.get("size", 1.0)),) * 2 + (1,)
     link(uv.outputs[0], scale.inputs[0])
     colour = new("ShaderNodeVertexColor")
     colour.layer_name = layer

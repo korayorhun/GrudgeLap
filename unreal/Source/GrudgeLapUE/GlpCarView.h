@@ -258,7 +258,8 @@ private:
 	void ApplyTail();
 	TArray<TWeakObjectPtr<USpotLightComponent>> Beams;      // the player's two, or a drone's one
 	float BeamsAimed = 0.f;                                 // AimBeams' last
-	TArray<TWeakObjectPtr<ULocalLightComponent>> TailPools;  // the player's red on the road behind: one light as wide as the tail
+	TArray<TWeakObjectPtr<ULocalLightComponent>> TailPools;  // the player's red on the road behind, a light for each lamp
+	static constexpr float TailPoolCandela = 0.45f;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> HeadGlows;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> TailGlows;
 	FGlpLampState Lamps;

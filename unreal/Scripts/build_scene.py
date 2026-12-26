@@ -708,7 +708,10 @@ float P = pow(1.0 - r, 3.0);
 // a million the train's headlamp, which shares the facing and stays as it is.
 float cap = Kind < 1.5 || Colour.a > 100000.0 ? 0.0 : Colour.a > 3000.0 ? 8.0 : 3.0;
 // Near by the lens itself shines (FGlpCarView::ApplyTail) and the card fades: over a ring lamp's empty middle it hung as a red ball.
-float L = (cap > 0.0 ? min(A, cap) * P * smoothstep(800.0, 2500.0, d) : min(A * P, 4000.0)) / max(Exposure, 1e-8);
+// A headlamp's card within ten metres: at four thousand times white a car's face had two balls of cotton wool in it. A small core burns white, the lens round it shows through a halo (0.93).
+float close = Kind > 0.5 && Kind < 1.5 ? 1.0 - smoothstep(900.0, 1800.0, d) : 0.0;
+float core = min(A, 14.0) * pow(1.0 - r, 12.0) + min(A, 0.7) * pow(1.0 - r, 2.5);
+float L = (cap > 0.0 ? min(A, cap) * P * smoothstep(800.0, 2500.0, d) : lerp(min(A * P, 4000.0), core, close)) / max(Exposure, 1e-8);
 return Colour.rgb * L;"""
 
 RETRO_HLSL = """// Retroreflection (0.77): the light of the player's two low beams (MPC_Night) sent back towards them, seen from the eye
@@ -874,6 +877,7 @@ struct FGlpGlass
     float4 Wiper;
     float4 Blade[2];
     float4 Rests;     // the angles the two blades rest at; whether each is painted here (0: the car's model has a real one)
+    float4 Shapes;    // how far from their pivots the two blades begin (0: a fifth of the reach); how far their lines pass the pivots, ahead of them on the way up
     float Lines;      // the finished picture's lines to a metre up the pane, at this pixel
     float Hash12(float2 p)
     {
@@ -914,16 +918,27 @@ struct FGlpGlass
     }
     // The wipers (0.90: each car's own, GlpWindscreen::Blades), the driver's first: the pivot's place on the pane, a little
     // under the glass's lower edge, how far it reaches (below nothing: it rests to the left, and its angles are counted from there) and the angle it
-    // sweeps up to. Parked, a painted blade lies along the foot of the glass pointing right (0.10 rad). The blade itself is the outer four fifths of the reach.
+    // sweeps up to. Parked, a painted blade lies along the foot of the glass pointing right (0.10 rad). The blade itself is the outer four fifths of the reach,
+    // or begins where the car's own does.
     float2 Pivot(int k) { return Blade[k].xy; }
     float Reach(int k) { return abs(Blade[k].z); }
-    float Inner(int k) { return abs(Blade[k].z) * 0.19; }
+    float Inner(int k) { float r = k == 0 ? Shapes.x : Shapes.y; return r > 0.0 ? r : abs(Blade[k].z) * 0.19; }
     float Rest(int k) { return k == 0 ? Rests.x : Rests.y; }
     // How far along its sweep a blade is now, 0 to 1: parked, or up and back with the eased motion of a crank.
     float Swept() { return Weather.w < 0.5 || Wiper.x >= Wiper.y ? 0.0 : 0.5 - 0.5 * cos(6.28318531 * Wiper.x / Wiper.y); }
     float BladeAngle(int k) { return lerp(Rest(k), Blade[k].w, Swept()); }
     // Its speed there, radians a second.
     float BladeRate(int k) { return Weather.w < 0.5 || Wiper.x >= Wiper.y ? 0.0 : (Blade[k].w - Rest(k)) * 3.14159265 * abs(sin(6.28318531 * Wiper.x / Wiper.y)) / Wiper.y; }
+    // The share of the sweep at which blade k passes the point g of the windscreen, 0 at rest to 1 at the turn; below nothing where it never does
+    // (GlpWindscreen::FBlade::Passes reckons the same).
+    float Passes(int k, float2 g)
+    {
+        float2 d = g - Pivot(k);
+        float r = length(d);
+        if (r < Inner(k) || r > Reach(k)) return -1.0;
+        float a = atan2(d.y, Blade[k].z < 0.0 ? -d.x : d.x) - asin(clamp((k == 0 ? Shapes.z : Shapes.w) / max(r, 1.0e-4), -1.0, 1.0));
+        return a < Rest(k) || a > Blade[k].w ? -1.0 : (a - Rest(k)) / (Blade[k].w - Rest(k));
+    }
     // Seconds since a blade last passed the point g of the windscreen, or a long time for a point no blade reaches.
     float SinceWipe(float2 g)
     {
@@ -931,12 +946,9 @@ struct FGlpGlass
         float best = 1.0e4;
         for (int k = 0; k < 2; k++)
         {
-            float2 d = g - Pivot(k);
-            float r = length(d);
-            float a = atan2(d.y, Blade[k].z < 0.0 ? -d.x : d.x);
-            if (r < Inner(k) || r > Reach(k) || a < Rest(k) || a > Blade[k].w) continue;
-            // Where on the sweep the blade passes this angle, going up and coming back.
-            float f = (a - Rest(k)) / (Blade[k].w - Rest(k));
+            float f = Passes(k, g);
+            if (f < 0.0) continue;
+            // When the blade is there, going up and coming back.
             float up = acos(1.0 - 2.0 * f) / 3.14159265 * 0.5 * Wiper.y;
             float down = Wiper.y - up;
             float s = Wiper.x >= down ? Wiper.x - down : Wiper.x >= up ? Wiper.x - up : Wiper.x + Wiper.z - down;
@@ -944,20 +956,24 @@ struct FGlpGlass
         }
         return best;
     }
-    // One long part of wiper k at the place q of the plane it stands in: from r0 to r1 along it, w0 to w1 to either side of
-    // its line, as a shutter open for a 120th of a second sees it on its way (the pass comes after the engine's motion
-    // blur). x its cover, y the place across it, -1 its lower side, 1 its upper.
-    float2 Part(int k, float2 q, float r0, float r1, float w0, float w1, float fine)
+    // How far along blade k as it stands now the point g lies, from its pivot.
+    float Along(int k, float2 g) { return dot(g - Pivot(k), float2(cos(BladeAngle(k)), sin(BladeAngle(k)))); }
+    // One long piece of wiper k at the place q of the plane it stands in: from r0 to r1 along it with round ends, w0 to w1 to either side of its line, which passes the pivot by
+    // `past`, as a shutter open for a 120th of a second sees it on its way (the pass comes after the engine's motion blur), but never blurred wider than it is, so that its middle
+    // stays solid: half see-through it looked like a ghost. x its cover, y the place across it, -1 its lower side, 1 its upper.
+    float2 Part(int k, float2 q, float r0, float r1, float w0, float w1, float past, float fine)
     {
         float angle = BladeAngle(k);
         float2 along = float2(cos(angle), sin(angle));
         float2 d = q - Pivot(k);
         float run = dot(d, along);
-        float off = d.y * along.x - d.x * along.y;
+        run = run > 0.0 ? length(d) : run;     // on its way it ends along a circle round the pivot
+        float off = d.y * along.x - d.x * along.y - past;
         float w = lerp(w0, w1, saturate((run - r0) / (r1 - r0)));
-        float b = max(BladeRate(k) * abs(run) / 240.0, fine);
-        float cover = min(1.0, w / b) * saturate((w + b - abs(off)) / (2.0 * min(w, b)));
-        cover *= saturate((run - r0) / fine + 0.5) * saturate((r1 - run) / fine + 0.5);
+        float short_ = 1.0 - saturate(min(run - r0, r1 - run) / w);
+        w *= sqrt(1.0 - short_ * short_);
+        float b = max(min(BladeRate(k) * abs(run) / 240.0, 0.9 * w), fine);
+        float cover = min(1.0, w / b) * saturate((w + b - abs(off)) / max(2.0 * min(w, b), 1.0e-6));
         return float2(cover, clamp(off / (w + b), -1.0, 1.0));
     }
     // One layer of drops on cells `cell` metres across: xy the pixel's place in the drop it lies in (from the drop's
@@ -1008,6 +1024,7 @@ G.Wiper = Wiper;
 G.Blade[0] = BladeLeft;
 G.Blade[1] = BladeRight;
 G.Rests = BladeRests;
+G.Shapes = BladeShapes;
 float2 UV = GetViewportUV(Parameters);
 // The custom depth's own picture, as large as the upscaler's input and standing still: its four texels round the
 // pixel's place.
@@ -1110,16 +1127,18 @@ if (water > 0.0)
     }
     if (film > 0.0)
     {
-        // The view six pixels soft at 1080 lines: its own pixel and eight more on a disc round it.
+        // The view six pixels soft at 1080 lines: its own pixel and 24 more, evenly over a disc round it. A lamp is a thousand times the picture's white: of nine points on two rings
+        // each still burnt white, and a lamp was a snowflake of nine dots (0.93); so none counts for more than eight times white.
         float2 reach = float2(0.0056 * TanHalf.y / TanHalf.x, 0.0056);
-        float3 soft = Scene.rgb;
-        for (int m = 0; m < 8; m++)
+        float most = 8.0 / max(Exposure, 1.0e-8);
+        float3 soft = Scene.rgb * min(1.0, most / max(max(Scene.r, max(Scene.g, Scene.b)), 1.0e-8));
+        for (int m = 0; m < 24; m++)
         {
-            float turn = 0.785398163 * m;
-            float2 tap = UV + float2(cos(turn), sin(turn)) * reach * (m % 2 == 0 ? 1.0 : 0.6);
-            soft += G.Behind(tap);
+            float turn = 2.39996323 * m;
+            float3 tap = G.Behind(UV + float2(cos(turn), sin(turn)) * reach * sqrt((m + 0.5) / 24.0));
+            soft += tap * min(1.0, most / max(max(tap.r, max(tap.g, tap.b)), 1.0e-8));
         }
-        colour = soft / 9.0 * film;
+        colour = soft / 25.0 * film;
         alpha = film;
     }
     // Two sizes of drops, 7 to 17 mm and 4 to 9 mm across; the rate is drops a cell a second. The time since the
@@ -1157,9 +1176,9 @@ if (water > 0.0)
         colour = lens * drop.z + colour * (1.0 - drop.z);
         alpha = drop.z + alpha * (1.0 - drop.z);
     }
-    // The wipers themselves (0.90; until then two black strips): the rubber on the glass, the holder and its claws over it, and the arm
-    // from its pivot to the holder's middle, each at its own height over the pane. The driver looks through the pane at them, so what
-    // stands higher lies further along the view. Black paint in the rain: dark, with the sky along the upper side of what is round.
+    // Painted wipers, for a car whose model has none that turn (0.93: two pieces, the blade and the arm that comes down to its middle; until then rubber, holder and claws, each
+    // blurred by itself, which on the way made a stack of see-through strips with steps). The driver looks through the pane at them, so what stands higher over it lies further
+    // along the view. Black paint in the rain: dark, with the sky along the upper side of what is round.
     if (Weather.w > 0.5 && !side)
     {
         float3 outward = CarUp.xyz * Glasshouse.x - CarBack.xyz * Glasshouse.y;
@@ -1173,26 +1192,15 @@ if (water > 0.0)
             float r1 = G.Reach(b);
             if (r1 < 0.1 || (b == 0 ? BladeRests.z : BladeRests.w) < 0.5) continue;
             float mid = 0.5 * (r0 + r1);
-            float half_ = 0.5 * (r1 - r0);
-            // From the farthest to the nearest: the arm and the clip at its end, the holder's two halves, the four claws, the rubber.
-            float2 parts[9];
-            parts[0] = G.Part(b, g + slide * 0.036, -0.03, mid, 0.0105, 0.0050, fine);
-            parts[1] = G.Part(b, g + slide * 0.030, mid - 0.022, mid + 0.020, 0.0085, 0.0070, fine);
-            parts[2] = G.Part(b, g + slide * 0.017, mid - 0.56 * half_, mid, 0.0028, 0.0050, fine);
-            parts[3] = G.Part(b, g + slide * 0.017, mid, mid + 0.56 * half_, 0.0050, 0.0028, fine);
-            parts[4] = G.Part(b, g + slide * 0.010, r0 + 0.10 * half_, mid - 0.40 * half_, 0.0022, 0.0034, fine);
-            parts[5] = G.Part(b, g + slide * 0.010, mid + 0.40 * half_, r1 - 0.10 * half_, 0.0034, 0.0022, fine);
-            parts[6] = G.Part(b, g + slide * 0.006, r0, r1, 0.0036, 0.0036, fine);
-            parts[7] = G.Part(b, g + slide * 0.001, r0, r1, 0.0018, 0.0018, fine);
-            parts[8] = G.Part(b, g + slide * 0.040, -0.05, 0.035, 0.0170, 0.0150, fine);
-            for (int n = 0; n < 9; n++)
-            {
-                float2 one = parts[n];
-                float round_ = exp(-pow((one.y - 0.5) / 0.22, 2.0));
-                float3 paint = sheen * (n == 7 ? 0.004 : 0.011 + (n < 2 || n == 8 ? 0.11 : 0.06) * round_);
-                colour = paint * one.x + colour * (1.0 - one.x);
-                alpha = one.x + alpha * (1.0 - one.x);
-            }
+            float past = b == 0 ? BladeShapes.z : BladeShapes.w;
+            float down = saturate(G.Along(b, g) / mid);
+            float2 arm = G.Part(b, g + slide * lerp(0.032, 0.010, down), -0.016, mid + 0.015, 0.0130, 0.0060, past * down, fine);
+            float2 blade = G.Part(b, g + slide * 0.008, r0, r1, 0.0072, 0.0058, past, fine);
+            // One thing where they lie over each other, not two shadows.
+            float2 one = arm.x > blade.x ? arm : blade;
+            float3 paint = sheen * (0.009 + 0.06 * one.x * exp(-pow((one.y - 0.5) / 0.22, 2.0)));
+            colour = paint * one.x + colour * (1.0 - one.x);
+            alpha = one.x + alpha * (1.0 - one.x);
         }
     }
 }
@@ -1221,13 +1229,13 @@ if (Light.x > 0.0)
         {
             float2 d = g - G.Pivot(w);
             float r = length(d);
-            float a = atan2(d.y, d.x);
-            if (r < G.Inner(w) || r > G.Reach(w) || a < 0.10 || a > G.Blade[w].w) continue;
+            float f = G.Passes(w, g);
+            if (f < 0.0) continue;
             float x = r * 106.0 + G.Noise(g * 7.0) * 0.6;
             float depth = G.Hash12(float2(floor(x), w * 7.0 + 3.0));
             float scratch = smoothstep(max(127.0 / max(lines, 1.0), 0.02), 0.0, abs(frac(x) - 0.5));
             // Faded over the sweep's last few degrees, as the blade's rest and its turn leave the glass less worn.
-            float edge = smoothstep(0.10, 0.20, a) * smoothstep(G.Blade[w].w, G.Blade[w].w - 0.10, a);
+            float edge = smoothstep(0.0, 0.07, f) * smoothstep(1.0, 0.93, f);
             // The scratch's own line here, in the camera's frame, and how nearly it lies across the way to the sun
             // (within some 20 degrees: the grooves are not clean).
             float3 groove = (across * -d.y + upward * d.x) / r;
@@ -1241,7 +1249,7 @@ if (Light.x > 0.0)
 }
 float3 picture = colour + Scene.rgb * (1.0 - alpha);
 // Checks (-GlpWindscreen=<film>,<lens>,<n>): the glass found in green, the side windows in blue, a 10 cm grid on the
-// panes with the wipers' pivots and reach in red.
+// panes with the wipers' pivots, the ends of their fans and the line a blade stands on now in red (a car's own blade must cover it).
 if (Glasshouse.w > 0.5)
 {
     float3 mark = side && Glasshouse.w > 1.5 ? float3(0.1, 0.3, 1.0) : float3(0.1, 1.0, 0.2);
@@ -1254,7 +1262,8 @@ if (Glasshouse.w > 0.5)
         for (int v = 0; v < 2 && !side; v++)
         {
             float r = length(g - G.Pivot(v));
-            if (r < 0.02 || abs(r - G.Reach(v)) < 0.004) mark = float3(1.0, 0.1, 0.1);
+            float f = G.Passes(v, g);
+            if (r < 0.02 || (f >= 0.0 && (min(abs(r - G.Reach(v)), r - G.Inner(v)) < 0.004 || abs(f - G.Swept()) * (G.Blade[v].w - G.Rest(v)) * r < 0.003))) mark = float3(1.0, 0.1, 0.1);
         }
     }
     picture = lerp(Scene.rgb, mark * 0.5 / max(Exposure, 1.0e-8), 0.6);
@@ -1477,7 +1486,7 @@ def windscreen_material():
     defaults = (("Weather", (0.0, 0.0, 0.85, 0.0)), ("Wiper", (0.0, 1.1, 1.1, 0.0)), ("Light", (0.0, 1.0, 0.55, 2.2)),
                 ("SunView", (0.0, 0.0, 1.0, 0.0)), ("CarRight", (1.0, 0.0, 0.0, 0.0)), ("CarBack", (0.0, 0.0, -1.0, 0.0)),
                 ("CarUp", (0.0, 1.0, 0.0, 0.0)), ("Anchor", (38.0, -30.0, 90.0, 0.0)), ("BladeLeft", (-0.50, -0.04, 0.62, 1.62)),
-                ("BladeRight", (0.07, -0.04, 0.55, 1.62)), ("BladeRests", (0.10, 0.10, 1.0, 1.0)),
+                ("BladeRight", (0.07, -0.04, 0.55, 1.62)), ("BladeRests", (0.10, 0.10, 1.0, 1.0)), ("BladeShapes", (0.0, 0.0, 0.0, 0.0)),
                 ("Glasshouse", (0.8776, 0.4794, 0.0, 0.0)))
     for index, (name, value) in enumerate(defaults):
         inputs.append((name, node(glass, unreal.MaterialExpressionVectorParameter, -1100, -50 + 100 * index, parameter_name=name,
@@ -2061,7 +2070,7 @@ def paint_finish(material, attributes, colour, share=None):
         for node, output, pin in wires:
             mel.connect_material_expressions(node, output, debug, pin)
         mel.connect_material_expressions(debug, "", attributes, "BaseColor")
-    coat = clear_coat(material, local, camera, facing, mix, custom, finish)
+    coat = clear_coat(material, local, camera, facing, mix, custom, finish, whole)
     for pin, (source, output) in coat.items():
         if pin != "BaseColor" or not os.environ.get("GLP_DEBUG_LINING"):
             mel.connect_material_expressions(source, output, attributes, pin)
@@ -2107,19 +2116,21 @@ float2 rax = ddx(ra), ray = ddy(ra), rbx = ddx(rb), rby = ddy(rb), rcx = ddx(rc)
 side /= 160.0;
 film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
 #endif
-// The car's frame has its origin at the centre of gravity, 45 cm over the road. The dust reaches no higher than the sills and lies in patches (0.92; until then it lay evenly
-// over the lower 62 cm in a beige far lighter than the paint's own dark channels, and bleached a red car's flanks to pastel).
+// The car's frame has its origin at the centre of gravity, 45 cm over the road. The dust reaches no higher than the sills (0.92; until then it lay over the lower 62 cm in a beige far
+// lighter than the paint's own dark channels, and bleached a red car's flanks to pastel), a thin even veil with fine specks (0.93: in patches it looked like peeling lacquer).
 float low = saturate(1.0 - (Local.z + 45.0) / 42.0);
-float lies = saturate(Dust * (low * low * (0.25 + 1.3 * film.x) + 0.008 * film.x + (0.02 + 0.5 * low) * film.y)) * (1.0 - Lined);
+float lies = saturate(Dust * (low * low * (0.75 + 0.35 * film.x) + 0.008 * film.x + (0.02 + 0.5 * low) * film.y)) * (1.0 - Lined);
 lies *= 1.0 - 0.85 * Wet;      // washed down
+// Black trim that belongs to a painted sheet (the 205's wheel arches): bare plastic, no lacquer. By the sheet's mask, not by the paint the player chose.
+float bare = (1.0 - Share) * (1.0 - smoothstep(0.03, 0.09, max(Colour.r, max(Colour.g, Colour.b)))) * (1.0 - Lined);
 Slope = slope;
 Metallic = lerp(Metal * (1.0 - lies), 0.0, Lined);
-Roughness = lerp(lerp(Rough, 0.85, lies), 0.9, Lined);
+Roughness = lerp(lerp(lerp(Rough, lerp(0.62, 0.30, Wet), bare), 0.85, lies), 0.9, Lined);
 // Pigment lies in the same resin as the coat over it: a solid paint mirrors nothing of its own (flakes do, by Metallic). With the engine's usual 4 % the red was pink in the sun.
-Specular = 0.35 * max(lies, Lined);
-Coat = lerp(1.0 - 0.75 * lies, 0.0, Lined);
+Specular = max(0.35 * max(lies, Lined), 0.5 * bare);
+Coat = lerp((1.0 - 0.75 * lies) * (1.0 - bare), 0.0, Lined);
 CoatRoughness = lerp(0.03, 0.10, away) + 0.05 * Dust * film.x * (1.0 - Wet) + 0.35 * lies + 0.10 * Wet * away;
-return lerp(Colour, float3(0.16, 0.105, 0.065), lies * 0.8);"""
+return lerp(Colour, float3(0.17, 0.155, 0.135), lies * 0.8);      // with more red in it than blue it turned blue paint violet (0.93)"""
 
 
 def car_wet(material, x, y):
@@ -2129,16 +2140,18 @@ def car_wet(material, x, y):
     return custom_node(material, "return saturate(max(Rain, 0.35 * Road));", [("Rain", rain), ("Road", road)], x, y, output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1, description="GrudgeLap car wet")
 
 
-def clear_coat(material, local, camera, facing, colour, lined, finish):
+def clear_coat(material, local, camera, facing, colour, lined, finish, share=None):
     """The outer skin's outputs (0.90; in the rain 0.91): pin of the material attributes -> (expression, output). local, camera, facing: the place, the eye and the normal in the car's own
-    frame; lined: 1 where the cabin's lining is drawn in place of the paint; finish: the base coat's Metallic and Roughness. The waves come as a slope in the car's frame
+    frame; lined: 1 where the cabin's lining is drawn in place of the paint; finish: the base coat's Metallic and Roughness; share: how much of the pixel is paint (None: all of it). The waves come as a slope in the car's frame
     and are turned into the surface's own, so that a panel drawn from its back keeps the engine's turned normal. Parameters: Waves (1: a series car's coat), Dust."""
+    if share is None:
+        share = node(material, unreal.MaterialExpressionConstant, -1100, 1700, r=1.0)
     picture = {}
     for i, stem in enumerate(("peel", "film", "beads")):
         path = os.path.join(ROOT, "Import", "World", "Cars", f"{stem}.png")
         kind = unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR
         picture[stem] = node(material, unreal.MaterialExpressionTextureObject, -1100, 1800 + 200 * i, texture=number_map("Cars", stem, path), sampler_type=kind)
-    inputs = {"Local": (local, ""), "Camera": (camera, ""), "Normal": (facing, ""), "Colour": (colour, ""), "Lined": (lined, ""), "Metal": (finish["Metallic"], ""),
+    inputs = {"Local": (local, ""), "Camera": (camera, ""), "Normal": (facing, ""), "Colour": (colour, ""), "Lined": (lined, ""), "Share": (share, ""), "Metal": (finish["Metallic"], ""),
               "Rough": (finish["Roughness"], ""), "Peel": (picture["peel"], ""), "Film": (picture["film"], ""), "Beads": (picture["beads"], ""), "Wet": (car_wet(material, -1100, 2500), ""),
               "Waves": (node(material, unreal.MaterialExpressionScalarParameter, -1100, 2200, parameter_name="Waves", default_value=1.0), ""),
               "Dust": (node(material, unreal.MaterialExpressionScalarParameter, -1100, 2300, parameter_name="Dust", default_value=0.35), "")}
@@ -2326,7 +2339,8 @@ def puff_material():
 
 def skid_material():
     """The tyre marks' strips (0.76): a modulating material, so a strip darkens the road beneath it whatever the light, to
-    0.45 of its shade in the middle and fading to nothing at its sides (UV.y across the strip), unlit, both faces."""
+    0.45 of its shade in the middle and fading to nothing at its sides (UV.y across the strip), unlit, both faces. With the
+    mesh's number 0 at 1 the dark under a car for the mirror's picture (0.93, AGlpGame::NewSession), fading on all four sides."""
     m = asset_tools.create_asset("M_SkidMark", f"{GAME}/Materials", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MODULATE)
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
@@ -2334,12 +2348,17 @@ def skid_material():
     custom = mel.create_material_expression(m, unreal.MaterialExpressionCustom, -400, 0)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     custom.set_editor_property("description", "GrudgeLap tyre mark")
-    custom.set_editor_property("code", "float across = abs(UV.y - 0.5) * 2.0; float v = lerp(0.45, 1.0, smoothstep(0.55, 1.0, across)); return float3(v, v, v);")
-    entry = unreal.CustomInput()
-    entry.set_editor_property("input_name", "UV")
-    custom.set_editor_property("inputs", [entry])
+    custom.set_editor_property("code", "float2 off = abs(UV - 0.5) * 2.0; float strip = lerp(0.45, 1.0, smoothstep(0.55, 1.0, off.y)); "
+                               "float under = (1.0 - smoothstep(0.62, 1.0, off.x)) * (1.0 - smoothstep(0.82, 1.0, off.y)); float v = lerp(strip, 1.0 - 0.76 * under, Patch); return float3(v, v, v);")
+    entries = []
+    for name in ("UV", "Patch"):
+        entry = unreal.CustomInput()
+        entry.set_editor_property("input_name", name)
+        entries.append(entry)
+    custom.set_editor_property("inputs", entries)
     uv = mel.create_material_expression(m, unreal.MaterialExpressionTextureCoordinate, -700, 0)
     mel.connect_material_expressions(uv, "", custom, "UV")
+    mel.connect_material_expressions(primitive_scalar(m, "Patch", 0, 0.0, -700, 150), "", custom, "Patch")
     mel.connect_material_property(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(m)
     eal.save_loaded_asset(m)
@@ -2353,7 +2372,9 @@ BRAKE_LAMP_HLSL = """// A lens lights as its part of the car (0.77, prepare_mode
 // where the lamps' red stays under 3 %.
 float level = max(Glow * StopLamp, Tail * TailLamp);
 float red = 1.0 - smoothstep(0.035, 0.06, max(Colour.g, Colour.b) / max(Colour.r, 1e-4));
-return Colour * level * lerp(1.0, red, RedOnly);"""
+// A plain lens burns as bright as the others' however dark its glass is in the model: the 458's and the BRZ's lay like paint in the night (0.93).
+float3 lens = RedOnly > 0.5 ? Colour : Colour * max(1.0, 0.85 / max(Colour.r, 0.05));
+return lens * level * lerp(1.0, red, RedOnly);"""
 
 
 def brake_lamp_material():
@@ -2564,13 +2585,18 @@ if (Row < 0.5)
 }
 if (Side == 0.0)
 {
-    // Lit as the cabin's surfaces are (CABIN_FILL_HLSL) and half as much again, for the sun on the road and the dash; the paint of the deck by the open day, with the low sky in its coat.
-    float3 Deck = Paint * Flank.r * 0.65 + float3(0.22, 0.26, 0.31) * Flank.g;
-    return 0.7 * (Behind * (1.0 - Own.a) + (Own.rgb * 2.0 * 1.5 * Air.a + Deck) * Air.rgb);
+    // Lit as the cabin's surfaces are (CABIN_FILL_HLSL) and half as much again, for the sun on the road and the dash, but by the day's share at most: the night's, five times that, is the dials'
+    // light on the dashboard, and a headrest stood in the dark road like a lamp. The paint of the deck by the open day. Seen this flat its coat mirrors two thirds of the low sky, which in one even
+    // tone laid a lilac bar across the glass: the paint keeps its colour, and only what turns away from the eye, the lid's edges, shines (0.93).
+    float Sky = 0.3 * smoothstep(0.62, 0.92, Flank.g);
+    float3 Deck = Paint * Flank.r / max(1.0 - Flank.g, 0.1) * (1.0 - Sky) * 0.42 + float3(0.24, 0.27, 0.31) * Sky;
+    return 0.7 * (Behind * (1.0 - Own.a) + (Own.rgb * 2.0 * 1.5 * min(Air.a, 0.3) + Deck) * Air.rgb);
 }
+// The car's side is solid: at most a quarter of what comes off it is the land's, soft and darker (Land is read from the picture's small copies); sharp and up to two thirds of it, the road's lines
+// ran on through the paint (0.93).
 float3 Seen = Flank.rgb / max(Flank.a, 0.02);
 float3 Body = lerp(1.0, Paint, saturate(Seen.r)) * Seen.g * 0.65 * Air.rgb;
-return 0.7 * lerp(Behind, lerp(Body, Land, saturate(Seen.b)), Flank.a);"""
+return 0.7 * lerp(Behind, lerp(Body, Land * 0.6, min(Seen.b, 0.25)), Flank.a);"""
 
 
 def mirror_view_material(own=None, flank=None):
@@ -2607,7 +2633,8 @@ def mirror_view_material(own=None, flank=None):
         kept = node(material, unreal.MaterialExpressionMultiply, -400, 0, const_b=0.70)   # tinted glass: at a silver mirror's 0.85 it read as a lit screen
         link(view, kept, "A", "RGB")
     else:
-        land = read(stand_in, custom_node(material, MIRROR_LAND_HLSL, [("Uv", uv), ("Side", side), ("Turn", turn)], -1300, 300, two, "Land beside the car"), -1000, 300, parameter_name="View")
+        land = read(stand_in, custom_node(material, MIRROR_LAND_HLSL, [("Uv", uv), ("Side", side), ("Turn", turn)], -1300, 300, two, "Land beside the car"), -1000, 300, parameter_name="View",
+                    mip_value_mode=unreal.TextureMipValueMode.TMVM_MIP_BIAS, const_mip_value=4)
         car = read(own, custom_node(material, MIRROR_OWN_HLSL, [("Uv", uv), ("Row", row)], -1300, 600, two, "Row"), -1000, 600, parameter_name="Own", sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
         body = read(flank, custom_node(material, MIRROR_FLANK_HLSL, [("Uv", uv), ("Side", side), ("Row", row)], -1300, 900, two, "Side of the car"), -1000, 900, parameter_name="Flank",
                     sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
@@ -3267,10 +3294,13 @@ Roughness = max(lerp(0.45, 0.22, Wet), lerp(0.0, 0.6, far));
 // the deck's opacity; the mask keeps the pixel where the coverage passes it (clip value 0.5).
 float dither = InterleavedGradientNoise(Parameters.SvPosition.xy, View.StateFrameIndexMod8);
 // From afar some sky comes through where one looks at the deck squarely: the bars' sides are bright zinc, not a wall. Seen flat, as
-// the driver sees the foot of the loop, the bars close it and it is a floor (0.92; until then it dissolved right where the road runs into it).
-Coverage = lerp(min(solid, lerp(1.0, 0.86, far)), 1.0, smoothstep(0.35, 0.12, abs(rn))) + 0.5 - dither;
+// the driver sees the foot of the loop, the bars close it and it is a floor (0.92; until then it dissolved right where the road runs into it). The grating begins where the deck
+// already leans sixteen degrees: from the road its foot is seen at a third of the square look and more, so the bars close from there on (0.93).
+Coverage = lerp(min(solid, lerp(1.0, 0.86, far)), 1.0, smoothstep(0.75, 0.45, abs(rn))) + 0.5 - dither;
+// It is laid in panels of two metres, each a little lighter or darker than the next, with a dark joint between them: closed at the foot it was one blank plate (0.93).
+float panel = lerp(0.86, 1.06, frac(sin(floor(UV.y / 2.0) * 12.99) * 43758.5)) * (1.0 - 0.55 * B.Cover(UV.y, 2.0, 0.045, fw.y));
 // The Godot shader's steel is sRGB (0.62, 0.63, 0.64): linear here.
-return float3(0.342, 0.354, 0.367) * lerp(1.0, 0.8, wall) * lerp(1.0, 0.72, Wet);'''
+return float3(0.342, 0.354, 0.367) * panel * lerp(1.0, 0.6, wall) * lerp(1.0, 0.72, Wet);'''
 
 
 def grating_material():

@@ -33,6 +33,12 @@ namespace
 	constexpr float AtLever = 0.14f;
 	constexpr float FromLever = 0.32f;
 
+	// An open hand: how far each joint has turned from its hold of the rim, from the root to the tip; the thumb needs less, it only lies on the rim.
+	constexpr float FingerOpens[3] = { 38.f * Degree, 30.f * Degree, 12.f * Degree };
+	constexpr float ThumbOpens[3] = { 14.f * Degree, 14.f * Degree, 6.f * Degree };
+	// Round the lever's knob, which is thicker than the rim, it stays this far open.
+	constexpr float RoundKnob = 0.45f;
+
 #if !UE_BUILD_SHIPPING
 	// For stills of the gear change (exec=glp.HandAway:0.5): the right hand so far on its way to the lever, 0 to 1; below 0 the game moves it.
 	float StillAway = -1.f;
@@ -42,6 +48,12 @@ namespace
 	float Smooth(float X)
 	{
 		return X * X * (3.f - 2.f * X);
+	}
+
+	/** Up from 0 to 1 while Way goes from Start to End. */
+	float Rise(float Way, float Start, float End)
+	{
+		return Smooth(FMath::Clamp((Way - Start) / (End - Start), 0.f, 1.f));
 	}
 
 	/** The frame of one bone of a bent arm: along the bone, and the elbow's hinge. */
@@ -61,21 +73,55 @@ void FGlpArms::Take(AActor* Part)
 	}
 	const FReferenceSkeleton& Skeleton = Asset->GetRefSkeleton();
 	Arms.Reset();
+	auto Find = [&Skeleton](FBone& Bone, const FString& Name)
+	{
+		Bone.Name = FName(*Name);
+		const int32 Index = Skeleton.FindBoneIndex(Bone.Name);
+		if (Index != INDEX_NONE)
+		{
+			Bone.Made = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skeleton, Index);
+		}
+		return Index != INDEX_NONE;
+	};
 	for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
 	{
 		FArm Arm;
 		const TPair<FBone*, const TCHAR*> Wanted[] = { { &Arm.Upper, TEXT("UpperArm") }, { &Arm.Fore, TEXT("ForeArm") }, { &Arm.Twist, TEXT("ForeTwist") }, { &Arm.Hand, TEXT("Hand") } };
 		for (const TPair<FBone*, const TCHAR*>& Bone : Wanted)
 		{
-			Bone.Key->Name = FName(*FString::Printf(TEXT("%s_%s"), Bone.Value, Side));
-			const int32 Index = Skeleton.FindBoneIndex(Bone.Key->Name);
-			if (Index == INDEX_NONE)
+			if (!Find(*Bone.Key, FString::Printf(TEXT("%s_%s"), Bone.Value, Side)))
 			{
 				UE_LOG(LogTemp, Warning, TEXT("arms: %s has no bone %s"), *Asset->GetName(), *Bone.Key->Name.ToString());
 				Arms.Reset();
 				return;
 			}
-			Bone.Key->Made = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skeleton, Index);
+		}
+		for (int32 Number = 1; Number <= 5; Number++)
+		{
+			FFinger Finger;
+			bool bWhole = true;
+			for (int32 Joint = 0; Joint < 3; Joint++)
+			{
+				bWhole &= Find(Finger.Joints[Joint], FString::Printf(TEXT("Finger%d%d_%s"), Number, Joint + 1, Side));
+			}
+			if (!bWhole)
+			{
+				Arm.Fingers.Reset();
+				break;
+			}
+			// They were made closed round the rim: a finger opens against its own bend.
+			const FVector Root = Finger.Joints[0].Made.GetLocation(), Middle = Finger.Joints[1].Made.GetLocation(), Tip = Finger.Joints[2].Made.GetLocation();
+			Finger.Hinge = -((Middle - Root) ^ (Tip - Middle)).GetSafeNormal();
+			Arm.Fingers.Add(Finger);
+		}
+		if (Arm.Fingers.Num() == 5)
+		{
+			// The thumb is hardly bent: it opens away from what the forefinger closes round.
+			FFinger& Thumb = Arm.Fingers[0];
+			const FFinger& Fore = Arm.Fingers[1];
+			const FVector Inside = (Fore.Joints[0].Made.GetLocation() + Fore.Joints[1].Made.GetLocation() + Fore.Joints[2].Made.GetLocation()) / 3.0;
+			const FVector Line = Thumb.Joints[2].Made.GetLocation() - Thumb.Joints[0].Made.GetLocation();
+			Thumb.Hinge = (Line ^ (Thumb.Joints[1].Made.GetLocation() - Inside)).GetSafeNormal();
 		}
 		Arms.Add(Arm);
 	}
@@ -211,7 +257,8 @@ void FGlpArms::Hold(const FTransform& RimMade, TFunctionRef<FTransform(float)> R
 	};
 	for (int32 Side = 0; Side < 2; Side++)
 	{
-		const FArm& Arm = Arms[Side];
+		FArm& Arm = Arms[Side];
+		float Open = 0.f;
 		const FVector Shoulder0 = Arm.Upper.Made.GetLocation(), Elbow0 = Arm.Fore.Made.GetLocation(), Wrist0 = Arm.Hand.Made.GetLocation();
 		const double First = FVector::Dist(Shoulder0, Elbow0), Second = FVector::Dist(Elbow0, Wrist0);
 		// What the rim has done since the arms were made, at this hand's angle: the hand does the same.
@@ -224,6 +271,7 @@ void FGlpArms::Hold(const FTransform& RimMade, TFunctionRef<FTransform(float)> R
 			const float Lift = 4.f * Smooth(Step) * (1.f - Smooth(Step));
 			const FVector Out = (Wrist - Rim.GetLocation()) - ToDriver * ((Wrist - Rim.GetLocation()) | ToDriver);
 			Wrist += (ToDriver * 4.5 + Out.GetSafeNormal() * 2.0) * Lift;
+			Open = Rise(Step, 0.f, 0.3f) * (1.f - Rise(Step, 0.6f, 1.f));
 		}
 		if (Side == 1 && Motion.Away > 0.f && Knob)
 		{
@@ -232,6 +280,7 @@ void FGlpArms::Hold(const FTransform& RimMade, TFunctionRef<FTransform(float)> R
 			const FQuat Down = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(FVector::UpVector, -FVector::XAxisVector), 0.8);
 			Wrist = FMath::Lerp(Wrist, *Knob + FVector(1.0, 7.5, 4.5), Way) + (ToDriver * 5.0 + FVector(1.0, 0.0, 0.0)) * (4.0 * Way * (1.0 - Way));
 			Hand = FQuat::Slerp(Hand, Down, Way);
+			Open = FMath::Max(Open, Rise(Motion.Away, 0.f, 0.3f) * (1.f - (1.f - RoundKnob) * Rise(Motion.Away, 0.55f, 1.f)));
 		}
 		FVector Shoulder = Shoulder0;
 		FVector Line = Wrist - Shoulder;
@@ -265,6 +314,25 @@ void FGlpArms::Hold(const FTransform& RimMade, TFunctionRef<FTransform(float)> R
 		Set(Arm.Fore, Fore * FQuat(Axis, 0.30 * Twist), Elbow);
 		Set(Arm.Twist, Fore * FQuat(Axis, 0.75 * Twist), Elbow);
 		Set(Arm.Hand, Hand, Wrist);
+		// Closed they go with the hand by themselves.
+		if (Open > 0.f || Arm.Opened > 0.f)
+		{
+			for (int32 Number = 0; Number < Arm.Fingers.Num(); Number++)
+			{
+				const FFinger& Finger = Arm.Fingers[Number];
+				FQuat By = Hand;
+				FVector Place = Wrist, Last = Wrist0;
+				for (int32 Joint = 0; Joint < 3; Joint++)
+				{
+					const FVector Made = Finger.Joints[Joint].Made.GetLocation();
+					Place += By.RotateVector(Made - Last);
+					By = By * FQuat(Finger.Hinge, (Number == 0 ? ThumbOpens : FingerOpens)[Joint] * Open);
+					Last = Made;
+					Set(Finger.Joints[Joint], By, Place);
+				}
+			}
+			Arm.Opened = Open;
+		}
 	}
 	// At once: left to the component's own tick the hands would trail the rim by a frame.
 	Posed->RefreshBoneTransforms();

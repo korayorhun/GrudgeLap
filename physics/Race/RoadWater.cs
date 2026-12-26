@@ -1,0 +1,75 @@
+namespace GrudgeLap.Physics;
+
+/// <summary>
+/// Where water stands on the road that the Unreal version draws (0.93): the same field as its road shader's
+/// (unreal/Scripts/world/road_shaders.py, <c>Puddle</c>), so the tyres meet the puddles the driver sees. Two noises of
+/// 67 and 19 metres lie across the road at odd angles; what the wheels have worn down and the edges, where the crown
+/// sends it, gather more. Left out are the shader's last centimetres, the asphalt's own hollows and stones: a tyre's
+/// patch covers them.
+/// </summary>
+/// <remarks>The noise (road-water.bin, 256 x 256 texels of three channels) is the picture's own noise.png at half its
+/// size; unreal/Scripts/world/road_water.py writes it again when that changes.</remarks>
+public sealed class RoadWater : PuddleMap
+{
+    private const int Size = 256;
+    private const int Channels = 3;
+
+    private readonly float[] _noise;
+
+    private RoadWater(float[] noise) => _noise = noise;
+
+    /// <summary>The one road there is; made on first use.</summary>
+    public static RoadWater Road => _road ??= Load();
+
+    private static RoadWater? _road;
+
+    private static RoadWater Load()
+    {
+        using var stream = typeof(RoadWater).Assembly.GetManifestResourceStream("road-water.bin")
+            ?? throw new InvalidOperationException("the road's water is not in the library");
+        var bytes = new byte[Size * Size * Channels];
+        stream.ReadExactly(bytes);
+        var noise = new float[bytes.Length];
+        for (var i = 0; i < bytes.Length; i++) noise[i] = bytes[i] / 255f;
+        return new RoadWater(noise);
+    }
+
+    /// <inheritdoc/>
+    public override float At(float lateral, float halfWidth, float distance)
+    {
+        var wide = Tap(0, (0.825f * lateral - 0.565f * distance) / 67f, (0.565f * lateral + 0.825f * distance) / 67f);
+        var u = (0.454f * lateral + 0.891f * distance) / 19f;
+        var v = (-0.891f * lateral + 0.454f * distance) / 19f;
+        var x = MathF.Abs(lateral);
+        var track = MathF.Min(Bell(x - 1.95f) + Bell(x - 3.55f), 1f);
+        // The shader's edges stand 5.05 to 5.4 m from the middle of a road 5.5 m wide each side.
+        var beyond = x + 5.5f - halfWidth;
+        var field = 0.95f * (wide - 0.5f) + 0.75f * (Tap(1, u, v) - 0.5f) + 0.35f * (Tap(2, u, v) - 0.5f)
+            + 0.15f * track + 0.20f * Even(4.3f, 4.9f, beyond) - 0.45f * Even(5.05f, 5.4f, beyond);
+        return Math.Clamp((field - 0.25f) * 11f, 0f, 1f);
+    }
+
+    private static float Bell(float x) => MathF.Exp(-x * x / 0.12f);
+
+    private static float Even(float a, float b, float t)
+    {
+        var k = Math.Clamp((t - a) / (b - a), 0f, 1f);
+        return k * k * (3f - 2f * k);
+    }
+
+    /// <summary>One channel between its texels, wrapping round the tile's edges, as the graphics card reads it.</summary>
+    private float Tap(int channel, float u, float v)
+    {
+        var x = (u - MathF.Floor(u)) * Size - 0.5f;
+        var y = (v - MathF.Floor(v)) * Size - 0.5f;
+        var i = (int)MathF.Floor(x);
+        var j = (int)MathF.Floor(y);
+        var fx = x - i;
+        var fy = y - j;
+        var top = Texel(channel, i, j) + (Texel(channel, i + 1, j) - Texel(channel, i, j)) * fx;
+        var bottom = Texel(channel, i, j + 1) + (Texel(channel, i + 1, j + 1) - Texel(channel, i, j + 1)) * fx;
+        return top + (bottom - top) * fy;
+    }
+
+    private float Texel(int channel, int i, int j) => _noise[((j & (Size - 1)) * Size + (i & (Size - 1))) * Channels + channel];
+}

@@ -75,6 +75,9 @@ public:
 	/** Time passes for the metal; bInside: seen from the driver's seat, which does not see the shell but the bonnet once it has come up. */
 	void Tick(float DeltaSeconds, bool bInside);
 
+	/** The sound body in the wreck's place, for the showroom, which may open over one; the next Tick shows again what the car has taken. */
+	void Rest();
+
 	/** A part that has come off since the last call: the component that drew it, hidden now (its mesh, bent as it is, and its materials are for a copy that flies), and where it was. */
 	struct FLoose
 	{
@@ -171,4 +174,5 @@ private:
 	double AskedAt = 0.0;              // s: since when the first blow waits for the pipelines
 	bool bReady = false, bBent = false, bInsideNow = false, bScreen = false;
 	bool bCabin = false;               // the cabin is part of the body
+	bool bRests = false;               // the showroom has the sound body on screen (Rest)
 };

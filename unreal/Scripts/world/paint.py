@@ -17,13 +17,13 @@ film = Film.SampleGrad(FilmSampler, side, ddx(side), ddy(side)).rg;
 #endif
 // The car's frame has its origin at the centre of gravity, 45 cm over the road; a wheel's turns with it, so its dust lies evenly. As on the paint (build_scene.py CLEAR_COAT_HLSL).
 float low = Turns > 0.5 ? 0.62 : saturate(1.0 - (Local.z + 45.0) / 42.0);
-float lies = saturate(Dust * (low * low * (0.25 + 1.1 * film.x) + 0.03 * film.x + (0.05 + 0.4 * low) * film.y));
+float lies = saturate(Dust * (low * low * (0.65 + 0.35 * film.x) + 0.03 * film.x + (0.05 + 0.4 * low) * film.y));
 lies *= 1.0 - 0.80 * Wet;
 Metallic = Metal * (1.0 - lies);
 Roughness = clamp(lerp(Rough * lerp(0.84, 1.18, film.x), 0.88, lies), 0.05, 1.0);
 // Under rain plastic and rubber drink the light and shine.
 Roughness = lerp(Roughness, min(Roughness, 0.24 + 0.10 * film.x), 0.9 * Wet);
-return lerp(Colour.rgb * Vertex, float3(0.16, 0.105, 0.065), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
+return lerp(Colour.rgb * Vertex, float3(0.17, 0.155, 0.135), lies * 0.7) * lerp(1.0, lerp(0.58, 0.92, Metal), Wet);"""
 
 TYRE = re.compile(r"tyre|tire|pneu|rubber", re.IGNORECASE)
 # Finishes a model has wrong, by the car's stem and the start of the material's name: colour, metallic, roughness, dust. The McLaren's tail and the BRZ's lower bumper are satin black, which

@@ -15,6 +15,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The noise that says where water stands on the Unreal version's road (RoadWater). -->
+    <EmbeddedResource Include="Race\road-water.bin" LogicalName="road-water.bin" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="GrudgeLap.Physics.Tests" />
   </ItemGroup>
 

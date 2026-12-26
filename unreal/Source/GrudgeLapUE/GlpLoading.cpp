@@ -67,7 +67,7 @@ namespace
 		virtual int32 OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool) const override
 		{
 			const FVector2f Size(Geometry.GetLocalSize());
-			const float Unit = Size.Y / 1080.f;
+			const float Unit = FMath::Min(Size.X / 1920.f, Size.Y / 1080.f);   // by the height alone the lines of type ran into each other in a tall window
 			const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 			auto Box = [&](float X, float Y, float W, float H) { return Geometry.ToPaintGeometry(FVector2f(W, H), FSlateLayoutTransform(FVector2f(X, Y))); };
 			FSlateDrawElement::MakeBox(Out, Layer, Box(0.f, 0.f, Size.X, Size.Y), White, ESlateDrawEffect::None, FLinearColor(0.004f, 0.005f, 0.007f));
@@ -123,7 +123,9 @@ namespace
 		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Widget, FVector2D(1920.0, 1080.0));
 		FlushRenderingCommands();
 		FImage Image;
-		const bool bSaved = Target && FImageUtils::GetRenderTargetImage(Target, Image) && FImageUtils::SaveImageAutoFormat(*File, Image);
+		const bool bRead = Target && FImageUtils::GetRenderTargetImage(Target, Image);
+		Image.GammaSpace = EGammaSpace::sRGB;   // drawn with the screen's curve already: taken for linear, the check was washed out where the player's picture is not
+		const bool bSaved = bRead && FImageUtils::SaveImageAutoFormat(*File, Image);
 		UE_LOG(LogGlpLoading, Log, TEXT("the start's picture %s: %s"), bSaved ? TEXT("written") : TEXT("NOT written"), *File);
 	}
 

@@ -7,6 +7,10 @@ cars_join.py hangs on the car (the number plates come from car_plates.py, the ta
   discs      a brake disc with its hat behind the spokes where the model has a plate in the wheel's paint
   valves     a rubber stem in the rim's lip
   gaps       black mesh behind openings through which the road shone
+  nets       black mesh laid over the sheet that closes an opening, in place of wires thinner than a pixel, which flickered as white dashes
+  door gaps  a matt black ribbon over slits narrower than a pixel (car_gaps.py)
+  shield     a black dish behind a steel wheel's holes, through which the day shone
+  belly      the underside's faces once more, looking up: the engine's sun passes the backs of faces, and what fell in at a lamp's edge lay in the car's shadow as light dashes
 
 Everything carries its colour in small pictures of its own, so that the level leaves it as it is (world/paint.py lays road dust over whatever is one flat value, which
 would turn soot into brown paint). All measures are taken from the models, so a changed model moves its parts along."""
@@ -19,6 +23,7 @@ from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import car_gaps  # noqa: E402
 import car_headlamps as headlamps  # noqa: E402
 import car_lamps as lamps  # noqa: E402
 import car_plates as plates  # noqa: E402
@@ -34,18 +39,25 @@ SMALL = {"steel": (0, 0.00, 1, 0.15), "aged": (0, 0.16, 1, 0.31), "soot": (0, 0.
 
 CARS = {
     # tips: middle of the lip (metres, car frame), radius, length, finish, the axis it points along; drop: what they replace; finish: a rim's paint where the model's own is
-    # none that a wheel has (colour, metal, roughness: silver paint is metal in lacquer); valve: a stem in the rim's lip; rim: a new one (car_rims.py) for the material old.
-    "flat12": dict(tips=[((x, -0.3135, 2.030), 0.0355, 0.24, "steel", (0, -0.02, 1)) for x in (-0.5085, -0.4300, 0.4350, 0.5125)],
-                   drop=[{"node": "^Object_22$", "material": "^metel$", "box": [[-0.57, -0.38, 1.70], [-0.35, -0.25, 2.10]]}, {"node": "^Object_22$", "material": "^metel$", "box": [[0.35, -0.38, 1.70], [0.57, -0.25, 2.10]]}],
+    # none that a wheel has (colour, metal, roughness: silver paint is metal in lacquer); valve: a stem in the rim's lip; rim: a new one (car_rims.py) for the material old;
+    # grow: the rim made larger about its axle, where the model's is too small for the tyre's size (the BRZ's 215/45 R17: a 17 inch rim's edge stands 235 mm from the axle, its own stood at 204).
+    "flat12": dict(tips=[((x, -0.3135, 2.030), 0.0355, 0.24, "steel", (0, -0.02, 1)) for x in (-0.5085, -0.4300, 0.4350, 0.5125)], belly=dict(node="^Object_53$", material="^tire$", low=(-0.95, -0.50, -2.40), high=(0.95, -0.20, 2.40)),   # the same part has the bulkheads and a plate behind the dashboard: looking up, that plate stood before the vents and the glovebox
+                   drop=[{"node": "^Object_22$", "material": "^metel$", "box": [[-0.57, -0.38, 1.70], [-0.35, -0.25, 2.10]]}, {"node": "^Object_22$", "material": "^metel$", "box": [[0.35, -0.38, 1.70], [0.57, -0.25, 2.10]]},
+                         {"node": "^Object_40$", "material": "^GLP_Glass$"}],
+                   # Last of the three: the upright pane behind the seats. Seen along it, past the side window, it mirrored the sky as a light sheet (the engine does not know that the roof stands before that sky).
                    tyre={"material": "^tire$"}, disc=dict(x=(0.0705, 0.0615), inner=0.074, outer=0.1585), valve=True, finish={"weels": ((0.52, 0.525, 0.53), 1.0, 0.33)}),
-    "v8": dict(throats=[((x, -0.300), 0.18, dict(node="^Object_128$")) for x in (0.62, -0.62)]),
-    "458": dict(tips=[((x, -0.2985, 2.028), 0.0435, 0.20, "steel", (0, -0.03, 1)) for x in (-0.1130, 0.0035, 0.1200)], drop=[{"node": "^TailPipe"}], tyre={"node": "^Tyre(Wall)?_"}, valve=True),
-    "brz": dict(tips=[((x, -0.322, 2.130), 0.0440, 0.22, "steel", (0, -0.05, 1)) for x in (-0.312, 0.312)], tyre={"material": "^tyre$"}, disc=dict(x=(0.0110, 0.0110), inner=0.080, outer=0.1580), valve=True),
+    "v8": dict(throats=[((x, -0.300), 0.18, dict(node="^Object_128$")) for x in (0.62, -0.62)], belly=dict(node="^Object_102$", material=r"^floor\.black$")),
+    "458": dict(tips=[((x, -0.2985, 2.028), 0.0435, 0.20, "steel", (0, -0.03, 1)) for x in (-0.1130, 0.0035, 0.1200)], drop=[{"node": "^TailPipe"}, {"node": "^Grille(Front|Rear)$"}], tyre={"node": "^Tyre(Wall)?_"}, valve=True,
+                nets=[(True, (-0.850, -0.290, 0.045, 0.210), {"node": "^InnerShellRear$", "material": "^DiffuseBlockers"}), (True, (0.290, 0.850, 0.045, 0.210), {"node": "^InnerShellRear$", "material": "^DiffuseBlockers"}),
+                      (False, (-0.730, -0.130, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"}), (False, (0.130, 0.730, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"})]),
+    "brz": dict(tips=[((x, -0.322, 2.130), 0.0440, 0.22, "steel", (0, -0.05, 1)) for x in (-0.312, 0.312)], tyre={"material": "^tyre$"}, grow=1.15, disc=dict(x=(0.0110, 0.0110), inner=0.080, outer=0.1580), valve=True),
     "hothatch": dict(tips=[((-0.480, -0.352, 2.030), 0.0250, 0.34, "aged", (0.0, -0.10, 1))], drop=[{"material": "^uv_2$", "box": [[-0.57, -0.44, 1.45], [-0.28, -0.285, 2.02]]}], tyre={"material": "^uv_2$", "triangles": 9216}, rim=dict(old="^rims$", edge=0.2125, back=-0.095), valve=True),
     "five": dict(tyre={"material": "^Tire$"}, valve=True),
     "turbohatch": dict(tyre={"material": "^Tyre(Wall|Tread)$"}, valve=True, gaps=[(-0.36, 0.36, -0.435, -0.335), (0.51, 0.66, -0.435, -0.325), (-0.66, -0.51, -0.435, -0.325)]),
-    "estate": dict(tips=[((-0.455, -0.428, 2.335), 0.0185, 0.36, "aged", (0.0, -0.07, 1))], tyre={"material": "^Pneu$", "beyond": 0.14}),     # nearer the axle the same black stands behind the rim's holes
-    "fleet": dict(throats=[((x, -0.352), 0.18, dict(material="^mat_chrome$")) for x in (0.57, -0.57)]),
+    "estate": dict(tips=[((-0.455, -0.428, 2.335), 0.0185, 0.36, "aged", (0.0, -0.07, 1))], tyre={"material": "^Pneu$", "beyond": 0.14},     # nearer the axle the same black stands behind the rim's holes
+                   drop=[{"node": "^Object_13_FL@13$"}],                  # a second black disc at the left rear wheel, which does not turn
+                   shield=dict(inner=0.030, edge=(0.150, 0.1595), back=0.0050, lip=0.0310), belly=dict(node="^Object_46$", material="^GLP_Paint$", low=(-0.80, -0.45, -1.70), high=(0.80, -0.12, 2.40), lift=0.015)),
+    "fleet": dict(throats=[((x, -0.352), 0.18, dict(material="^mat_chrome$")) for x in (0.57, -0.57)], belly=dict(material="^mat_bottom$")),
     "clio": dict(tyre={"material": "^Material.002$"}, finish={"Enjoliveurs": ((0.37, 0.375, 0.38), 0.8, 0.36)}),
 }
 
@@ -325,6 +337,17 @@ def disc(x, inner, outer, bore=0.034):
     return mesh.placed(m)
 
 
+def shield(inner, edge, back, lip):
+    """What one sees through a steel wheel's holes: a black dish close behind the rim, from the radius `inner` out to the two of `edge`, `back` metres out from the hub, its border at `lip`."""
+    mesh = Mesh()
+    behind, front = [(inner, back - 0.0015), (edge[0], back + 0.0005), (edge[1], lip - 0.0015)], [(edge[1], lip), (edge[0], back + 0.0020), (inner, back)]
+    profile = behind + [behind[-1], front[0]] + front
+    turned(mesh, profile, [("soot", 0.2)] * len(profile), 48)
+    m = np.eye(4)
+    m[:3, :3] = np.array([[0, 0, 1.0], [1.0, 0, 0], [0, 1.0, 0]])     # z -> x
+    return mesh.placed(m)
+
+
 def valve():
     """A rubber stem with its cap, 32 mm, along z."""
     mesh = Mesh()
@@ -449,6 +472,10 @@ def wheel_parts(key, car, said):
             if not old:
                 raise SystemExit(f"{key}: no tyre on wheel {w} by {said['tyre']}")
             worn = np.isin(car.node, old) & (np.hypot(*(car.tri.mean(1) - hub)[:, 1:].T) > said["tyre"].get("beyond", 0.0))
+            grow = np.array((1.0, said.get("grow", 1.0), said.get("grow", 1.0)))
+            if "grow" in said:
+                within = np.isin(car.node, own) & ~worn
+                car.tri[within] = hub + (car.tri[within] - hub) * grow
             q = (car.tri[worn] - hub).reshape(-1, 3) * (s, 1, 1)
             r = np.hypot(q[:, 1], q[:, 2])
             R, half = float(np.quantile(r, 0.999)), float(max(q[r > r.max() * 0.7, 0].max(), -q[r > r.max() * 0.7, 0].min()))
@@ -468,6 +495,8 @@ def wheel_parts(key, car, said):
                 print(f"{key}: wheel {w}: tyre {2000 * R:.0f} mm by {2000 * half:.0f} mm on a rim of {2000 * rim:.0f} mm, edge {1000 * face:.0f} mm out, {1000 * back:.0f} mm in")
         rims, seen = car.flat_parts(w, said.get("tyre")), car.tri[np.isin(car.node, own) & ~worn] @ np.diag((s, 1, 1)) - hub * (s, 1, 1)
         for _, m in rims:
+            if "grow" in said:
+                m.p, m.n = [q * grow for q in m.p], [unit(q / grow) for q in m.n]
             # A rim modelled inside out (the estate's; its material is drawn from both sides, so it does not show) would get its daylight from the car's side.
             p, n, _, _, t = m.arrays()
             face_x = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[:, 0] * s
@@ -483,6 +512,8 @@ def wheel_parts(key, car, said):
         if "disc" in said:
             d = said["disc"]
             rows.append((disc(d["x"][w // 2], d["inner"], d["outer"]), "small"))
+        if "shield" in said:
+            rows.append((shield(**said["shield"]), "small"))
         if said.get("valve"):
             seat = valve_seat(seen, rim, face)
             if seat is not None:
@@ -517,6 +548,59 @@ def wheel_parts(key, car, said):
     return out, rules
 
 
+def netting(mesh, car, rear, box, part, out=0.006, wide=0.120, cut=8):
+    """A skin of black mesh `out` before a sheet of the car (part: the rule that picks it), over the box (x0, x1, y0, y1) seen straight on; wide: a patch of the picture on the car."""
+    x0, x1, y0, y1 = box
+    s = 1.0 if rear else -1.0
+    sheet = car.pick(**part)
+    around = x0 - 0.01, x1 + 0.01, y0 - 0.01, y1 + 0.01, rear, 0.002
+    gx, gy, z = car.skin(*around, sheet)
+    paint = car.skin(*around, ~sheet)[2] * s
+    dx, dy, there = gx[0, 1] - gx[0, 0], gy[0, 0] - gy[1, 0], np.isfinite(z)
+    z = z[tuple(ndi.distance_transform_edt(~there, return_distances=False, return_indices=True))] * s
+    lid = ndi.minimum_filter(np.where(np.isfinite(paint) & (np.nan_to_num(paint, nan=-9.0) > z), paint - 0.004, np.inf), 9)
+    # Beside a lamp the sheet falls away steeply: the mesh stays before all of it, and under the paint where that begins.
+    z = s * np.maximum(np.minimum(ndi.gaussian_filter(ndi.maximum_filter(z, 9), 2.0) + out, lid), z + 0.0015)
+    normal = np.stack([-np.gradient(z, axis=1) / dx, np.gradient(z, axis=0) / dy, np.ones_like(z)], -1) * s
+    u0, v0, u1, _ = SMALL["mesh"]
+    v1, tall = v0 + (u1 - u0) * 3 ** 0.5 / 4, wide * 3 ** 0.5 / 4                # four rows of the comb: one patch runs on into the next
+    a, b = np.meshgrid(np.linspace(0, 1, cut + 1), np.linspace(0, 1, cut // 2 + 1))
+    k, count = np.arange(a.size).reshape(a.shape), 0
+    quads = np.stack([k[:-1, :-1], k[:-1, 1:], k[1:, 1:], k[1:, :-1]], -1).reshape(-1, 4)
+    for i in range(math.ceil((x1 - x0) / wide)):
+        for j in range(math.ceil((y1 - y0) / tall)):
+            x, y = x0 + (i + a) * wide, y0 + (j + b) * tall
+            at = np.stack([(gy[0, 0] - y) / dy, (x - gx[0, 0]) / dx])
+            good = (ndi.map_coordinates(there.astype(np.float32), at, order=1, cval=0.0) > 0.99).ravel()
+            t = quads[good[quads].any(1)]
+            if len(t):
+                t = np.concatenate([t[:, [0, 1, 2]], t[:, [0, 2, 3]]])
+                mesh.add(np.stack([x, y, ndi.map_coordinates(z, at, order=1, mode="nearest")], -1), np.stack([ndi.map_coordinates(normal[..., c], at, order=1, mode="nearest") for c in range(3)], -1),
+                         np.stack([u0 + (u1 - u0) * a, v1 + (v0 - v1) * b], -1), t if rear else t[:, ::-1])
+                count += len(t)
+    return count
+
+
+def belly(mesh, car, part, cell=0.04):
+    """The faces of the underside (part: the rule that picks it) that look down, once more, 3 mm (part's own lift) higher and looking up. It only has to keep the light out: where the model has
+    more than 8,000 (the Renault 12: 35,000) their corners are gathered in cells of 4 cm."""
+    lift = part.get("lift", 0.003)
+    t = car.tri[car.pick(**{k: v for k, v in part.items() if k != "lift"})]
+    n = unit(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]))
+    t, n = t[n[:, 1] < -0.3], n[n[:, 1] < -0.3]
+    if len(t) > 8000:
+        p = t.reshape(-1, 3)
+        k = np.unique(np.floor(p / cell).astype(int), axis=0, return_inverse=True)[1].ravel()
+        middle = np.stack([np.bincount(k, p[:, c]) for c in range(3)], 1) / np.bincount(k)[:, None] * (0.98, 1, 1)    # drawn in: so coarse a sheet came through the wings beside the wheels
+        k = k.reshape(-1, 3)
+        k = k[(k[:, 0] != k[:, 1]) & (k[:, 1] != k[:, 2]) & (k[:, 2] != k[:, 0])]
+        t = middle[k[np.unique(np.sort(k, 1), axis=0, return_index=True)[1]]]
+        n = unit(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]))
+        t, n = np.where((n[:, 1] > 0)[:, None, None], t[:, ::-1], t), np.where(n[:, 1:2] > 0, -n, n)
+    mesh.add(t.reshape(-1, 3) + (0, lift, 0), np.repeat(-n, 3, 0), np.repeat(region("soot", 0.5, 0.6)[None], 3 * len(t), 0), np.arange(3 * len(t)).reshape(-1, 3)[:, ::-1])
+    return len(t)
+
+
 def body_parts(key, car, said):
     mesh = Mesh()
     join = lambda m: mesh.add(*[m.arrays()[i] for i in (0, 1, 2, 4, 3)])
@@ -534,6 +618,13 @@ def body_parts(key, car, said):
                 ax, bx = x0 + (x1 - x0) * i / nx, x0 + (x1 - x0) * (i + 1) / nx
                 ay, by = y0 + (y1 - y0) * j / ny, y0 + (y1 - y0) * (j + 1) / ny
                 mesh.add([(ax, ay, back), (bx, ay, back), (bx, by, back), (ax, by, back)], [(0, 0, 1.0)] * 4, [(u0 + 0.002, v1 - 0.002), (u1 - 0.002, v1 - 0.002), (u1 - 0.002, v0 + 0.002), (u0 + 0.002, v0 + 0.002)], [(0, 1, 2), (0, 2, 3)])
+    for rear, box, part in said.get("nets", ()):
+        print(f"{key}: black mesh over {part['node']} in {box}: {netting(mesh, car, rear, box, part)} triangles")
+    glass = np.array(["/Wheel" in path or material.startswith(("GLP_Glass", "GLP_Lens")) for path, material in car.names])
+    for p, n, t in car_gaps.build(key, car.tri[~glass[car.node]]):
+        mesh.add(p, n, np.repeat(region("soot", 0.5, 0.6)[None], len(p), 0), t)
+    if "belly" in said:
+        print(f"{key}: {belly(mesh, car, said['belly'])} faces of the underside once more, looking up")
     for at, reach, part in said.get("throats", ()):
         found = throat(car, at, reach, part)
         if found is None:

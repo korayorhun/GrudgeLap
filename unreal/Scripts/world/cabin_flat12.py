@@ -9,6 +9,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_lib import *  # noqa: E402,F403
 from cabin_lib import _well  # noqa: E402
+from cabin_tuck import tuck  # noqa: E402
 
 QUICK = "quick" in sys.argv
 ONLY = [a[5:].split(",") for a in sys.argv if a.startswith("only=")]
@@ -27,7 +28,7 @@ car.material("C_Spoke", "metal_satin", 0.032, rough=1.20, metal=0)
 car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Thread", "thread", (0.42, 0.41, 0.37))
 car.material("C_Hood", "leather_fine", 0.032, rough=1.08)
-car.material("C_Pillar", "plastic_fine", 0.032, rough=1.3, bump=0.6, specular=0.12)   # the pillars' trims, seen edge-on against the light: the leather's sheen made them brown bars at dusk
+car.material("C_Pillar", "plastic_fine", 0.032, rough=1.3, bump=0.6, specular=0.04)   # the pillars' trims, seen edge-on against the light, where even a dull skin's sheen makes brown bars of them at dusk
 car.material("C_Shroud", "plastic_fine", 0.034, rough=1.1, bump=1.2)
 car.material("C_Face", "plastic_fine", 0.042, rough=1.0, bump=0.5)
 car.material("C_Mirror", "plastic_fine", 0.032, rough=0.85, bump=0.4)
@@ -769,6 +770,7 @@ def floor():
         rings = [(0.0, 1)] + [(0.0100 * k, 6 * k) for k in range(1, 7)]
         holes = [Hole(moved2(h.outline, *c), h.depth, h.edge, h.floor, arc=1) for h in grille(circle(0.0660, 60), 0.0017, rings=rings, depth=0.003)]
         out.append(side.lifted(wave(0.0012, 0.15, 82 + s_)).sheet(0.04, "C_Carpet"))
+        out.append(side.lifted(Lift(lambda uv: np.full(len(uv), -0.004))).sheet(0.06, "C_Dark").flip())         # their other side: past the front wheel one saw the toe board's carpet through them
         out.append(panel(side.lifted(Lift(lambda uv: np.full(len(uv), 0.0042))), moved2(o, *c), holes, 0.0020, 0.0050, 0.012, mat="C_Plate"))
     # Sills: carpet over the step between the door's rubber and the floor.
     sill = loft([[(0.592, y, -0.385), (0.596, y, -0.276), (0.640, y, -0.272)] for y in (0.752, 0.3, -0.3, -0.62)], [0, 0.012, 0], 0.03, (0, 0.2, 0.3)).lifted(wave(0.0014, 0.14, 84))
@@ -812,7 +814,10 @@ def rear():
     # Under the quarter windows: a black cap, tan leather down to the shelf.
     ys = np.linspace(-0.279, -0.604, 6)
     zq = lambda y: 0.2010 + 0.075 * (-0.29 - y) + 0.0085
-    cap = loft([[(0.6860, y, zq(y) - 0.022), (0.6745, y, zq(y) - 0.018), (0.6740, y, zq(y)), (0.7200, y, zq(y) + 0.001)] for y in ys], [0, 0.003, 0.006, 0], 0.014, (0.2, 0, 0.5))
+    def pane(y):                                                   # its outer edge stood out under the glass
+        h = car.shell.ray((0.60, y, zq(y) + 0.002), (1.0, 0, 0), "glass", True)
+        return min(0.7200, h[1][0] - 0.0025) if h is not None else 0.7200
+    cap = loft([[(0.6860, y, zq(y) - 0.022), (0.6745, y, zq(y) - 0.018), (0.6740, y, zq(y)), (pane(y), y, zq(y) + 0.001)] for y in ys], [0, 0.003, 0.006, 0], 0.014, (0.2, 0, 0.5))
     side = loft([[(0.6400, y, -0.280), (0.6400, y, -0.030), (0.6720, y, zq(y) - 0.024), (0.6875, y, zq(y) - 0.021)] for y in ys], [0, 0.08, 0.012, 0], 0.014, (0, -0.4, 0.1)).lifted(wave(0.0010, 0.2, 92))
     out.append(both(cap.sheet(0.03, "C_Hood") + side.sheet(0.04, "C_Tan")))
     # The trim stands further in than the door does: its front edge is closed.
@@ -824,7 +829,7 @@ def rear():
     out.append(both(edge_))
     # The wall behind the seats, its shelf under the glass, the trims beside the rear window.
     wall = loft([[(x, -0.590, -0.130), (x, -0.592, 0.188), (x, -0.6000, 0.2030), (x, -0.6120, 0.2030)] for x in np.linspace(-0.675, 0.675, 7)], [0, 0.012, 0.004, 0], 0.03, (0, 0, 0.3)).lifted(wave(0.0010, 0.22, 93))
-    out.append(wall.sheet(0.05, "C_Tan"))
+    out.append(wall.sheet(0.05, "C_Tan") + wall.lifted(Lift(lambda uv: np.full(len(uv), -0.004))).sheet(0.08, "C_Dark").flip())      # and its back, for the eye and the sun behind the engine's grille
     head = loft([[(x, -0.555, 0.540), (x, -0.578, 0.496), (x, -0.5960, 0.481), (x, -0.6120, 0.481)] for x in np.linspace(-0.49, 0.49, 7)], [0, 0.012, 0.004, 0], 0.02, (0, 0, 0.3))
     out.append(head.sheet(0.04, "C_Hood"))
     car.add("Cabin_Lining", Geo.join(out), 0.045)
@@ -894,4 +899,5 @@ def age(made, *rest):
 
 if "Cabin_Binnacle" in car.nodes and not QUICK:
     car._age = age
+tuck(car, nodes="Cabin_Lining", only=[((-0.57, 0.08, 0.50), (-0.49, 0.16, 0.57)), ((0.49, 0.08, 0.50), (0.57, 0.16, 0.57))])      # the header's corners over the pillars
 car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Roof": 0.45})

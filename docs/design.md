@@ -4375,7 +4375,8 @@ Every level was set by measurement; nobody has listened to it by ear yet.
 **The thunderstorm** (`GlpStorm`, `sky_bolt.py`, `dress.py` `bolt`; T12). The storm's clock belongs to the sound, so that flash and thunder belong together. A stroke has two to five return strokes
 a twentieth of a second apart and a glow between them; the channel is broken up like the real one, with branches that only the first return stroke lights. For a third of a second it borrows the
 hour's directional light, which under a deck of rain is weak and throws no shadow anybody misses; a second shadowed light would want its own shadow maps. The deck lights up from
-within round the channel (the dome's `Flash`). The channel is a row of rods, at least a pixel and a half wide. It stayed invisible at first, for two reasons: a render state made anew keeps the
+within round the channel (the dome's `Flash`). The engine takes the borrowed light for a sun, and lit ten kilometres of air, the haze and the rain's volumetric fog with
+it: by night the range stood as a pale wall under a dark deck. During a stroke all three keep the light they had (0.93). The channel is a row of rods, at least a pixel and a half wide. It stayed invisible at first, for two reasons: a render state made anew keeps the
 bounds it finds, and those were still the resting rod's, five kilometres under the land; and the engine's `SmoothStep` gives nought everywhere when its edges fall, so that the cloud that should
 hide only the channel's top hid all of it. `-GlpStroke=<metres>,<degrees>,<s>` holds a stroke for a picture, and the log says how many pieces were laid.
 
@@ -4474,6 +4475,117 @@ turns it on, because it has only been tried in windows nobody looks at, where NV
 engine's Development build, whose debug keys were still bound: F5, the game's key for a new credit, also switched the picture to the shader-complexity view, which has no light, and nothing switched it back. F11 and Alt+Enter were taken by
 the engine before the game saw them, and its handling applies the settings as they stood at the start: the graphics chosen since then were undone and the frame cap lifted. All of these bindings are off, the game handles both keys itself
 (over the menu and in the showroom too), and it was tried with real key messages to a hidden window. The self test looks at the settings as the engine has read them.
+
+### The title as a photograph, water that stands, and a third round against photographs (0.93.0)
+
+**A photographer's title** (`AGlpGame::SyncStage`, `FGlpTitle`). The title used to turn the camera round the car behind a dark box of text. The show car now stands 52 m past the start, where the range's highest peak is right behind it, and
+the camera goes slowly along five short pieces of path with a long lens (24 to 27 degrees upright) and a shallow depth of field, from the side the sun lights: the paths are mirrored when the hour's sun is on the other side.
+The type stands beside the car on a soft shade; the menu does the same, so that a paint is seen on the car while it is chosen. In a window narrower than 3:2 the lens is wider and the type stands under the car.
+
+**A screen's own pixels** (`DefaultEngine.ini`, `GlpGraphics`). Windows told the game a smaller screen wherever its scale is above 100 %, and stretched the picture: at 150 % a 2560 x 1440 screen got 1707 x 960. The game now asks for the
+real pixels. That is up to 2.25 times the work, so the card's suiting measures again when the window has 1.3 times the pixels it was measured for, and has one more step to go down by: RESOLUTION, a percentage of the screen's own
+(the DLSS mode works on top of it). What the player chose by hand stays. The step that follows from the first timing is a guess, and at 2560 x 2880 it was far too careful (59.5 ms, then 16.6): where the time leaves room for it,
+the next finer step is tried (`GlpGraphics::Finer`), and none the card has failed at a second time. A timing that a player breaks off by starting at once leaves the step its times pointed to, not the heaviest picture.
+
+**Water that stands** (`RoadWater`, `road_water.py`, ABI 12). The rain's puddles were a picture. The simulation now reads the same field as the road's shader (the shader's noise at half its size travels in the library), so a wheel meets the
+puddle that the driver sees: it loses grip and drags, the more the faster, the water goes up beside the car (`Puffs`), and it is heard in the wheel arches. The Godot version drew its puddles by another rule; the
+simulation takes either (`PuddleMap`). The prairie's wind (`PrairieWind`: 6 m/s, in gusts that depend on time alone, so that a credit can be repeated) blows on the car and sings in its windows.
+
+**What the third round of critics found.** Six critics held 0.92.0's pictures against photographs. The worst of it was harm done by the last night's own repairs:
+
+- *Light.* The tail lamps' red, moved into the tail to look right on the road, lit the bumper from inside like a light bar. The road and the ground now have a light channel of their own and the car is not in it; each lamp has its own light, since a
+  single one as wide as the tail lay on the wet road as a sheet. The clear night's moon lit the land from 14 degrees, where it stands in the photographed sky, so that the road got a quarter of its light: the light (not the moon one sees) now comes
+  from 28 degrees and the sky's own is two and a half times as strong. Rain at dusk is open by two thirds of a stop more and bluer. The haze of the night's and the grey day's range is measured in the photograph where the range stands, not
+  all round. Under a deck the wide sun mirrored itself in the windscreens as a white sheet: its highlight is off, the photographed deck is the only thing mirrored. A lamp through the wet windscreen was nine dots, the pattern of the
+  blur's own taps: 24 on a spiral, each held to eight times white.
+- *Tail lamps* burn alike: the glow was the lens's own colour, and the 458's and the BRZ's glass is so dark in their models that they lay like paint in the night. A plain lens is now as bright as the best of them.
+- *Rain at night* had the clear night's repair missing: under an even deck land has a tenth of the sky's light, here it had a thirtieth.
+- *Signs* burnt out in the main beam, green and letters alike: their sheeting's light now ends in a soft shoulder, and the traffic light's dark lenses no longer answer like cat's-eyes.
+- *The road in the rain* had four airbrushed ribbons in the wheels' tracks: the film of water there is broken by the road's noise and its contrast halved, the puddles' edges are ragged, and the sheen is that of rough wet stone (0.24). Each path counts its metres from its own start, so where two meet that noise broke off along
+  a ruler's edge; there the film is now the same on both sides.
+- *The shoulder* ended in a knife's edge: the ground beside it takes the gravel's own colour and thins out by its noise. Bare soil was pink beside it by day and lilac in the rain, which three changes of its colour had not
+  cured: it was the sky's sheen. A specular of 0.25 mirrors as fully at a flat look as a polished floor (the engine takes fifty times the head-on value); at the gravel's own 0.05 it is soil.
+- *Wires.* 0.92's opaque lines, a pixel wide with holes in their mask, stood before the sky as beaded ropes and before the woods as pale ones, six to twenty times too strong: a conductor of 15 mm covers a twentieth
+  of a pixel at two hundred metres, and no opaque colour is right before both. The power line is translucent now, a pixel wide and as much paler (`wire.hlsl`, `Share`). The ropes of the loop and the bridge keep the masked line,
+  which hides the dashes of the modelled ones. *The loop's foot*, seen flat along its grating, closes as steel does, in panels of two metres with a dark joint between them.
+- *Mirrors* draw no shadows (they would cost a millisecond), so that a truck close behind seemed to float: every vehicle carries a dark patch under it that only the mirrors see.
+
+**Hands** let go. The fingers were one closed piece; each hand's ten bones now open them a little before the hand leaves the rim and close them when it has it again (`GlpArms`).
+
+**The cars, outside.** What the free models leave out, a photograph shows at once (`car_gaps.py`, `car_bands.py`, `car_panes.py`, `car_outside.py`). Where a door's edge touches its neighbour there was no gap: a black ribbon 5 mm wide now
+lies in each slit, at most a millimetre off it. A window ended in paint: real glass is bonded behind a printed black band, so each pane that did not already meet black has one (the 205 its rubber), with its inner edge evened over 4 to
+5 cm, for the models' own edges are ragged. The BRZ's rims stood in their tyres with a hand's breadth of rubber to spare and are 15 % larger, their spokes at least 12 mm clear of the caliper. The 458's and the Clio's bonnets are
+modelled in two halves whose normals part along the middle, where every highlight broke: they are turned to a common direction over 15 cm each way. A black sheet closes each floor from below, drawn in from the sills: the sun came through
+the models' open floors and lay as specks inside the shadow (1432 cm2 under the Testarossa, 179 now).
+
+**Trees.** A cottonwood's crown was one egg cut along its envelope, which the eye takes for a hedge: three of the four models now have lobes 0.8 to 1.3 m high, and the fourth, which has none, only stands within 18 m of another cottonwood
+(`woody_core.py`, `scatter.py`). No tree's nearest neighbour is the same model. The crowns' widths 10, 25 and 40 % below the top were measured on photographs (0.50 to 0.64, 0.83 to 0.88, 0.87 to 0.95 of the widest). The far aspens' colour
+is that of leaves in summer, not of their bark; weeds and grass spill under the deck and to the loop's feet, where a mask had kept everything away; and what `scatter.py` had put into the buildings (it no longer found their folder) is gone.
+
+**Wipers.** Until now a pair drawn on the glass swept while the model's own lay parked beside it, and the drawn one had no thickness. Every car has a real pair now (`car_wipers.py`; the Testarossa had one), which the game turns as it turns
+the needles, and the parked ones of the models are gone. A wiper is one stiff piece that turns about a single axis, tilted and curved so that over the whole sweep it stays as close to the curved glass as a stiff blade can; the fan that the
+windscreen's shader clears of drops (`GlpWindscreen.cpp`, `Blades`) is measured from where the driver sees that blade pass. On the most strongly curved glass (458, McLaren, BRZ) the blade dips 9 to 15 mm into it on its way, which cannot be
+seen from the seat.
+
+**Cabins.** The lids of the dashboards were as bright as the road and blue: more than half of their light was the engine's reflection of the sky at a flat look, not the material. The skins are duller and a hair warm now, with a finer grain
+(`cabin_lib.py`, `cars.py` `DULL`). The numerals' own shade no longer darkens them at night, and the needles of the 205 and the Clio are orange. The mirrors show each car's own back in its own paint: a lilac bar in the Testarossa's was its red
+engine cover (`car_mirror_own.py`). What stood through the paint for everybody outside (trims, seals, corner plates; `cabin_tuck.py`) goes back under it, as far as nobody in the seat can see the difference.
+
+**Sleeves** (`driver_arms.py`). The overall was simulated for the look from outside on threads 18 mm apart, and half a metre from the driver's eye it was modelling clay. Each sleeve is now cut and simulated by itself, for each car and side:
+threads 3 mm apart, longer and wider than the arm, on an arm that is nearly straight at first and bends to the wheel, which is what makes a worn sleeve's folds; with a seam, two rows of stitches and a visible weave.
+
+### The blow from the seat (0.93.0)
+
+The crash and the knocks before it (requests T5 and T6): `GlpCrash`, `GlpDamage`, `Scripts/world/crash*.py`. The Godot version set the behaviour (the wreck slides on for two seconds, then the replay with a slow second); the
+looks are new.
+
+**Who records.** The simulation hands out only the player's own recorded pose, so the replay is a recording of the game's own: every frame the car with its wheels, the traffic, the train and the herd (a ring of 2400 frames).
+What flies and burns is not recorded but played again from the blow, whose seed decides everything: the wreck of the replay is the wreck of the crash, dent for dent. The replay shows up to 6.4 s before the blow, the first second
+after it at 0.35 of its speed, then 2.6 s more, 11.86 s as before, so that the simulation's own clock holds. The simulation stops moving anything when its two seconds are over; the recording goes on by itself until the wreck has slid
+to a stop (7 m/s2, along the ground, short of what stands in the way) and the traffic has passed. Where the wreck comes to rest more than 14 m from the blow, the replay cuts to a second camera there.
+
+**Metal.** Dents are vertices moved on the processor, not a material that pushes them: Nanite draws a flat door as two triangles, which have nothing to bend, and every paint of every car would carry the field for as long as the
+car exists. A sound car is the level's own Nanite car and costs nothing; from the first blow on it is drawn by its crash file (`crash_prepare.py`: the same body cut finer, some thirty parts that can come off, the bonnet cut out
+along its shut lines, the panes one by one). The field is a buckling sheet's: what lies before the blow is pushed along, what lies behind is squeezed, and since steel does not get shorter the lost length goes into folds, triangle
+waves with sharp creases, for sheet steel buckles in flat facets. The bonnet is held by its hinges and stands up as a tent, its ridge askew and its two halves bowed: a straight ridge between even faces was a cardboard box's. Under it
+is an engine bay (`crash_innards.py`; a luggage tub in the mid-engined cars), since a hole with the road behind it gives a wreck away at once. The engine leaves out a mesh whose pipelines are still being compiled, so the sound body
+stays on screen until the crash file's are ready, half a second at most.
+
+**Paint.** The two paint materials exist a second time ("hurt"), made by the same functions as the first, with clear coat, colour coat, primer and bare metal laid open by the vertices' colours: red along a crease, green where
+something scraped, blue for soot. The underside, which a car on its roof shows, is near-black underseal with a little dirt: the paint's dust, laid on from the side, had drawn a parquet floor there.
+
+**What the simulation leaves out.** It stops the car where it touches. The drawn car goes on by as much as its nose folds up (a twentieth of a second), its tail comes up and falls back on its springs, and a wheel beside a hard blow
+may come off and roll away while that corner comes down on its brake disc. A struck car keeps its lane in the simulation and drives on; here it is moved from the blow on by the blow's own impulse, braked and turned, and bent by its
+own model's crash file.
+
+**The wreck's own way** (`FWreck`). The simulation takes the speed away from two that meet and lets the wreck drive on through the other one; what it lets roll stands still on its edge when its two seconds are over. From such a blow on the
+wreck moves by itself: the two share their momentum and part a little (1.05 to 1.1 of the closing speed), a blow beside the middle turns both, one that catches less than half of the front (`Caught`) turns them round and lets them pass each other.
+The land it slides on is the simulation's, and a road lies some centimetres above that: the wreck keeps the height that the car itself had there on its recorded way, or its wheels stand in the asphalt.
+A truck or a bus of eleven tons keeps its lane, brakes a quarter of a second after the bang and pushes the wreck before its bumper. What rolls goes on as a box on twelve points with friction until it lies on a side. The camera behind the car stays level
+and keeps its heading meanwhile: fastened to a rolling wreck it showed sky and ground by turns.
+
+**Fire, smoke, dust, steam** are our own fluid simulations (`crash_fluid.py`, on the graphics card: a burst takes a minute, Blender's ten), not photographs under a licence: sheets of 64 pictures with the light of six directions, the
+motion between two pictures and the flame's glow in cd/m2. The hour's sun, sky and the fire itself light them. The flame passes through a film's response before it meets the engine's: thinner than the daylight behind it, it is not
+seen; then it is compressed by its strongest channel and layer by layer, yellow in the middle and red at the edges as on a photograph. The engine's own curve turned every flame peach. Soot is what glows: a hot gas without any is a
+pale blue flame that daylight drowns, and counted as bright it stood round every billow as an orange veil with an outline. What the soot has radiated away is carried along with the gas it came from, as heat is: kept as a share
+of the mixture, thinning with fresh air lit every rim up again. The torn, knotted look comes from small eddies fed by the shear, three times as strong as at first. A petrol fire has some ten thousand cd/m2, far less than a black body of its heat (670 000), which came out
+as cream. The flame's sheet is thinner than the simulation's cells, so the pictures are taken with two rays a cell and way: with one its rims were a saw's teeth from the driver's seat. The burst starts from the sheet's later,
+torn-up pictures and swells out of the bonnet's fold, which hides where the flames begin from ahead and from the seat; it goes with the car, and on one that still moves it leans back over the roof. Doors do not burn: after a blow in
+the side it is the engine or the tank. Smoke and steam are many thin puffs, each past its first pictures, for a few thick ones are seen one by one. At night the camera stops down before the fire, to EV 7.8 outside and 9.3 from the
+seat, where the flames fill half the picture, and does so as the light comes up, within a tenth of a second: an eye's half second left the cabin a white sheet. What burns is held to so many times the picture's white, 3.5 for the ball of fire before
+the driver, 8 for the small flames after it and 30 from the road, where it still has a middle and an edge and outshines the smoke that it lights. By day the ball burns at two thirds from the seat: before the eyes it stands several times as large, its finest
+tongues a hand wide, and as bright as from the road it was one even orange wall; the small flames burn half as bright again there and their smoke is thinner, or it hides them. The light the fire
+throws is that of soot at 2000 K, which has next to no blue: with a tenth of blue in it the blue bonnet stood lilac before the driver.
+
+**Glass.** The windscreen is laminated: it stays, a web drawn on the pane's own mesh before its glass (`crash_sheets.py`, `glass`). Its cracks are laid one after another: rays run to the frame, fork on their way and stop where they meet another, rings go
+from ray to ray, a fainter line beside some of them is the inner pane's. The sheet holds the way to the nearest crack, not a picture of it, so that a line is a millimetre wide however near the eye is; painted, the finest was three and looked like chalk. No crack begins or ends in the open; loose pieces that glinted where they stood right for the sun looked like straws in the air. On photographs cracks are white lines everywhere, brighter and
+duller over a hand's breadth, and so they are here. Side and rear panes are toughened and fall as crumbs, the lamps go to splinters.
+
+**From the seat** the shell only casts its shadow, but the bonnet, the front and the bay are drawn once the metal has moved. The red flash at the screen's edge of the Godot version is left out: nobody sees one. In the replay the
+round dials are off, as they were there.
+
+**Bushes** stood up through the cabin of a wreck that had come to rest among them: those under the car are pressed down for as long as it stands there. The same list, trees and all, is what the camera by the road looks for a gap
+between; where there is none it stands higher.
 
 ## Unreal Engine version (`unreal/`)
 

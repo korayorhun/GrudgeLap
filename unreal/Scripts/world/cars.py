@@ -26,18 +26,33 @@ c *= 1.0 + Fuzz * 1.8 * edge * edge * edge;
 Occlusion = Orm.r * Vertex.a;
 Roughness = clamp(Orm.g * Rough, 0.04, 1.0);
 Specular = lerp(Shine, 0.18, saturate(Fuzz)) * lerp(0.35, 1.0, Vertex.a);
+// Lean: little light comes out of a black skin's body, most of what one sees of it lies on its grain (CABIN_FILL_HLSL). With all of its colour in the body it stood in the sun like clay (0.93).
+Body = c * (1.0 - Lean);
 return c;"""
 
 
 CABIN_FILL_HLSL = """// The daylight that comes in through the windows (MPC_Weather's AirLight; a: the share of the light outside that reaches a cabin): mostly from above and the
 // sides, less in the gaps and the footwell (the vertex colours' occlusion).
-return Colour * Shade * Air.rgb * Air.a * lerp(0.3, 1.0, saturate(N.z * 0.5 + 0.5));"""
+float3 day = Colour * Air.a * lerp(0.3, 1.0, saturate(N.z * 0.5 + 0.5));
+// Sheen: the sky on a black grained skin that faces up, of which the engine's reflections find next to nothing in here (0.93). The flatter the skin is seen the more it gives back: a band of light
+// along the glass, dark towards the driver; N has the grain, whose slopes break it. up: how steeply the mirrored ray climbs, from the bright sky over the land to the darker one above it, to the
+// header and the roof at last, or down onto the bonnet.
+float3 v = normalize(V);
+float facing = dot(N, v), up = 2.0 * facing * N.z - v.z, glance = pow(1.0 - saturate(facing), 5.0);
+float sky = glance / (1.0 + 2.5 * glance) * smoothstep(0.35, 0.85, N.z) * smoothstep(-0.25, 0.15, up) * lerp(1.35, 0.45, smoothstep(0.12, 0.60, up)) * (1.0 - smoothstep(0.65, 0.95, up));
+// Cool: how blue that light is; bluer than this a black dashboard looks painted blue, for the picture's white is the sun's, not the sky's (0.93).
+return Shade * Air.rgb * (day + Sheen * sky * 2.0 * min(Air.a, 0.3) * float3(1.0 - Cool, 1.0, 1.0 + Cool));"""
 
 
-def daylight(m, colour, shade, x, y):
-    """The light a cabin's surface gives back of the day outside, cd/m2: the engine's own bounced light hardly finds its way in."""
+def daylight(m, colour, shade, x, y, sheen=None):
+    """The light a cabin's surface gives back of the day outside, cd/m2: the engine's own bounced light hardly finds its way in. sheen: how much of the sky a dark skin mirrors (none without)."""
     air = scene.node(m, unreal.MaterialExpressionCollectionParameter, x, y, collection=eal.load_asset("/Game/GrudgeLap/Materials/MPC_Weather"), parameter_name="AirLight")
-    return ue.custom(m, CABIN_FILL_HLSL, {"Colour": colour, "Shade": shade, "Air": air, "N": scene.node(m, unreal.MaterialExpressionPixelNormalWS, x, y + 100)}, {}, x=x + 300, y=y, description="Daylight in the cabin")
+    # Below 0: a little warm. The engine's own reflection of the sky on the same skin is blue, and the two together have to come out grey.
+    cool = scene.node(m, unreal.MaterialExpressionConstant, x, y + 400, r=0.0) if sheen is None else ue.scalar(m, "Cool", -0.12, x, y + 400)
+    if sheen is None:
+        sheen = scene.node(m, unreal.MaterialExpressionConstant, x, y + 300, r=0.0)
+    return ue.custom(m, CABIN_FILL_HLSL, {"Colour": colour, "Shade": shade, "Air": air, "N": scene.node(m, unreal.MaterialExpressionPixelNormalWS, x, y + 100), "V": scene.node(m, unreal.MaterialExpressionCameraVectorWS, x, y + 200),
+                                          "Sheen": sheen, "Cool": cool}, {}, x=x + 300, y=y, description="Daylight in the cabin")
 
 
 def both(m, a, b, x, y):
@@ -91,14 +106,15 @@ def cabin_master(name="M_Cabin", bones=False):
     mel.connect_material_expressions(raw, "A", rgba, "B")
     made = ue.custom(m, CABIN_HLSL, {"Base": (reads["Base"], "RGB"), "Orm": (reads["Orm"], "RGB"), "Vertex": rgba, "Tint": ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -1050, 800),
                                      "Rough": ue.scalar(m, "Rough", 1.0, -1050, 950), "Fuzz": ue.scalar(m, "Fuzz", 0.0, -1050, 1030), "Shine": ue.scalar(m, "Shine", 0.5, -1200, 1030), "N": node(m, unreal.MaterialExpressionVertexNormalWS, -1050, 1100),
-                                     "V": node(m, unreal.MaterialExpressionCameraVectorWS, -1050, 1200)}, {"Occlusion": 1, "Roughness": 1, "Specular": 1}, description="Cabin")
+                                     "V": node(m, unreal.MaterialExpressionCameraVectorWS, -1050, 1200), "Lean": ue.scalar(m, "Lean", 0.0, -1200, 1110)}, {"Occlusion": 1, "Roughness": 1, "Specular": 1, "Body": 3}, description="Cabin")
     metal = node(m, unreal.MaterialExpressionMultiply, -700, 1000)
     mel.connect_material_expressions(reads["Orm"], "B", metal, "A")
     mel.connect_material_expressions(ue.scalar(m, "Metal", 0.0, -1050, 1300), "", metal, "B")
     bump = ue.custom(m, "return normalize(float3(Normal.xy * Bump, max(Normal.z, 0.05)));", {"Normal": (reads["Normal"], "RGB"), "Bump": ue.scalar(m, "Bump", 1.0, -1050, 1380)}, {}, y=500, description="Bump")
-    lit = ue.custom(m, "return Base * Lit.rgb * On;", {"Base": (reads["Base"], "RGB"), "Lit": ue.vector(m, "Lit", (0.0, 0.0, 0.0, 0.0), -1050, 1500), "On": lamps_on(m, -1050, 1650)}, {}, y=1500, description="Lit")
-    return ue.finish(m, usages=("nanite",), base=(made, "return"), normal=bump, roughness=(made, "Roughness"), occlusion=(made, "Occlusion"), specular=(made, "Specular"), metallic=metal,
-                     emissive=both(m, shining(m, lit, -150, 1500), daylight(m, (made, "return"), (made, "Occlusion"), -600, 1750), 50, 1500))
+    # Times the vertex colour (a glow that fades, a red print among white ones); it holds no occlusion, which would eat the numerals: that is its alpha.
+    lit = ue.custom(m, "return Base * Vertex.rgb * Lit.rgb * On;", {"Base": (reads["Base"], "RGB"), "Vertex": rgba, "Lit": ue.vector(m, "Lit", (0.0, 0.0, 0.0, 0.0), -1050, 1500), "On": lamps_on(m, -1050, 1650)}, {}, y=1500, description="Lit")
+    return ue.finish(m, usages=("nanite",), base=(made, "Body"), normal=bump, roughness=(made, "Roughness"), occlusion=(made, "Occlusion"), specular=(made, "Specular"), metallic=metal,
+                     emissive=both(m, shining(m, lit, -150, 1500), daylight(m, (made, "return"), (made, "Occlusion"), -600, 1750, ue.scalar(m, "Sheen", 0.0, -900, 1900)), 50, 1500))
 
 
 def level_materials():
@@ -126,8 +142,8 @@ def surfaces(package, path, master):
                 # A drawn face (one metre to the sheet) is read by the driver from the first frame on: it stays whole in memory.
                 maps[parameter] = ue.texture("Cabin", "T_" + os.path.splitext(os.path.basename(file))[0], file, kind, flip_green=kind == "normal", stay=key == "base" and row["metres"] == 1.0)
         tint = tuple(pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))
-        scalars = {"Repeats": 1.0 / row["metres"], "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
-                   "Shine": extras.get("specular", row.get("specular", 0.5))}
+        scalars = {"Repeats": 1.0 / (row["metres"] * extras.get("size", 1.0)), "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
+                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0)}
         # Lit: a face or a legend that shines at night, its colour (linear) as a share of the screen's white.
         light = tuple(extras.get("lit", row.get("lit", (0.0, 0.0, 0.0))))[:3] + (0.0,)
         made[name] = ue.instance(package, f"MI_{name}", master, scalars=scalars, vectors={"Tint": tint, "Lit": light}, textures=maps)
@@ -135,8 +151,11 @@ def surfaces(package, path, master):
 
 
 # A windscreen's real wipers (nodes Wiper_L, Wiper_R): how far each turns about its spindle over a sweep, degrees, clockwise seen from outside, and how much
-# longer it is than its model, whose driver's blade stopped six degrees under the horizon; GlpWindscreen::Blades has the fans they clear.
-WIPERS = {"flat12": {"L": (-80.0, 1.36), "R": (40.0, 1.20)}}
+# longer it is than its model, whose driver's blade stopped six degrees under the horizon; GlpWindscreen::Blades has the fans they clear. All but the flat12's are car_wipers.py's, which
+# prints these rows and those.
+WIPERS = {"flat12": {"L": (-80.0, 1.36), "R": (40.0, 1.20)}, "v8": {"L": (89.0, 1.0), "R": (75.0, 1.0)}, "hothatch": {"L": (86.0, 1.0), "R": (84.0, 1.0)}, "five": {"L": (82.0, 1.0), "R": (92.0, 1.0)},
+          "458": {"L": (92.0, 1.0), "R": (76.0, 1.0)}, "clio": {"L": (82.0, 1.0), "R": (88.0, 1.0)}, "turbohatch": {"L": (82.0, 1.0), "R": (89.0, 1.0)},
+          "estate": {"L": (91.0, 1.0), "R": (93.0, 1.0)}, "fleet": {"L": (88.0, 1.0), "R": (87.0, 1.0)}, "brz": {"L": (88.0, 1.0), "R": (76.0, 1.0)}}
 
 
 def gauges(key, package, car, path, live):

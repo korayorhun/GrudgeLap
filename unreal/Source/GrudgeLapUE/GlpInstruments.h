@@ -94,6 +94,7 @@ private:
 	{
 		TStrongObjectPtr<class UTextureRenderTarget2D> Target;
 		FString Shown;
+		double Since = -1.0;   // ClockRun when it was drawn last
 	};
 	void Draw(UObject* WorldContext, const FString& Name, FPicture& Picture) const;
 

@@ -80,7 +80,7 @@ namespace
 		{ -63.f, 0.009f, 0.f, 1.f, 0.0085f, 0.f }, { -13.f, 0.f, 0.f, 1.f, 0.f, 0.f },
 	};
 
-	constexpr float Reach = 14.f;   // m: past it nothing beside the road is heard to answer
+	constexpr float Earshot = 14.f;   // m: past it nothing beside the road is heard to answer
 }
 
 void FGlpStructures::Begin(const FGlpLibrary& Library, glp_session Session, const TArray<FVector3f>& Posts)
@@ -186,14 +186,14 @@ void FGlpStructures::Find(const glp_state& State, const glp_car_spec& Spec, FFou
 	for (const FReflector& Of : Reflectors)
 	{
 		const FVector3f Way = Of.At - Car;
-		if (FMath::Abs(Way.X) > Reach + Of.Radius || FMath::Abs(Way.Z) > Reach + Of.Radius || FMath::Abs(Way.Y) > 8.f)
+		if (FMath::Abs(Way.X) > Earshot + Of.Radius || FMath::Abs(Way.Z) > Earshot + Of.Radius || FMath::Abs(Way.Y) > 8.f)
 		{
 			continue;
 		}
 		const float Across = Way | Right, Along = Way | Ahead;
 		const float Side = FMath::Max(FMath::Abs(Across) - Of.Radius, 0.5f);
 		const float Strength = Of.Size * FMath::Exp(-FMath::Square(Along / (1.2f + Of.Radius))) * FMath::Min(1.f, FMath::Pow(1.5f / Side, 1.3f));
-		if (Side < Reach && Strength > Strongest)
+		if (Side < Earshot && Strength > Strongest)
 		{
 			Strongest = Strength;
 			Out.Passing = Strength;
