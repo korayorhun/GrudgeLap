@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
 PackageIdentifier: KorayOrhun.GrudgeLap
-PackageVersion: 0.96.0
+PackageVersion: 0.97.0
 InstallerType: inno
 Scope: user
 InstallModes:
@@ -11,7 +11,7 @@ UpgradeBehavior: install
 ReleaseDate: 2026-12-26
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/korayorhun/GrudgeLap/releases/download/v0.96.0/GrudgeLap-Setup-0.96.0.exe
-  InstallerSha256: D0393D4055CD8DB541F52ED14198BC60490CCA22FF97F4C201DA776BA4FC3352
+  InstallerUrl: https://github.com/korayorhun/GrudgeLap/releases/download/v0.97.0/GrudgeLap-Setup-0.97.0.exe
+  InstallerSha256: 60F404D2040D4B887519BF7DE3E5F20211523FE3F65FB7BD8448D6F0C7C34946
 ManifestType: installer
 ManifestVersion: 1.12.0
