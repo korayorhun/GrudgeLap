@@ -16,6 +16,10 @@ import stale
 import ue
 from ue import SOURCES, eal, log, mel, scene
 
+FACES_SOFT = 0.4       # sizes smaller, of the 0.7 the engine takes off at the 75 % the game draws at (log2 of it, less 0.3); with all of them the small dials' print could not be read at 1080 lines
+FACES_HLSL = """// Millimetres of the face under one pixel of the input. Its strokes are about one wide: on a tall or a fine screen they cover pixels enough and stay as sharp as they are drawn.
+float pixel = 20.0 * Depth / (View.ViewToClip[1][1] * View.ViewSizeAndInvSize.y);
+return Soft * smoothstep(0.50, 0.80, pixel);"""
 KEYS = ["flat12", "v8", "hothatch", "five", "turbohatch", "saloon", "estate", "fleet", "458", "bravohgt", "bravo16", "leoncupra", "brz", "clio"]
 CABIN = os.path.join(os.path.dirname(SOURCES), "Cabin")
 
@@ -116,6 +120,10 @@ def cabin_master(name="M_Cabin", bones=False):
         default = ue.texture("Built", f"T_{stand_in}", os.path.join(SOURCES, "Built", f"{stand_in}.png"), kind)
         reads[name] = node(m, unreal.MaterialExpressionTextureSampleParameter2D, -1050, 250 * i, parameter_name=name, texture=default, sampler_type=ue.KIND[kind][2])
         mel.connect_material_expressions(uv, "", reads[name], "UVs")
+        if name == "Base":
+            reads[name].set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_BIAS)
+            soft = ue.custom(m, FACES_HLSL, {"Soft": ue.scalar(m, "Soft", 0.0, -1500, 180), "Depth": node(m, unreal.MaterialExpressionPixelDepth, -1500, 280)}, {}, x=-1250, y=180, size=1, description="Soft")
+            mel.connect_material_expressions(soft, "", reads[name], "Bias")
     vertex = scene.linear_vertex_colour(m, -1050, -500)
     raw = node(m, unreal.MaterialExpressionVertexColor, -1050, -350)
     rgba = node(m, unreal.MaterialExpressionAppendVector, -800, -450)
@@ -128,8 +136,9 @@ def cabin_master(name="M_Cabin", bones=False):
     mel.connect_material_expressions(reads["Orm"], "B", metal, "A")
     mel.connect_material_expressions(ue.scalar(m, "Metal", 0.0, -1050, 1300), "", metal, "B")
     bump = ue.custom(m, "return normalize(float3(Normal.xy * Bump, max(Normal.z, 0.05)));", {"Normal": (reads["Normal"], "RGB"), "Bump": ue.scalar(m, "Bump", 1.0, -1050, 1380)}, {}, y=500, description="Bump")
-    # Times the vertex colour (a glow that fades, a red print among white ones); it holds no occlusion, which would eat the numerals: that is its alpha.
-    lit = ue.custom(m, "return Base * Vertex.rgb * Lit.rgb * On;", {"Base": (reads["Base"], "RGB"), "Vertex": rgba, "Lit": ue.vector(m, "Lit", (0.0, 0.0, 0.0, 0.0), -1050, 1500), "On": lamps_on(m, -1050, 1650)}, {}, y=1500, description="Lit")
+    # Times the vertex colour (a glow that fades, a red print among white ones); it holds no occlusion, which would eat the numerals: that is its alpha. The lamps shine through the print, not through
+    # the plate it stands on: Lit's fourth number is how light that plate is painted, and is taken off, in proportion, so that a stroke thinner than a pixel keeps its share.
+    lit = ue.custom(m, "float most = max(Base.r, max(Base.g, Base.b)); return Base * saturate((most - Lit.a) / max(most, 0.0001)) * Vertex.rgb * Lit.rgb * On;", {"Base": (reads["Base"], "RGB"), "Vertex": rgba, "Lit": (ue.vector(m, "Lit", (0.0, 0.0, 0.0, 0.0), -1050, 1500), "RGBA"), "On": lamps_on(m, -1050, 1650)}, {}, y=1500, description="Lit")
     return ue.finish(m, usages=("nanite",), base=(made, "Body"), normal=bump, roughness=(made, "Roughness"), occlusion=(made, "Occlusion"), specular=(made, "Specular"), metallic=metal,
                      emissive=both(m, shining(m, lit, -150, 1500), daylight(m, (made, "return"), (made, "Occlusion"), -600, 1750, ue.scalar(m, "Sheen", 0.0, -900, 1900), ue.scalar(m, "Panes", 0.0, -900, 1980)), 50, 1500))
 
@@ -153,7 +162,10 @@ def surfaces(package, path, master, worn=None):
         row = table[extras["surface"]]
         pbr = entry.get("pbrMetallicRoughness", {})
         scalars = {"Repeats": 1.0 / (row["metres"] * extras.get("size", 1.0)), "Rough": pbr.get("roughnessFactor", 1.0), "Metal": pbr.get("metallicFactor", 0.0), "Fuzz": extras.get("fuzz", row.get("fuzz", 0.0)), "Bump": extras.get("bump", row.get("bump", 1.0)),
-                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0), "Panes": extras.get("panes", 0.0)}
+                   "Shine": extras.get("specular", row.get("specular", 0.5)), "Lean": extras.get("lean", 0.0), "Sheen": extras.get("sheen", 0.0), "Panes": extras.get("panes", 0.0),
+                   # A drawn face (one metre to the sheet) with less of the engine's own bias: under the upscaler it reads every texture 0.7 sizes sharper than its input has pixels, strokes thinner than such a pixel
+                   # come and go with the jitter, and on the move, where nothing settles, a 200 read 260, 300 and 380 within half a second.
+                   "Soft": FACES_SOFT if row["metres"] == 1.0 and row.get("base") else 0.0}
         if worn is not None and all(abs(mel.get_material_instance_scalar_parameter_value(worn[name], key) - value) < 1e-3 for key, value in scalars.items()):
             continue
         maps = {}
@@ -164,7 +176,7 @@ def surfaces(package, path, master, worn=None):
                 maps[parameter] = ue.texture("Cabin", "T_" + os.path.splitext(os.path.basename(file))[0], file, kind, flip_green=kind == "normal", stay=key == "base" and row["metres"] == 1.0)
         tint = tuple(pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))
         # Lit: a face or a legend that shines at night, its colour (linear) as a share of the screen's white.
-        light = tuple(extras.get("lit", row.get("lit", (0.0, 0.0, 0.0))))[:3] + (0.0,)
+        light = tuple(extras.get("lit", row.get("lit", (0.0, 0.0, 0.0))))[:3] + (extras.get("ground", 0.0),)
         made[name] = ue.instance(package, f"MI_{name}", master, scalars=scalars, vectors={"Tint": tint, "Lit": light}, textures=maps)
     return made
 

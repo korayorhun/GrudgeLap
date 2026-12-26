@@ -1,6 +1,6 @@
 """Where the shoulder's real stones lie: gravel patches along the strip, single stones on the asphalt's rim, rocks on the outer verge.
 Usage: python road_place.py
-Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz, Terrain/heights.npz and Road/shaped.npz (road_edge.py); writes into Import/World/Road:
+Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz, Terrain/heights.npz, Road/shaped.npz (road_edge.py) and Road/T_Road_Noise.png; writes into Import/World/Road:
   place_<mesh>.f32     rows of 9 floats as scatter.py's: x east, height, z south, yaw (degrees), scale, normal x, normal z, tint 0..1, variant 0..1; metres
   placements.json      for every mesh its .glb, its table, how far it is drawn (metres) and whether it throws the sun's shadow
 Nothing lies on bridges, ramps and the loop, nor on another road's asphalt where two part. What stands higher than a hand keeps eight metres from the asphalt:
@@ -14,6 +14,23 @@ from road_fork import Track
 WORLD = os.path.dirname(OUT)
 EARTH = {"Straight", "Curve", "Hill", "Dip", "BankedCurve", "Spline"}
 STRIP, DROP = 2.6, 0.07
+
+
+def closed(x, z, d):
+    """How closed the stones lie at a place of the shoulder, 0 to 1: road_shaders.py's Years (gravel) and Abroad in numbers, so that the modelled stones lie where the strip's picture has stones
+    and not on the soil between them. x east, z south, d metres from the asphalt."""
+    tile = read_rgb(os.path.join(OUT, "T_Road_Noise.png")).astype(np.float64) / 255.0
+    from scipy import ndimage as ndi
+
+    def noise(u, v, k):
+        return ndi.map_coordinates(tile[..., k], [v * len(tile) - 0.5, u * len(tile) - 0.5], order=1, mode="grid-wrap")
+
+    far = [noise(x / 47.0, z / 47.0, k) for k in (0, 1)]
+    near, mid = noise(x / 6.3, z / 6.3, 0), noise((0.8 * x - 0.6 * z) / 21.0 + 0.35 * far[0], (0.6 * x + 0.8 * z) / 21.0 + 0.35 * far[1], 1)
+    waves = np.sin(0.231 * x + 0.118 * z + 1.3) + 0.8 * np.sin(-0.137 * x + 0.262 * z + 4.1) + 0.7 * np.sin(0.071 * x - 0.049 * z + 0.4) + 0.45 * np.sin(0.43 * x + 0.31 * z + 2.2)
+    away = d + 1.4 * smoothstep(-0.10, 1.00, waves) - 0.5
+    gravel = 1.00 - 0.30 * smoothstep(0.7, 2.3, away) - 0.62 * smoothstep(1.9, 4.2, away) + 0.16 * (4.0 * near - 2.0) + 0.32 * (4.0 * mid - 2.0) + 0.14 * (4.0 * far[1] - 2.0)
+    return smoothstep(0.32, 0.66, gravel)
 
 
 def main():
@@ -106,6 +123,18 @@ def main():
     put([f"stone_{a}_l" for a in "abcdef"], where, rng.uniform(0.55, 0.95, len(where[0])), 0.002)
     where = spots(0.8, lambda n: rng.uniform(0.30, 0.80, n))
     put(patches, where, rng.uniform(0.75, 1.15, len(where[0])), rng.uniform(-0.012, -0.009, len(where[0])))
+
+    # Seen from the car the strip's picture of stones is squeezed flat, chips of bark; what stands up out of it makes it gravel. As much again along the middle, half of it lying higher than the
+    # patches above, with numbers of its own; and of all the patches those go that would lie on bare soil.
+    dice = np.random.default_rng(9704)
+    where = spots(1.15, lambda n: np.clip(dice.normal(1.15, 0.42, n), 0.50, 2.2), dice=dice)
+    put(patches, where, dice.uniform(0.80, 1.25, len(where[0])), dice.uniform(-0.008, 0.002, len(where[0])), dice=dice)
+    where = spots(0.45, lambda n: dice.uniform(0.10, 0.55, n), dice=dice)
+    put(patches, where, dice.uniform(0.55, 0.90, len(where[0])), dice.uniform(-0.006, 0.002, len(where[0])), dice=dice)
+    for name in patches:
+        rows = tables[name]
+        x, z = rows[:, 0].astype(np.float64), rows[:, 2].astype(np.float64)
+        tables[name] = rows[dice.random(len(rows)) < closed(x, z, look(road, x, z))]
 
     # The banked bend's slopes stand before the driver like a cut bank: gravel in their rills, stones that have come to rest on them, more of them at the foot, which on the bend's outer side is
     # the asphalt's edge. No rock here is larger than a fist, for a wheel can reach all of it and the simulation knows none of them. All of this has numbers of its own.

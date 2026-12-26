@@ -68,6 +68,7 @@ struct FGlpDamage::FFrame
 	FVector3f Point, Push, Side, Middle, Half;
 	float Depth = 0.f, Wide = 0.f, Drawn = 0.f, Zone = 0.f, Slant = 1.f, Shift = 0.f, Fold = 1.f;
 	float Hinge = 0.f, Lip = 0.f, Broad = 0.f, Large = 0.23f;      // the bonnet: its rear and front edges (z), half its width; how much of the lost length one great fold takes up elsewhere
+	float Beam = 0.f, Long = 1.f;                                  // a crash of the nose into something narrow: how far the beam behind the bumper is drawn back beside it, and how much of the car's length pays for that
 	float Grain = 1.f;                                             // how coarse the small folds are, by how finely the crash file is cut there (crash_prepare.py, length_wanted)
 	uint32 Seed = 1;
 	EGlpStruck Struck = EGlpStruck::Wall;
@@ -137,6 +138,11 @@ FGlpDamage::FFrame FGlpDamage::Frame(const FGlpBlow& Blow) const
 		B.Lip = Lid.Min.Y * 0.01f;
 		B.Broad = Lid.Max.X * 0.01f;
 		B.Large = B.Push.Z > 0.5f ? 0.06f : 0.23f;
+		if (Blow.bCrash && B.Push.Z > 0.5f && (Blow.Struck == EGlpStruck::Trunk || Blow.Struck == EGlpStruck::Corner || Blow.Struck == EGlpStruck::Post))
+		{
+			B.Beam = 0.58f * B.Depth;
+			B.Long = FMath::Min(B.Zone, 1.f);
+		}
 	}
 	return B;
 }
@@ -146,6 +152,8 @@ FGlpDamage::FFrame FGlpDamage::Frame(const FGlpBlow& Blow) const
  * The metal before what struck goes along with it, less and less to its sides; behind, it is squeezed over a zone as deep as the blow was hard; and the length lost there goes
  * out of the surface in folds, one large one over the bonnet, hand-wide ones and small facets on them. The folds are triangle waves: sheet steel buckles in flat facets that
  * meet in sharp creases, not in waves.
+ * A trunk alone would leave the corners of the nose as they were. But a beam behind the bumper ties them together: it is drawn round the trunk like a bow, so its ends go back and in towards it, wings and
+ * lamps with them (Beam).
  */
 bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, float* Crease, float* Contact, float* Strain)
 {
@@ -153,7 +161,7 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 	const FVector3f D = P - B.Point;
 	const float S = D | B.Push, H = D | B.Side, V = D.Y, A = FMath::Abs(H);
 	const float Beyond = FMath::Max(A - B.Wide, 0.f) / B.Drawn;
-	if (S >= B.Zone || Beyond >= 2.6f)
+	if (S >= B.Zone || (Beyond >= 2.6f && B.Beam <= 0.f))
 	{
 		return false;
 	}
@@ -176,7 +184,20 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 	const float Depth = FMath::Max(B.Depth * Beside * Tall * (1.f + 0.10f * Wob) - FMath::Min(Round, B.Depth) * 0.8f, 0.f);
 	const float T = FMath::Clamp(S / B.Zone, 0.f, 1.f);
 	const float Left = 1.f - T;
-	const float Lost = FMath::Clamp(Depth * 1.5f * FMath::Sqrt(Left) / B.Zone, 0.f, 0.92f);
+	float Lost = FMath::Clamp(Depth * 1.5f * FMath::Sqrt(Left) / B.Zone, 0.f, 0.92f), Goes = Depth * Left * FMath::Sqrt(Left), Aside = 0.f, Sags = 0.f, Buckled = 0.f;
+	if (B.Beam > 0.f)
+	{
+		const float Rest = 1.f - FMath::Clamp(S / B.Long, 0.f, 1.f), Root = FMath::Sqrt(Rest), Hard = FMath::Min(B.Depth / 0.5f, 1.2f);
+		const float Bow = B.Beam * (1.f - 0.5f * FMath::SmoothStep(0.f, 1.5f, A / B.Half.X)) * (1.f + 0.25f * CrumpleNoise(FVector3f(P.X * 2.4f, P.Y * 1.6f, 0.f) + FVector3f(B.Shift * 17.f), B.Seed + 21u));
+		const float Its = Bow * Rest * Root, Pressed = FMath::Clamp(Bow * 1.5f * Root / B.Long, 0.f, 0.92f);
+		// The larger of the two, without an edge where one takes over from the other.
+		Goes = 0.5f * (Goes + Its + FMath::Sqrt(FMath::Square(Goes - Its) + 0.0025f * Rest)) - 0.025f * Root * FMath::Exp(-(Goes + Its) / 0.05f);
+		Lost = FMath::Max(Lost, Pressed);
+		Buckled = FMath::Min(1.6f * FMath::Sqrt(Pressed / (1.f - Pressed * 0.8f)), 1.f);
+		Aside = -FMath::Sign(H) * 0.13f * Hard * FMath::SmoothStep(B.Wide, B.Wide + 0.75f, A) * Rest * (1.f - FMath::SmoothStep(0.45f, 0.9f, S));
+		// The bumper's skin has lost its clips: one end hangs, the other is pressed up.
+		Sags = 0.05f * Hard * FMath::SmoothStep(0.2f, 1.1f, A) * (0.8f * CrumpleNoise(FVector3f(P.X * 1.1f, 0.f, 0.f) + FVector3f(B.Shift * 23.f), B.Seed + 27u) - 0.35f) * Rest * Rest;
+	}
 	const float Ways = FMath::Sqrt(Lost / (1.f - Lost * 0.8f));
 	// The way a panel buckles: out of a rounded box, so that nothing jumps at an edge, and square to the push.
 	const FVector3f Q = (P - B.Middle) / B.Half;
@@ -191,7 +212,8 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 	const float Fine = (S * 0.8f + H * 0.6f) / (0.115f * B.Grain) + 0.5f * Second;
 	const float Small = Tri(Fine) + Tri((S * 0.5f - H * 0.9f + V * 0.4f) / (0.145f * B.Grain) + 0.5f * Wob) - 1.f;
 	const float Top = FMath::Square(FMath::Clamp(Way.Y, 0.f, 1.f));
-	Move = B.Push * (Depth * Left * FMath::Sqrt(Left)) + Way * (Ways * B.Fold * (B.Zone * B.Large * Large * Top + 0.055f * Root * (Tri(Phase) - 0.5f) + 0.016f * B.Grain * Small));
+	Move = B.Push * Goes + B.Side * Aside + Way * (Ways * B.Fold * (B.Zone * B.Large * Large * Top + (0.055f + 0.065f * Buckled) * Root * (Tri(Phase) - 0.5f) + 0.016f * B.Grain * Small));
+	Move.Y += Sags;
 	if (Crease)
 	{
 		// As wide as the vertices are apart, or it comes out as a row of dots; and paint does not chip all along a fold.
@@ -206,6 +228,12 @@ bool FGlpDamage::Give(const FFrame& B, const FVector3f& P, FVector3f& Move, floa
 	{
 		// What struck and the skin before it: a hand's breadth deep, no wider than it was.
 		*Contact = FMath::Exp(-FMath::Square(FMath::Max(S, 0.f) / 0.05f)) * (1.f - FMath::SmoothStep(B.Wide, B.Wide * 1.25f, A)) * Tall * FMath::Clamp(B.Depth / 0.05f, 0.f, 1.f);
+		if (B.Beam > 0.f && Strain)
+		{
+			// The rest of the nose went through bushes, wire and soil, and scraped along itself: patches, more of them low down. Only for the paint: what has lost its clips (Shed) does not go by it.
+			const float Patch = FMath::Clamp(0.30f + 1.3f * CrumpleNoise(FVector3f(P.X * 6.f, P.Y * 9.f, P.Z * 6.f), B.Seed + 31u), 0.f, 1.f);
+			*Contact = FMath::Max(*Contact, 0.62f * FMath::Exp(-FMath::Square(FMath::Max(S, 0.f) / 0.30f)) * Patch * (0.45f + 0.55f * FMath::SmoothStep(0.05f, 0.35f, -P.Y)) * FMath::Min(B.Depth / 0.3f, 1.f));
+		}
 	}
 	return true;
 }
@@ -245,6 +273,9 @@ void FGlpDamage::Crumple(FFrame& B)
 	Lines.Sort();
 	const int32 Count = Lines.Num();
 	TArray<FVector3f, TInlineAllocator<9>> Pushed;
+	// The bumper's ends reach the bonnet's front edge with a part of their way only: before it lie the grille and the lock's bar.
+	const float Beam = B.Beam;
+	B.Beam *= 0.62f;
 	float Most = 0.f;
 	int32 Struck = 0;
 	for (int32 i = 0; i < Count; i++)
@@ -256,6 +287,7 @@ void FGlpDamage::Crumple(FFrame& B)
 		Most = FMath::Max(Most, Goes.Z - 0.07f);
 		Struck = FMath::Abs(Lines[i] - Middle) < FMath::Abs(Lines[Struck] - Middle) ? i : Struck;
 	}
+	B.Beam = Beam;
 	if (Most < 0.004f)
 	{
 		return;

@@ -2,6 +2,7 @@
 
 Usage: python -I range_colour.py base        work/base_{r,g,b}.npy (linear, float16) and work/class.npy on 8 m cells
        python -I range_colour.py near far    Import/World/Range/range_near.png (3 m a texel) and range_far.png (6 m), 8192 square, sRGB
+       python -I range_colour.py trees       both again from work/flat_{near,far}.npy, the pictures before their woods were stood up (three minutes each)
        python -I range_colour.py horizon     Import/World/Range/range_horizon.png (32 m), 4096 square: the land beyond
 
 Why it is done so. The satellite gives true reflectances but 10 m pixels; its processor has divided out the sunlight with a coarse elevation model, so big slopes
@@ -371,6 +372,132 @@ def paint(x, z, aerial, relief):
     return np.clip(out, 0.003, 0.88)
 
 
+# ---- the woods from the side ---------------------------------------------------------------------------------------------
+# A picture from above shows a tree on a slope as a round blot beside its shadow, and seen flat from the valley the blot is a level dash. There a tree stands upright: it hides the slope behind it as far
+# up as it is tall, stands dark before a meadow, and a wood is one tree before the next with only their lit tips to be seen. Every texel therefore takes the colour of what a sight from the circuit's middle
+# meets on its way to it. The road lies within a kilometre of there and the slopes five to fourteen off: from everywhere on it the trees stand upright.
+
+@nb.njit(fastmath=True)
+def chance(i, j, k):
+    v = (i * 374761393 + j * 668265263 + k * 1274126177) & 0xFFFFFFFF
+    v = ((v ^ (v >> 13)) * 1103515245) & 0xFFFFFFFF
+    return ((v ^ (v >> 16)) & 0xFFFF) / 65536.0
+
+
+@nb.njit(parallel=True, fastmath=True)
+def plant(tree, lum, h, cell, oi, oj, rows, cols, tall):
+    """One tree a square of cell x cell texels where the picture has one, at its darkest texel. rows, cols: its place in texels; tall: its height in metres, 0 for none. oi, oj: the block's first square."""
+    for i in nb.prange(rows.shape[0]):
+        for j in range(rows.shape[1]):
+            best, r, c, most = 1e9, 0, 0, 0.0
+            for a in range(cell):
+                for b in range(cell):
+                    p, q = i * cell + a, j * cell + b
+                    most = max(most, tree[p, q])
+                    v = lum[p, q] + 0.012 * chance(p + oi * cell, q + oj * cell, 5)
+                    if v < best:
+                        best, r, c = v, p, q
+            rows[i, j], cols[i, j] = r + 0.6 * (chance(i + oi, j + oj, 1) - 0.5), c + 0.6 * (chance(i + oi, j + oj, 2) - 0.5)
+            low = 1.0 - 0.45 * min(max((h[r, c] - 900.0) / 350.0, 0.0), 1.0)           # shorter towards the timber line
+            tall[i, j] = (10.0 + 13.0 * chance(i + oi, j + oj, 3)) * low if most > 0.35 + 0.3 * chance(i + oi, j + oj, 4) else 0.0
+
+
+@nb.njit(parallel=True, fastmath=True)
+def stand(colour, crown, h, tree, cell, oi, oj, rows, cols, tall, x0, z0, step, hidden, sun_x, sun_z, out, share):
+    """colour: the picture; crown: the colour its trees have thereabouts. out: what the sight to each texel meets; share: how much of that is trees."""
+    n, m = h.shape
+    for i in nb.prange(n):
+        for j in range(m):
+            for k in range(3):
+                out[i, j, k] = colour[i, j, k]
+            share[i, j] = tree[i, j]
+            x, z = x0 + (j + 0.5) * step, z0 + (i + 0.5) * step
+            if max(abs(x), abs(z)) < hidden:
+                continue
+            r = math.sqrt(x * x + z * z)
+            dx, dz, y = -x / r, -z / r, h[i, j]
+            rise, side = (y - 5.0) / r, -dz * sun_x + dx * sun_z
+            left, a0, a1, a2 = 1.0, 0.0, 0.0, 0.0
+            for s in range(36, -1, -1):                                               # from the eye's side towards the texel
+                pi, pj = i + dz * s, j + dx * s
+                if pi < 1 or pj < 1 or pi >= n - 2 or pj >= m - 2:
+                    continue
+                if y - rise * s * step - h[int(pi), int(pj)] > 23.5:                  # higher over the ground than the tallest tree
+                    continue
+                for o in (0, 1, -1):
+                    ci, cj = int((pi + dx * o * cell) / cell), int((pj - dz * o * cell) / cell)
+                    if ci < 0 or cj < 0 or ci >= tall.shape[0] or cj >= tall.shape[1] or tall[ci, cj] <= 0:
+                        continue
+                    ti, tj = rows[ci, cj] - i, cols[ci, cj] - j
+                    a = tj * dx + ti * dz
+                    if a < -0.6 or abs(a - s) > 0.5 * cell:
+                        continue
+                    p, t = int(rows[ci, cj] + 0.5), int(cols[ci, cj] + 0.5)
+                    lat, q = (-tj * dz + ti * dx) * step, (y - rise * a * step - h[p, t]) / tall[ci, cj]
+                    if q >= 1.0:
+                        continue
+                    q = max(q, 0.0)
+                    w = (0.6 + 0.115 * tall[ci, cj]) * (1.0 - q) ** 0.85 + 0.25       # half the crown's width at that height
+                    cover = min(max((w + 0.5 * step - abs(lat)) / step, 0.0), min(1.0, 2.0 * w / step))
+                    if cover <= 0.02:
+                        continue
+                    # Each tree has a tone of its own, a lit tip, a dark foot, and the sun on one side.
+                    f = left * cover * (0.70 + 0.65 * chance(ci + oi, cj + oj, 6)) * (0.42 + 1.25 * q) * (1.0 + 0.32 * min(max(lat * side / w, -1.0), 1.0))
+                    a0 += f * crown[p, t, 0]
+                    a1 += f * crown[p, t, 1]
+                    a2 += f * crown[p, t, 2]
+                    left *= 1.0 - cover
+                if left < 0.06:
+                    break
+            if left < 0.995:
+                # The ground between lies in their shade; where the picture has a crown from above there is only that shade.
+                g = left * (1.0 - 0.45 * (1.0 - left) - 0.35 * tree[i, j])
+                out[i, j, 0], out[i, j, 1], out[i, j, 2] = a0 + g * colour[i, j, 0], a1 + g * colour[i, j, 1], a2 + g * colour[i, j, 2]
+                share[i, j] = 1.0 - left * (1.0 - tree[i, j])
+
+
+def upright(rgb, x, z, origin):
+    """rgb: a linear picture at the texels x by z with its woods stood up. Their mean light over a hundred metres stays what the satellite measured. origin: the block's first row and column."""
+    step = float(x[1] - x[0])
+    blurred = lambda a, metres: ndimage.gaussian_filter(a, metres / step)
+    luma = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    lum, h, water = rgb @ luma, cells("prep_h", x, z, 3), cells("class", x, z)[..., 3] / 255.0
+    green = (rgb[..., 1] - 0.5 * (rgb[..., 0] + rgb[..., 2])) / np.maximum(rgb[..., 1], 1e-3)
+    tree = (smooth(0.060, 0.036, lum) * smooth(0.10, 0.20, green) * (1 - water)).astype(np.float32)
+    near = blurred(tree, 25.0) + 1e-3
+    crown = np.stack([blurred(rgb[..., k] * tree, 25.0) / near for k in range(3)], -1).astype(np.float32)
+    cell = max(int(round(6.0 / step)), 1)
+    size = (rgb.shape[0] // cell, rgb.shape[1] // cell)
+    rows, cols, tall = (np.zeros(size, np.float32) for _ in range(3))
+    first = (origin[0] // cell, origin[1] // cell)
+    plant(tree, lum, h, cell, *first, rows, cols, tall)
+    out, share, flat = np.empty_like(rgb), np.empty_like(tree), math.hypot(SUN[0], SUN[2])
+    stand(rgb, crown, h, tree, cell, *first, rows, cols, tall, float(x[0] - step / 2), float(z[0] - step / 2), step, GROUND_HALF, float(SUN[0] / flat), float(SUN[2] / flat), out, share)
+    same = np.clip((blurred(lum, 45.0) + 1e-3) / (blurred(out @ luma, 45.0) + 1e-3), 0.6, 2.2)
+    return out * (1 + (same - 1) * smooth(0.0, 0.25, blurred(share, 20.0)))[..., None]
+
+
+def from_the_valley(which):
+    """work/flat_<which>.npy with its woods stood up, as Import/World/Range/range_<which>.png."""
+    t0 = time.time()
+    flat = np.load(os.path.join(WORK, f"flat_{which}.npy"), mmap_mode="r")
+    size, block, margin = flat.shape[0], 1024, 96
+    x0, z0, step = (NEAR[0], NEAR[2], (NEAR[1] - NEAR[0]) / size) if which == "near" else (-SQUARE, -SQUARE, 2 * SQUARE / size)
+    picture, table = np.array(flat), to_linear(np.arange(256) / 255.0).astype(np.float32)
+    for r in range(0, size, block):
+        for c in range(0, size, block):
+            r0, r1, c0, c1 = max(r - margin, 0), min(r + block + margin, size), max(c - margin, 0), min(c + block + margin, size)
+            x, z = x0 + (np.arange(c0, c1) + 0.5) * step, z0 + (np.arange(r0, r1) + 0.5) * step
+            if max(abs(x).max(), abs(z).max()) < GROUND_HALF:
+                continue
+            rgb = upright(table[flat[r0:r1, c0:c1]], x, z, (r0, c0))[r - r0:r - r0 + block, c - c0:c - c0 + block]
+            picture[r:r + block, c:c + block] = (to_srgb(rgb) * 255.0 + 0.5).astype(np.uint8)
+    path = os.path.join(OUT, f"range_{which}.png")
+    os.makedirs(OUT, exist_ok=True)
+    Image.fromarray(picture).save(path, compress_level=4)
+    print(f"range_{which}.png: {os.path.getsize(path) / 1e6:.0f} MB, its woods stood up in {time.time() - t0:.0f} s", flush=True)
+
+
 def texture(which):
     """which: near or far, or near:x0,x1,z0,z1 to paint only the blocks touching that part again."""
     t0 = time.time()
@@ -383,9 +510,8 @@ def texture(which):
         x0, z0, step = -SQUARE, -SQUARE, 2 * SQUARE / size
     aerial, relief = Aerial("near" if which == "near" else "far"), Relief()
     rim = Rim()
-    path = os.path.join(OUT, f"range_{which}.png")
-    Image.MAX_IMAGE_PIXELS = None
-    picture = np.array(Image.open(path)) if part else np.zeros((size, size, 3), np.uint8)
+    path = os.path.join(WORK, f"flat_{which}.npy")
+    picture = np.load(path) if part else np.zeros((size, size, 3), np.uint8)
     block, margin = 1024, 40
     for r in range(0, size, block):
         for c in range(0, size, block):
@@ -399,9 +525,8 @@ def texture(which):
             rgb = rim.join(rgb, x, z)
             picture[r:r + block, c:c + block] = (to_srgb(rgb[margin:-margin, margin:-margin]) * 255.0 + 0.5).astype(np.uint8)
         print(f"  {which}: rows {r + block}/{size}, {time.time() - t0:.0f} s", flush=True)
-    os.makedirs(OUT, exist_ok=True)
-    Image.fromarray(picture).save(path, compress_level=4)
-    print(f"range_{which}.png: {os.path.getsize(path) / 1e6:.0f} MB, {time.time() - t0:.0f} s")
+    np.save(path, picture)
+    from_the_valley(which)
 
 
 def horizon():
@@ -473,4 +598,4 @@ class Rim:
 
 if __name__ == "__main__":
     for what in sys.argv[1:]:
-        {"base": base, "horizon": horizon}.get(what, lambda: texture(what))()
+        {"base": base, "horizon": horizon, "trees": lambda: [from_the_valley(w) for w in ("near", "far")]}.get(what, lambda: texture(what))()

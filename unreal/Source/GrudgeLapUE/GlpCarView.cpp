@@ -416,11 +416,15 @@ void FGlpCarView::SetBraking(float Glow)
 void FGlpCarView::ApplyTail()
 {
 	// The lenses in the screen's light units (M_BrakeLamp): about a third of the screen's white braking (Glow), times the
-	// lens's own red, bright in daylight and not a blown-out disc; while the lamps are lit a tail lamp's glow (Tail, 0.77),
-	// at any exposure. The material takes each by its part: a tail lamp both, a centre high-mounted stop lamp the brake
+	// lens's own red, bright in daylight and not a blown-out disc; while the lamps are lit a tail lamp's glow (Tail, 0.77).
+	// The material takes each by its part: a tail lamp both, a centre high-mounted stop lamp the brake
 	// alone (the Clio's lit red all night as if it braked), and on a textured lens only its red.
-	const float Brake = bBraking ? 3.f : 0.f;
-	const float Tail = Lamps.bCards ? 0.6f : 0.f;
+	// A lamp shines as brightly at noon as at midnight, and the lens's units are the screen's: so they rise with the camera's exposure. Opened up for the evening or the night it burns the bulb's place out and
+	// leaves the red to the glass round it; at the noon's values in the night the lit lamps were red paint (0.97). By less than the stops, for a film gives way slowly, and with a ceiling: far above it the
+	// whole lens is one white disc. The brake keeps its lead over the tail lamp.
+	const float Open = FMath::Max(14.f - Lamps.Ev, 0.f);
+	const float Brake = bBraking ? FMath::Min(3.f * FMath::Pow(2.f, 0.25f * Open), 8.f) : 0.f;
+	const float Tail = Lamps.bCards ? FMath::Min(0.6f * FMath::Pow(2.f, 0.4f * Open), 2.8f) : 0.f;
 	for (const TWeakObjectPtr<UMaterialInstanceDynamic>& Lamp : BrakeLamps)
 	{
 		if (UMaterialInstanceDynamic* L = Lamp.Get())
@@ -651,7 +655,7 @@ void FGlpCarView::ShowLamps()
 
 void FGlpCarView::SetLamps(const FGlpLampState& State, const FGlpLampAssets& Assets)
 {
-	bool bChanged = State.bCards != Lamps.bCards || State.bBeams != Lamps.bBeams;
+	bool bChanged = State.bCards != Lamps.bCards || State.bBeams != Lamps.bBeams || !FMath::IsNearlyEqual(State.Ev, Lamps.Ev, 0.01f);
 	if ((State.bCards || State.bBeams) && !bLampsBuilt)
 	{
 		// Made whole, then each part shown or not below (the beams stay dark under a lit rain's glows by day).
@@ -1003,6 +1007,16 @@ void FGlpCarView::MarkGlass(UMaterialInterface* Pane)
 			Mesh->SetRenderCustomDepth(bMark);
 		}
 	}
+	// A wiper lies on the outer side of the glass, and its rubber reaches a hair through the pane as it is modelled: marked like the cabin it cut dark, stepped holes into the sun's veil. The drops
+	// keep off it by the scene's depth.
+	const auto IsWiper = [this](const UPrimitiveComponent* Primitive)
+	{
+		return Needles.ContainsByPredicate([Primitive](const FNeedle& Needle)
+		{
+			const USceneComponent* Part = Needle.Part.Get();
+			return Part && Needle.Gauge.StartsWith(TEXT("wiper_")) && (Primitive == Part || Primitive->IsAttachedTo(Part));
+		});
+	};
 	for (const TWeakObjectPtr<AActor>& Actor : Owned)
 	{
 		const AActor* A = Actor.Get();
@@ -1014,9 +1028,9 @@ void FGlpCarView::MarkGlass(UMaterialInterface* Pane)
 		A->GetComponents<UPrimitiveComponent>(Primitives);
 		for (UPrimitiveComponent* Primitive : Primitives)
 		{
-			if (IsMark(Primitive))
+			if (IsMark(Primitive) || IsWiper(Primitive))
 			{
-				// One of the unseen copies themselves.
+				// One of the unseen copies themselves, or a wiper.
 				continue;
 			}
 			UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Primitive);

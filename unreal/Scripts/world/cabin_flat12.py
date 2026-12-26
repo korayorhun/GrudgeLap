@@ -844,12 +844,10 @@ def rear():
 def over():
     """Sun visors, the lamp console between them, the handbrake beside the driver."""
     car.material("C_Grey", "plastic_fine", 0.33, rough=0.95, bump=0.6)
+    car.material("C_Visor", "vinyl", (0.415, 0.342, 0.252), rough=0.96, specular=0.32)
     out = []
-    v = visor(0.340, 0.125, 0.014, 0.026, mat="C_Lining")
     for s_ in (-1, 1):
-        out.append(v.at(frame((s_ * 0.275, 0.1630, 0.5235), (0, 0.06, -1), (0, -1, -0.06))))
-        out.append(pipe(np.array([(s_ * 0.105, 0.2210, 0.5330), (s_ * 0.120, 0.2205, 0.5300), (s_ * 0.180, 0.2200, 0.5280)]), 0.0040, 10, mat="C_Shroud", ends="round"))
-        out.append(block(0.020, 0.026, 0.008, 0.005, 0.002, mat="C_Shroud").at(frame((s_ * 0.103, 0.2190, 0.5390), (0, 0.1, -1), (0, -1, 0))))
+        visor_under(car, "Cabin_Roof", s_ * 0.112, s_ * 0.432, 0.046, 0.172, 0.013, rod="C_Shroud", seed=55 + s_)
     f = frame((0.0, 0.110, 0.5270), (0, 0.10, -1), (0, -1, -0.10))
     o = rounded([(-0.085, -0.095), (0.085, -0.095), (0.070, 0.110), (-0.070, 0.110)], 0.014)
     lamp = lathe(bent([(0.040, -0.002), (0.040, 0.0016), (0.0362, 0.0022), (0.0350, -0.0020), (0.0, -0.0010)], 0.0010, 3), 64, mat="C_Tunnel") + lathe(bent([(0.0340, -0.001), (0.0310, 0.0030), (0.0, 0.0050)], 0.004, 4), 56, mat="C_Lamp")

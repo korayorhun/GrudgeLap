@@ -157,7 +157,7 @@ def pane():
 
 
 # Slots whose surface is not the plain one; everything else follows from the file's own material.
-SURFACES = {"W_Rural_Wire": "wire", "W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_LampGreen": "lit", "W_Steel_Rope": "rope", "W_Steel_Rod": "rope"}
+SURFACES = {"W_Rural_Wire": "wire", "W_Rural_Reflector": "prism", "W_Rural_Sign": "sheeting", "W_Steel_SignFace": "sheeting", "W_Steel_GuideFace": "sheeting", "W_Steel_WayFace": "sheeting", "W_Steel_LampGreen": "lit", "W_Steel_Rope": "rope", "W_Steel_Rod": "rope"}
 
 
 def looks(package, path, plant=None):
@@ -305,32 +305,46 @@ def rural(plant):
         if actor.get_actor_label().startswith("_Node3D_") and actor.get_actor_location().length() < 1.0 and actor.get_attached_actors():
             scene.destroy_with_children(actor)
     place("Rural-FenceBuck", "Rural", variants("fences/fence_buck", 6, "broken"), "fence_buck", cull=900, tag="GLP.Roadside.RailFence")
-    place("Rural-FenceWire", "Rural", variants("fences/fence_wire", 6, "broken"), "fence_wire", plant=plant, cull=500, tag="GLP.Roadside.WireFence")   # keeping its area blew the wire up into brown shards
+    place("Rural-FenceWire", "Rural", variants("fences/fence_wire", 8, "broken"), "fence_wire", plant=plant, cull=500, tag="GLP.Roadside.WireFence")   # keeping its area blew the wire up into brown shards
     place("Rural-FenceBuckEnd", "Rural", ["fences/fence_buck_end.glb"], "fence_buck_end", cull=900, tag="GLP.Roadside.RailFenceEnd")
     place("Rural-FenceWireEnd", "Rural", ["fences/fence_wire_end.glb"], "fence_wire_end", plant=plant, cull=500, tag="GLP.Roadside.WireFenceEnd")
-    place("Rural-Pole", "Rural", variants("poles/pole", 4), "poles", ray_traced=True, tag="GLP.Roadside.Pole")
+    for name, table, stem, count in (("Pole", "poles", "pole", 6), ("LinePole", "line_poles", "pole", 6), ("YardPole", "yard_poles", "yard_pole", 2)):
+        place(f"Rural-{name}", "Rural", variants(f"poles/{stem}", count), table, ray_traced=True, tag="GLP.Roadside.Pole")
+    place("Rural-GuyAnchor", "Rural", ["poles/guy_anchor.glb"], "guy_anchor", cull=500, tag="GLP.Roadside.Pole")
+    place("Rural-ServiceMast", "Rural", variants("poles/service_mast", 2), "service_mast", cull=500)
+    place("Rural-RanchBoard", "Rural", variants("small/ranch_board", 2), "ranch_board", cull=900)
+    place("Rural-RanchPost", "Rural", ["small/ranch_post.glb"], "ranch_post", cull=900, tag="GLP.Roadside.Pole")
     place("Rural-Track", "Rural", variants("railway/track", 4), "railway", plant=plant, cull=900)
     place("Rural-Crossing", "Rural", variants("railway/crossing", 2), "crossing")
     place("Rural-Bale", "Rural", variants("hay/round", 3), "hay_round", plant=plant, preserve="area", ray_traced=True)
     place("Rural-Windrow", "Rural", variants("hay/windrow", 3), "hay_windrow", plant=plant, preserve="area", cull=500)
     place("Rural-Plough", "Rural", variants("fields/plough", 3), "field_plough", plant=plant, preserve="area", cull=330)
     place("Rural-PloughEnd", "Rural", ["fields/plough_end.glb"], "field_plough_end", plant=plant, preserve="area", cull=330)
-    place("Rural-Barley", "Rural", variants("fields/barley", 3), "field_barley", plant=plant, preserve="area", cull=330)
+    place("Rural-Barley", "Rural", variants("fields/barley", 5), "field_barley", plant=plant, preserve="area", cull=330)
     place("Rural-Rock", "Rural", variants("rocks/rock", 6), "rock", cull=260)
     cows()
     for table in sorted(f[:-4] for f in os.listdir(os.path.join(SOURCES, "Scatter")) if f.startswith("small_")):
         place(f"Rural-{table}", "Rural", [f"small/{table[6:]}.glb"], table, plant=plant, cull=500, tag=ROADSIDE.get(table[6:].split("_")[0]))
 
-    # The conductors: one-metre pieces stretched from point to point.
-    pieces = []
-    for x0, y0, z0, x1, y1, z1 in ue.floats(os.path.join(SOURCES, "Scatter", "wires.f32"), 6):
-        way = unreal.Vector((x1 - x0) * 100.0, (z1 - z0) * 100.0, (y1 - y0) * 100.0)
-        middle = unreal.Vector((x0 + x1) * 50.0, (z0 + z1) * 50.0, (y0 + y1) * 50.0)
-        pieces.append(unreal.Transform(middle, unreal.MathLibrary.make_rot_from_z(way), unreal.Vector(1.0, 1.0, way.length() / 100.0)))
-    if pieces:
-        mesh, path = piece("Rural", "poles/wire_1m.glb", nanite=False)
-        # Its material moves its vertices as far as it is drawn (ue.instances, wind).
-        ue.instances("Rural-Wires", mesh, pieces, materials={slot: line() for slot in looks("Rural", path)}, shadows=False, folder="World/Built", cull=700.0, wind=700.0)
+    # The conductors: one-metre pieces stretched from point to point; the black cables to the farms' walls and the guys likewise, each of its own thickness (rural_lines.py).
+    mesh, path = piece("Rural", "poles/wire_1m.glb", nanite=False)
+    for label, table, thick, tint in (("Wires", "wires", 1.0, None), ("ServiceCables", "wires_service", 1.45, (0.022, 0.022, 0.024, 1.0)), ("Guys", "wires_guy", 0.65, (0.20, 0.20, 0.195, 1.0))):
+        pieces = []
+        for x0, y0, z0, x1, y1, z1 in ue.floats(os.path.join(SOURCES, "Scatter", table + ".f32"), 6):
+            way = unreal.Vector((x1 - x0) * 100.0, (z1 - z0) * 100.0, (y1 - y0) * 100.0)
+            middle = unreal.Vector((x0 + x1) * 50.0, (z0 + z1) * 50.0, (y0 + y1) * 50.0)
+            pieces.append(unreal.Transform(middle, unreal.MathLibrary.make_rot_from_z(way), unreal.Vector(thick, thick, way.length() / 100.0)))
+        if pieces:
+            surface = line() if tint is None else ue.instance(BUILT, f"MI_{label}", line(), scalars={"Radius": 0.75 * thick}, vectors={"Tint": tint})
+            # Its material moves its vertices as far as it is drawn (ue.instances, wind).
+            ue.instances(f"Rural-{label}", mesh, pieces, materials={slot: surface for slot in looks("Rural", path)}, shadows=False, folder="World/Built", cull=700.0, wind=700.0)
+    # The farms' lights hang on what stands there: poles and barn walls. The export's seven stood alike on posts of their own in the grass. The game lights whatever has the tag.
+    for actor in list(ue.actor_sub.get_all_level_actors()):
+        if actor.actor_has_tag("GLP.YardLamp"):
+            scene.destroy_with_children(actor)
+    mesh, path = piece("Rural", "poles/yard_lamp.glb")
+    for i, (x, y, z, yaw, *_) in enumerate(ue.floats(os.path.join(SOURCES, "Scatter", "yard_lamp.f32"), 9)):
+        ue.spawn(f"Rural-YardLamp-{i}", mesh, (x * 100.0, z * 100.0, y * 100.0), yaw, folder="World/Built", materials=looks("Rural", path), tag="GLP.YardLamp")
 
     # The game moves the train's vehicles by their tags, hangs the headlamp on the first and shows them only while the train runs: any place will do.
     for i, name in enumerate(TRAIN):
@@ -371,6 +385,9 @@ def cow_material():
 # order, dealt over their places so that no two alike stand within thirty metres of each other.
 COATS = {"r": "red", "h": "hereford", "c": "cherry", "u": "auburn", "a": "angus", "b": "baldy", "k": "brockle", "f": "buff"}
 DEAL = "kruubruhafbcahcfbahrbkahrcfhhkabchrab"
+# Where each stands at rest, degrees: the simulation's own headings showed a driver on the road every second one broadside, a row of cut-outs (0.96). These turn them in and away, half and quarter round; those
+# nearer to the road than 25 m keep theirs, for they are the ones it may set moving, and then the game gives them the simulation's heading.
+RESTING = (-120, 146, -74, 159, -46, 1, -131, -165, -15, 131, -145, 24, 60, -115, 81, 137, -106, 79, -74, 59, -164, 121, -19, 144, -56, 80, 168, -124, 120, 90, -75, 154, -83, 102, -54, 49, -150)
 
 
 def cows():
@@ -387,7 +404,7 @@ def cows():
         looks_of[coat] = ue.instance("Rural", f"MI_Rural_Cow{coat.capitalize()}", parent, textures=maps)
     for i, (_, _, (x, y, z), yaw) in enumerate(world_props("Cow")):
         pose = ("red", "dark", "red", "fawn", "red", "red", "dark")[i * 5 % 7]
-        actor = ue.spawn(f"Cow-{i}", meshes_of[pose], (x, y, z - 2.0), yaw, folder="World/Built/Cows", default=looks_of[COATS[DEAL[i % len(DEAL)]]], tag="GLP.Cow")
+        actor = ue.spawn(f"Cow-{i}", meshes_of[pose], (x, y, z - 2.0), RESTING[i] if i < len(RESTING) else yaw, folder="World/Built/Cows", default=looks_of[COATS[DEAL[i % len(DEAL)]]], tag="GLP.Cow")
         component = actor.static_mesh_component
         component.set_mobility(unreal.ComponentMobility.MOVABLE)
         size = 0.94 + 0.10 * (i * 0.618 % 1.0)
@@ -512,7 +529,10 @@ def steel():
     for _, _, at, _ in world_props("Tower"):
         mesh, path = piece("Steel", "SM_WaterTower.glb")
         ue.spawn("Steel-WaterTower", mesh, at, 40.0, folder="World/Built/Steel", materials=looks("Steel", path))
-    ue.remove(["Steel-Marker*"])
+    # A few more signs, with the second half of the lap (rural_wayside.py). They give way as the marker posts do.
+    ue.remove(["Steel-Way*", "Steel-Marker*"])
+    for sign, file in (("mile", "Mile"), ("cattle_a", "Cattle_A"), ("cattle_b", "Cattle_B"), ("limit65", "Limit65"), ("winding", "Winding")):
+        place(f"Steel-Way-{file}", "Steel", [f"SM_Way_{file}.glb"], f"way_{sign}", folder="World/Built/Steel", cull=700, tag="GLP.Roadside.Marker")
     for colour in ("Amber", "White"):
         place(f"Steel-Marker{colour}", "Steel", [f"SM_Delineator_{colour}_{v}.glb" for v in "ABCD"], f"markers_{colour.lower()}", folder="World/Built/Steel", cull=700, tag="GLP.Roadside.Marker")
 
@@ -540,7 +560,7 @@ def building(label, name, at, yaw, tag=None):
 
 def buildings():
     ue.remove(["Building-*"])
-    # The farms' lamps hang from the old buildings and stay: the game lights them by their tag.
+    # The export's farm lamps hang from the old buildings; rural() has put its own in their place by now. Where that step has not run they are let go here, or they would vanish with the buildings.
     for actor in ue.actor_sub.get_all_level_actors():
         if actor.actor_has_tag("GLP.YardLamp"):
             actor.detach_from_actor(unreal.DetachmentRule.KEEP_WORLD, unreal.DetachmentRule.KEEP_WORLD, unreal.DetachmentRule.KEEP_WORLD)

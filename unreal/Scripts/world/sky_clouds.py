@@ -1,7 +1,9 @@
 """The day's clouds out of a photographed sky: Import/World/Sky/clouds_day.png (rgb: the clouds' own light, a: how much of the blue behind them comes through).
 
-Usage: python sky_clouds.py <the .hdr of a clear or partly cloudy sky, upper half used> <out folder> [preview.jpg] [-name day2] [-star 24]
+Usage: python sky_clouds.py <the .hdr of a clear or partly cloudy sky, upper half used> <out folder> [preview.jpg] [-name day2] [-star 24] [-sun 0.45,100,60]
 -name: another photograph of the clear day: clouds_<name>.png and sky_<name>.json. -star: a cloudless sky in which the lens drew rays round the sun: nothing within so many degrees is a cloud.
+-sun: a sky full of cloud and haze round its sun: towards it the photograph is shown whole, at such a share of its light; from so many degrees off the sun on more and more, from the last number on
+nothing else.
 Also writes dome.glb, the sphere it is painted on (u once round from +x towards +z, v from the zenith to the horizon and no further), and sky.json (where the
 photograph's sun stands).
 
@@ -10,6 +12,8 @@ them like a cut-out. So only the clouds are taken. Wherever a pixel lies between
 unknowns (the cloud's light p, the share t of the blue that comes through) and the red and the blue channel to find them from. S is a smooth sky fitted to the
 pixels that are surely clear. The picture is laid over the engine's sky the same way: p * white + t * sky.
 The sun's disc and its glare go: the engine draws its own.
+Two colours tell a cloud from the sky only where the sky is blue. Towards the sun, and low down, the photograph's air is as white as its clouds: a cloud's grey belly was then taken for a hole and the
+engine's clean blue shone through it, cyan under a white rim. There the photograph itself is the better sky (-sun).
 
 Coding: p over its scale K as q = p / (p + K), sRGB; t linear. K and the white are the material's (dress.py sky)."""
 import json
@@ -121,13 +125,14 @@ def dome(path, radius=90000.0, around=256):
 def main():
     words = sys.argv[1:]
     told = {}
-    for key in ("-name", "-star", "-glow"):
+    for key in ("-name", "-star", "-sun"):
         if key in words:
             at = words.index(key)
             told[key] = words[at + 1]
             del words[at:at + 2]
     source, out = words[:2]
-    name, star, glow = told.get("-name", "day"), float(told.get("-star", 0.0)), float(told.get("-glow", 0.0))
+    name, star = told.get("-name", "day"), float(told.get("-star", 0.0))
+    whole, out_from, in_to = (float(v) for v in told.get("-sun", "0,1,0").split(","))
     os.makedirs(out, exist_ok=True)
     dome(os.path.join(out, "dome.glb"))
     photo = hdr.read(source)
@@ -191,21 +196,35 @@ def main():
             solid = solid * np.clip((np.degrees(gam) - star) / 8.0, 0, 1)
         t = 1.0 - (1.0 - np.clip(t, 0, 1)) * solid
         p = np.maximum(p, 0) * solid
+        if whole:
+            # No cloud gives more light than its photograph shows. And where the clear air itself is nearly as white as a cloud (pale, 1 the cloud's own colour), the two colours hardly tell them apart
+            # any more: there what is visibly greyer than the air is a cloud, and no blue shines through it.
+            own = (part / white) @ np.array([0.2126, 0.7152, 0.0722])
+            pale = sky[..., 0] / sky[..., 2] * white[2] / white[0]
+            over = (part[..., 0] / np.maximum(part[..., 2], 1e-6) * white[2] / white[0] - pale) / np.maximum(1.0 - pale, 0.04)
+            grey = np.maximum(np.clip((over - 0.15) / 0.35, 0, 1), np.clip((pale - 0.80) / 0.10, 0, 1)) * np.clip((pale - 0.64) / 0.12, 0, 1)
+            grey = grey * grey * (3 - 2 * grey)
+            p = np.minimum(p, own)
+            p, t = p + (own - p) * grey, t * (1.0 - grey)
         # Round the sun the photograph is glare: its clouds there keep the light of the ones beside them.
         glare = np.clip((np.degrees(gam) - 4.0) / 14.0, 0, 1)
         p = np.minimum(p, 2.2 + 6.0 * glare)
         disc = np.clip((4.5 - np.degrees(gam)) / 2.0, 0, 1) * (0.0 if star else 1.0)
         p, t = p + (min(ring_light, 2.2) - p) * disc, t + (max(ring_through, 0.5) - t) * disc
-        # Round the sun the photograph's air is nearly as bright as its clouds, the engine's own is far darker: there the picture goes towards the photograph's light, or the clouds' soft edges stand before
-        # the blue as if cut out with scissors, white with navy holes (0.96).
-        if glow:
-            near = np.clip((80.0 - np.degrees(gam)) / 50.0, 0, 1)
-            engine = 0.125 + 0.32 * np.exp(-np.maximum(e, 0) / 0.16)[:, None]
-            p = p + glow * near * near * (3 - 2 * near) * np.clip((part / white) @ np.array([0.2126, 0.7152, 0.0722]) - p - t * engine, 0, 1.2)
+        # Towards the sun the photograph whole, sky and clouds (-sun). A camera turned to the sun is stopped down, and the picture's exposure here is the land's: so it gets a smaller share of its light the
+        # nearer the sun is, or all of it lies in the film curve's shoulder, white on white.
+        near = np.clip((out_from - np.degrees(gam)) / (out_from - in_to), 0, 1) if whole else np.zeros_like(gam)
+        near = near * near * (3 - 2 * near)
+        stop = np.clip((75.0 - np.degrees(gam)) / 45.0, 0, 1)
+        stop = 1.0 - (1.0 - whole) * stop * stop * (3 - 2 * stop)
+        t = t * (1.0 - near * np.clip((np.degrees(gam) - 1.5) / 1.5, 0, 1))      # the engine's own disc shines through a small hole
         # The last degrees over the horizon are the engine's haze.
         keep = np.clip((np.degrees(e) - 1.2) / 3.2, 0, 1)[:, None]
         p, t = p * keep, 1.0 - (1.0 - t) * keep
         q = np.clip((p / (p + K))[..., None] * tint, 0, 1)
+        if whole:
+            light = K * q / np.maximum(1.0 - q, 1e-3) * (1.0 - near[..., None]) + np.minimum(part / white, 4.0 + 4.2 * glare[..., None]) * (stop * near * keep)[..., None]
+            q = light / (light + K)
         q = np.where(q <= 0.0031308, q * 12.92, 1.055 * q ** (1 / 2.4) - 0.055)
         result[top:top + rows, :, :3] = np.clip(q * 255 + rng.random(q.shape), 0, 255).astype(np.uint8)
         result[top:top + rows, :, 3] = np.clip(t * 255 + rng.random(t.shape), 0, 255).astype(np.uint8)

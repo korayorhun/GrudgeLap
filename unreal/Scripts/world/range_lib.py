@@ -23,6 +23,7 @@ SUN = np.array([-0.431, 0.682, -0.591]) / np.linalg.norm([-0.431, 0.682, -0.591]
 GROUND_HALF = 3072.0                             # the game's own ground ends here
 SQUARE = 24576.0                                 # the detailed land and the far texture: +-this, 6 m a texel at 8192
 NEAR = (-10240.0, 14336.0, -9216.0, 15360.0)     # the near texture's rectangle: x0, x1, z0, z1, 3 m a texel (the range's faces and the hills east of the road)
+NORTH = (3072.0, 11264.0, 24576.0, 32768.0)      # the range's northern end beyond the square, 8 m a texel (range_north.py)
 
 TM = f"+proj=tmerc +lat_0={LAT} +lon_0={LON} +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
 AGENT = {"User-Agent": "Mozilla/5.0 (asset fetch)"}

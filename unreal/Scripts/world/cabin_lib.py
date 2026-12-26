@@ -381,12 +381,12 @@ class Geo:
         return Geo(P, T.reshape(-1, 3), moved2(UV, turn=turn), C=self.C[v], A=self.A[v], M=self.M, names=self.names)
 
     def split(self, size):
-        """Triangles cut until no edge is longer than size (flat pieces stay flat): the occlusion and the wear are stored at the points."""
+        """Triangles cut until no edge is longer than size (flat pieces stay flat): the occlusion and the wear are stored at the points. size: metres, or a function of an edge's middle ((n, 3) -> (n,))."""
         g = self
         for _ in range(12):
             P, T = g.P, g.T
             e = np.stack([np.linalg.norm(P[T[:, (k + 1) % 3]] - P[T[:, k]], axis=1) for k in range(3)], 1)
-            long = e > size
+            long = e > (np.stack([size((P[T[:, (k + 1) % 3]] + P[T[:, k]]) / 2) for k in range(3)], 1) if callable(size) else size)
             if not long.any():
                 break
             # An edge is cut in both its triangles: by its points' places, since points on a texture's seam are there twice (the cut lies in the middle of both).
@@ -1684,7 +1684,8 @@ class Picture:
         self.mat = mat or "C_" + "".join(w.capitalize() for w in self.name.split("_")[1:])
         if self.mat in self.car.looks and self.car.looks[self.mat]["extras"]["surface"] != self.name:
             raise ValueError(f"the picture's material {self.mat} is there already for another surface: name the picture (or that material) differently")
-        self.car.material(self.mat, self.name, 1.0, rough=rough, lit=lit)
+        plate_ = max(int(self.said["back"][k:k + 2], 16) / 255 for k in (1, 3, 5))
+        self.car.material(self.mat, self.name, 1.0, rough=rough, lit=lit, ground=None if lit is None else 1.06 * ((plate_ + 0.055) / 1.055) ** 2.4)
         return self
 
 
@@ -1909,6 +1910,103 @@ def visor(w, h, thick=0.016, corner=0.022, piping=0.0016, mat="C_Lining", pipe_m
     side = panel(Plane(np.eye(4), [pad(o, thick / 2, thick * 1.4), wave(0.0004, 0.16, 5)]), o, (), 0.0008, 0.0012, 0.008, mat=mat)
     edge = pipe(np.c_[evenly(o, 0.004, True), np.zeros(len(evenly(o, 0.004, True)))], piping, 10, up=(0, 0, 1), closed=True, mat=pipe_mat or mat)
     return side + side.turn(180, (0, 1, 0)) + edge
+
+
+def visor_under(car, node, inner, outer, back, front, thick=0.016, gap=0.0025, band=0.0095, mat="C_Visor", tone=0.74, rod="C_Small", under=("Cabin_Roof", "Cabin_Lining"), clear=0.0, seed=5):
+    """A sun visor folded up under the roof, over the box of the plan from x = inner (near the car's middle) to outer (the door's end), y = back to front: a stiff padded board, bent as little as it takes to
+    hang `gap` under everything that is in the nodes `under` by now (the lining, the header; so call it after them). A flat board could not: a lining falls 10 to 40 mm towards the pillar over a visor's
+    length, and where the board ran into it the two cloths melted into each other in a wavy line. Its border is a bound band, `tone` as light as the rest, sewn on; it turns on a rod whose outer end goes up
+    into a rosette in the lining and whose inner end lies in a clip. Round its outline the skins over it get a fine mesh, or the baked occlusion could not draw the gap. clear: how far under the lining the
+    front edge must stay besides (metres), for a header with a lip."""
+    s_, w, h = 1.0 if outer > inner else -1.0, abs(outer - inner), front - back
+    # The visor's own coordinates: u from the car's middle outwards, v from the front backwards, z down towards the driver.
+    o = rounded([(-w / 2, -h / 2), (w / 2 - 0.004, -h / 2), (w / 2, h / 2), (-w / 2 + 0.006, h / 2)], [0.021, 0.019, 0.034, 0.040], True, 8)
+    o = o if area2(o) > 0 else o[::-1]
+    plan = lambda uv: np.stack([inner + s_ * (uv[:, 0] + w / 2), front - (uv[:, 1] + h / 2)], 1)
+    P, T, k = [], [], 0
+    for n in under:
+        g = Geo.join(car.nodes[n]["geo"]) if n in car.nodes else None
+        if g is not None and len(g.T):
+            P, T, k = P + [g.P], T + [g.T + k], k + len(g.P)
+    tree = BVHTree.FromPolygons(np.vstack(P).tolist(), np.vstack(T).tolist())
+    def over(x, y):
+        hit = tree.ray_cast(Vector((x, y, car.eye[2] - 0.10)), Vector((0, 0, 1)), 0.6)
+        return (np.nan, None) if hit[0] is None else (hit[0].z, np.array(hit[1]))
+    swell = pad(o, thick / 2, thick * 1.4)
+    uv = np.stack(np.meshgrid(np.linspace(-w / 2, w / 2, 45), np.linspace(-h / 2, h / 2, 21), indexing="ij"), -1).reshape(-1, 2)
+    uv = uv[inside(uv, offset(o, 0.0004))]
+    roof = np.array([over(*q)[0] for q in plan(uv)])
+    uv, roof = uv[~np.isnan(roof)], roof[~np.isnan(roof)]
+    room = roof - gap - swell(uv) - clear * np.clip(1 - (uv[:, 1] + h / 2) / 0.02, 0, 1)
+    def terms(uv):
+        a, b = 2 * uv[:, 0] / w, 2 * uv[:, 1] / h
+        return np.stack([np.ones(len(a)), a, b, a * a, a * b, b * b, a ** 3, a * a * b, a ** 4], 1)
+    # The highest smooth board under it: least squares that count what stands over the line a thousand times, then down by what is left.
+    A, k, stiff = terms(uv), np.zeros(9), np.diag([0, 0, 0, 0.02, 0.02, 0.3, 1.0, 0.3, 1.0]) * len(uv) * 0.05
+    weight = np.ones(len(uv))
+    for _ in range(80):
+        k = np.linalg.solve(A.T @ (A * weight[:, None]) + stiff, A.T @ (weight * room))
+        weight = 0.5 * weight + 0.5 * np.where(A @ k > room, 1000.0, 1.0)
+    k[0] -= (A @ k - room).max()
+    air = roof - A @ k
+    log(f"visor from x {inner:+.3f} to {outer:+.3f}: its middle {1000 * air.min():.1f} to {1000 * air.max():.1f} mm under the roof ({1000 * np.median(air):.1f} in the middle), bent by {1000 * (np.ptp((terms(uv)[:, 3:] @ k[3:]))):.1f} mm")
+    def lay(P):
+        """From the visor's own coordinates into the car."""
+        uv, e = P[:, :2], 1e-4
+        z = terms(uv) @ k
+        du, dv = (terms(uv + (e, 0)) @ k - z) / e, (terms(uv + (0, e)) @ k - z) / e
+        n = unit(np.stack([-du * s_, dv, np.ones(len(uv))], 1))
+        return np.c_[plan(uv), z] - n * P[:, 2:]
+    into_car = lambda g: g.map(lay) if s_ > 0 else g.map(lay).flip()
+    line = offset(o, -band)
+    skin = FLAT.lifted(swell, groove(line, 0.0011, 0.0016, True), wave(0.0005, 0.13, seed), creases([[(w * 0.28, -h * 0.40), (w * 0.33, -h * 0.20)], [(-w * 0.36, h * 0.18), (-w * 0.30, h * 0.36)]], 0.0005, 0.006))
+    made = panel(skin, offset(line, -0.0002), (), 0.0005, 0.0010, 0.009, mat=mat).shift_uv(0.11 * seed, 0.07 * seed, 90)
+    made += panel(skin, o, [Hole(offset(line, 0.0002), 0.0010, 0.0005)], 0.0008, 0.0012, 0.009, mat=mat).shift_uv(0.05, 0.13).tint(tone)
+    back_ = (o * (-1, 1))[::-1]                                                       # the upper skin, turned over
+    made += panel(FLAT.lifted(pad(back_, thick / 2, thick * 1.4)), back_, (), 0.0008, 0.0012, 0.014, mat=mat).turn(180, (0, 1, 0)).tint(tone)
+    ring = evenly(o, 0.004, True)
+    made += pipe(np.c_[ring, np.zeros(len(ring))], 0.0017, 10, up=(0, 0, 1), closed=True, mat=mat).tint(tone * 0.92)
+    made += stitches(skin, offset(o, -band + 0.0027), 0.0056, 0.0039, 0.00065, closed=True, seed=seed, mat=mat, sink=0.55).tint(tone * 0.98)
+    # The rod: out of the front edge's outer end and up into its rosette; at the inner end a stub in a clip.
+    v0 = -h / 2 + 0.0085
+    def upright(u, v):
+        q = plan(np.array([[u, v]]))[0]
+        z, n = over(*q)
+        return None if n is None else (np.array([*q, z]), n if n[2] < 0 else -n)
+    end = upright(w / 2 + 0.0150, v0 + 0.002)
+    if end is not None:
+        a, b = lay(np.array([[w / 2 - 0.012, v0, 0.0], [w / 2 + 0.0060, v0, 0.0]]))
+        top, n = end
+        knee = np.array([top[0], top[1], min(b[2], top[2] - 0.004)])
+        car.add(node, pipe(rounded(np.array([a, b, knee, top + (0, 0, 0.006)]), [0, 0, 0.0045, 0], False, 6), 0.0033, 14, up=(0, 1, 0), mat=rod), 0.05)
+        car.add(node, plate(rounded([(-0.016, -0.010), (0.016, -0.010), (0.016, 0.010), (-0.016, 0.010)], 0.0095, True, 8), 0.004, 0.0014, mat=rod).at(frame(top + n * 0.0020, n, (0, -1, 0))), 0.05)
+    end = upright(-w / 2 - 0.0085, v0)
+    if end is not None:
+        a, b = lay(np.array([[-w / 2 + 0.010, v0, 0.0], [-w / 2 - 0.0125, v0, 0.0]]))
+        top, n = end
+        car.add(node, pipe(np.array([a, (a + b) / 2, b]), 0.0033, 14, up=(0, 1, 0), ends="round", mat=rod), 0.05)
+        low = min(b[2] - 0.0052, top[2] - 0.004)
+        car.add(node, block(0.0085, 0.0150, top[2] - low + 0.003, 0.0032, 0.0014, mat=rod).at(frame((b[0] + s_ * 0.004, b[1], top[2] + 0.003), (0, 0, -1), (0, -1, 0))), 0.05)
+    # The fine mesh over its outline.
+    rim_ = plan(evenly(o, 0.004, True))
+    def fine(p):
+        d = np.full(len(p), 9.0)
+        close = (p[:, 0] > rim_[:, 0].min() - 0.09) & (p[:, 0] < rim_[:, 0].max() + 0.09) & (p[:, 1] > rim_[:, 1].min() - 0.09) & (p[:, 1] < rim_[:, 1].max() + 0.09) & (p[:, 2] > car.eye[2])
+        if close.any():
+            d[close] = near(p[close][:, :2], rim_, True)[0]
+        return np.interp(d, [0.0, 0.016, 0.075], [0.0042, 0.0060, 0.05])
+    def shade(P):
+        """The visor's own shadow on what it lies against: the daylight comes from below and ahead, and reaches a finger's breadth into the gap."""
+        d = np.full(len(P), 9.0)
+        close = np.flatnonzero(fine(P) < 0.03)
+        if len(close):
+            d[close] = np.where(inside(P[close][:, :2], rim_), 0.0, near(P[close][:, :2], rim_, True)[0])
+        return 1 - 0.80 * np.exp(-(d / 0.0200) ** 1.4)
+    for n in under:
+        if n in car.nodes:
+            fined = [g.split(fine) for g in car.nodes[n]["geo"]]
+            car.nodes[n]["geo"] = [g.tint(shade(g.P)[:, None] * np.ones(3)) for g in fined]
+    car.add(node, into_car(made), 0.05)
 
 
 def seal(path, up=(0, 0, 1), r=0.0065, flange=0.010, closed=False, mat="C_Rubber"):
@@ -2214,12 +2312,13 @@ class Cabin:
         return said["out"]
 
     # --- what the new cabin is made of ----------------------------------------------------------------------------------------------------------------------------------
-    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None, sheen=None, size=None, panes=None):
+    def material(self, name, surface="plain", albedo=0.04, rough=1.0, metal=None, fuzz=None, bump=None, lit=None, specular=None, lean=None, sheen=None, size=None, panes=None, ground=None):
         """Defines a material C_<What>: a row of surfaces.json, its albedo (one number or linear r, g, b: the colour it shall have; walnut, carbon and pictures: 1), and factors on the tile's
         roughness and relief. metal: 1 for the metal_* and chrome tiles (set by itself). lit: night glow (share of white, times the colour). specular: the sheen's strength as the engine counts it
         (0.5: any glossy plastic). A dark skin takes DULL's roughness, sheen and grain by itself, times the factors given here; one that gives its own specular is left as it is. lean: the share of its
         colour a black skin's body keeps from the sun (DULL's by itself). sheen: how strongly it mirrors the sky where it is seen flat (cars.py, CABIN_FILL_HLSL; DULL's by itself). size: how much larger
-        than its own the tile is laid (a pixel of the seat's picture covers a millimetre of a pillar: its grain has to be 2 to 3 of them, or the trim looks airbrushed). panes: how far a satin metal shows the windows it mirrors in place of an even daylight (0 to 1; cars.py, CABIN_FILL_HLSL)."""
+        than its own the tile is laid (a pixel of the seat's picture covers a millimetre of a pillar: its grain has to be 2 to 3 of them, or the trim looks airbrushed). panes: how far a satin metal shows the windows it mirrors in place of an even daylight (0 to 1; cars.py, CABIN_FILL_HLSL).
+        ground: how light the plate of a lit drawn face is painted (linear): it does not shine with its print."""
         if not name.startswith("C_"):
             raise ValueError("materials are named C_<What>")
         if surface not in self.table:
@@ -2235,7 +2334,7 @@ class Cabin:
             extras["specular"] = float(specular)
         if fuzz is not None:
             extras["fuzz"] = float(fuzz)
-        for word, value in (("lean", lean), ("sheen", sheen), ("size", size), ("panes", panes)):
+        for word, value in (("lean", lean), ("sheen", sheen), ("size", size), ("panes", panes), ("ground", ground)):
             if value is not None:
                 extras[word] = float(value)
         if bump is not None:

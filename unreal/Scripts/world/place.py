@@ -17,11 +17,14 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial import cKDTree
 
+import rural_lines
+import rural_parked
+import rural_wayside
+
 BAY = 3.0
 CROSSING, LINE = 1640.0, (-344.5, 174.0)   # OriginalInspiredTrack.CrossingDistance on the Speed route; Train.LineFrom and LineTo
 RAIL = 2.4                                 # a module of track
 EXPORTED, NEAR = 32.0, (22.0, 16.5)        # metres from the road's middle to a fence: in the export, and here (buck and rail, wire)
-WIRE_HEIGHT, WIRE_SPREAD, WIRE_SAG, SPAN = 9.72, 1.05, 0.9, 82.0   # PowerLineBuilder: the insulators, the sag and the longest span strung
 
 
 def read_glb(path):
@@ -216,7 +219,7 @@ def main():
     for x, z, yaw in guards:
         thing("cattle_guard", x, z, yaw)
     for i, (x, z, yaw) in enumerate(gates):
-        thing(("gate_steel", "gate_wood")[i % 2], x, z, yaw, level=True)
+        thing(("gate_steel_fallen", "gate_wood", "gate_steel", "gate_wood")[i % 4], x, z, yaw, level=True)
 
     def open_ground(x, z):
         """No fence stands on asphalt or gravel, in a car's way beside another road, in a yard or on a forecourt, in a wood, against a trunk or a wall, nor on the rails."""
@@ -263,31 +266,45 @@ def main():
             tables[kind].append((x[i], h0, z[i], math.degrees(math.atan2(dz, dx)), length / BAY, nx, nz, 0.5, (choice + 0.5) / 7.0))
         if clear[-1]:
             end(kind, x[-1], z[-1])
+    # What the years did to them. Snow, cattle and rot have pushed stretches of a line over; elsewhere no post stands quite upright. A bay leans little more than the one beside it, so that the wires still run from
+    # post to post, and the braced ends stand. There the wires hang slack, and more bays are down than the deal above gave. Drawn from a generator of its own: the deal stays as it was.
+    worn = np.random.default_rng(9702)
+    for kind, often, kinds in (("fence_wire", 30, 9), ("fence_buck", 70, 7)):
+        rows = np.array(tables[kind], float)
+        yaw = np.radians(rows[:, 3])
+        far_ends = rows[:, [0, 2]] + np.stack([np.cos(yaw), np.sin(yaw)], 1) * (rows[:, 4] * BAY)[:, None]
+        cut = np.flatnonzero(np.linalg.norm(rows[1:, [0, 2]] - far_ends[:-1], axis=1) > 0.3) + 1
+        deal = np.floor(rows[:, 8] * 7).astype(int)
+        for a, b in zip(np.r_[0, cut], np.r_[cut, len(rows)]):
+            i = np.arange(b - a)
+            lean = (4.5 if kind == "fence_wire" else 2.0) * gaussian_filter1d(worn.normal(0, 1, len(i) + 16), 2.5)[8:-8]      # degrees across the line
+            over = np.zeros(len(i))
+            for _ in range(worn.poisson(len(i) / often)):
+                wide = worn.uniform(3.5, 8.0)      # bays to either side
+                over += worn.choice((-1.0, 1.0)) * wide * (worn.uniform(0.8, 1.4) if kind == "fence_wire" else 0.5) * (0.5 + 0.5 * np.cos(np.pi * np.clip((i - worn.uniform(0, len(i))) / wide, -1, 1)))
+            lean = np.radians((lean + over) * np.clip(np.minimum(i, len(i) - i) / 3.0, 0, 1))
+            rows[a:b, 5] -= np.sin(yaw[a:b]) * np.tan(lean)
+            rows[a:b, 6] += np.cos(yaw[a:b]) * np.tan(lean)
+            for k in range(a, b):
+                chance, down = worn.random(), abs(over[k - a]) > 3.0
+                if deal[k] < 6 and (k == a or deal[k - 1] < 6 or deal[k - 1] < kinds - 1 and kinds == 9) and (k + 1 == b or deal[k + 1] < 6) and chance < (0.09 if down else 0.015):
+                    deal[k] = kinds - 1
+                elif deal[k] == 6:
+                    deal[k] = kinds - 1
+                elif kinds == 9 and chance > (0.55 if down else 0.90):
+                    deal[k] = 6 + int(worn.random() < 0.45)
+        rows[:, 8] = (deal + 0.5) / kinds
+        tables[kind] = [tuple(r) for r in rows]
+        print(f"{kind}: {len(rows)} bays, {int((deal == kinds - 1).sum())} down" + (f", {int((deal == 6).sum() + (deal == 7).sum())} slack" if kinds == 9 else ""))
     for name, rows in tables.items():
         write(name, rows)
     print(f"{len(runs)} runs in {len(lines)} lines, {sum(len(v) for v in tables.values())} pieces, {skipped} bays left out at roads and rails")
 
-    # ---- power poles with their wires
-    # Where the old export has them, on the ground as it is now: under the new fork hill one stood four metres deep in it.
-    poles = [[*t[:10], height(t[9], t[11]), t[11]] for e in entries if e["group"] == "PowerLines" for t in e["transforms"]]
-    rows, wires = [], []
+    # ---- power poles with their wires, the cables to the farms and the farms' lights: a table of its own
     last = -1
-    for t in poles:
-        choice = int(rng.choice([c for c in range(4) if c != last]))
-        last = choice
-        rows.append((t[9], t[10], t[11], math.degrees(math.atan2(t[2], t[0])), 1.0, 0.0, 0.0, 0.5, (choice + 0.5) / 4.0))
-    write("poles", rows)
-    for a, b in zip(poles, poles[1:]):
-        if math.dist(a[9:12], b[9:12]) > SPAN:
-            continue
-        for across in (-WIRE_SPREAD, 0.0, WIRE_SPREAD):
-            ends = [np.array(t[9:12]) + np.array(t[3:6]) * WIRE_HEIGHT + np.array(t[6:9]) * across for t in (a, b)]
-            f = np.linspace(0.0, 1.0, 17)[:, None]
-            points = ends[0] + (ends[1] - ends[0]) * f
-            points[:, 1] -= (WIRE_SAG * 4.0 * f * (1.0 - f))[:, 0]
-            wires += [tuple(p) + tuple(q) for p, q in zip(points, points[1:])]
-    np.array(wires, np.float32).reshape(-1, 6).tofile(os.path.join(out, "wires.f32"))
-    counts["wires"] = len(wires)
+    for _ in range(sum(len(e["transforms"]) for e in entries if e["group"] == "PowerLines")):      # The draws the poles once took from this generator: without them all that comes after would stand elsewhere.
+        last = int(rng.choice([c for c in range(4) if c != last]))
+    counts.update(rural_lines.lay(source, out, height, lambda x, z: layer(road, x, z))[0])
 
     # ---- the railway: modules along the train's line, planks between the rails where it meets the road
     (cx, cz), (dx, dz) = middle, way
@@ -344,6 +361,11 @@ def main():
         write(name, rows)
 
     # ---- ploughland and young barley: modules side by side, their rows along the field's longer side (rural_fields.py: the module's z)
+    def sown(q, i, rim, one):
+        """The piece of barley (rural_fields.py) for a place: the sprayer's tracks every fourteen metres, thin growth in patches and along the field's rim, else one of the three closed ones."""
+        poor = math.sin(q[0] / 9.1 + 1.0) + math.sin(q[1] / 7.3 + 0.04 * q[0]) + 0.7 * math.sin((q[0] - 1.4 * q[1]) / 17.0)
+        kind = 4 if i % 7 == 3 else 3 if poor + 1.4 * (one - 0.5) > 1.25 or (rim and one < 0.6) else int(3 * one)
+        return (kind + 0.5) / 5.0
     for name, label, long in (("field_plough", "plough", 4.0), ("field_barley", "crop", 2.0)):
         rows, ends = [], []
         for field in (p for p in world["props"] if p["kind"] == "Field" and p["label"] == label):
@@ -361,7 +383,10 @@ def main():
             for (i, j), q in where.items():
                 if tilled[i + 1, j + 1]:
                     tilt = [(height(*(q - d * long / 2)) - height(*(q + d * long / 2))) / long for d in (np.array([1.0, 0.0]), np.array([0.0, 1.0]))]
-                    rows.append((q[0], height(*q), q[1], turn, 1.0, *tilt, 0.5, rng.random()))
+                    one = rng.random()
+                    if label == "crop":
+                        one = sown(q, i, not tilled[i:i + 3, j:j + 3].all(), one)
+                    rows.append((q[0], height(*q), q[1], turn, 1.0, *tilt, 0.5, one))
                     for ahead, extra in ((1, 0.0), (-1, 180.0)):
                         if not tilled[i + 1, j + 1 + ahead]:
                             e = q + along * ahead * (long / 2 + 1.0)
@@ -413,6 +438,8 @@ def main():
     for name, rows in small.items():
         write("small_" + name, rows)
 
+    counts.update(rural_wayside.lay(source, out, height))
+    json.dump(rural_parked.rows(height), open(os.path.join(out, "parked.json"), "w"), indent=1)
     path = os.path.join(out, "placed.json")
     json.dump(counts, open(path, "w"), indent=1)
     for name, colour in (("plain_white", (255, 255, 255)), ("plain_masks", (255, 255, 255)), ("plain_normal", (128, 128, 255))):

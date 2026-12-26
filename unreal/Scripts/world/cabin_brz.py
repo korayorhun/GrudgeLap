@@ -30,6 +30,7 @@ car.material("C_Pad", "leather_fine", 0.032, rough=1.05)
 car.material("C_Thread", "thread", (0.42, 0.018, 0.014))
 car.material("C_Pillar", "plastic_fine", (0.150, 0.150, 0.152), rough=1.1, bump=1.2, size=1.9)       # the coarse tile is a scan of hide: seen square on, half a metre away, a pillar in it is wrinkled skin
 car.material("C_Lining", "lining_cloth", (0.300, 0.300, 0.298))
+car.material("C_Visor", "lining_cloth", (0.262, 0.262, 0.262), size=0.62)
 car.material("C_Leather", "leather_seat", 0.032)
 car.material("C_Cloth", "cloth_a", 0.040)
 car.material("C_Carpet", "carpet", 0.035)
@@ -691,15 +692,14 @@ def roof():
         car.add("Cabin_Roof", panel(r, r.whole(0.001, 0.003), (), 0.0015, 0.004, 0.014, mat="C_Lining"), 0.02)
         p = np.array([q[3] for q in rows]) + (s_ * 0.001, 0, -0.001)
         car.add("Cabin_Roof", seal(p, (-s_ * 0.55, 0, -0.8), 0.0060, 0.008), 0.02)
-        # The visor against the header.
-        f = frame((s_ * 0.340, -0.046, 0.5420), (0, 0.050, -0.998), (0, 1, 0))
-        car.add("Cabin_Roof", visor(0.375, 0.140, 0.015, 0.024, 0.0014, "C_Lining").at(f) + pipe(np.array([(s_ * 0.535, 0.010, 0.5440), (s_ * 0.170, 0.010, 0.5440)]), 0.0042, 16, mat="C_Small"), 0.02)
     # The lamp's console in the middle.
     f = frame((0.0, -0.020, 0.5460), (0, -0.02, -1), (0, 1, 0))
     o = box2(0.150, 0.110, 0.022, 8)
     lamp = panel(Plane(np.eye(4), [pad(o, 0.010, 0.030)]), o, [Hole(moved2(box2(0.044, 0.030, 0.006), s_ * 0.042, 0.010), 0.004, 0.001) for s_ in (-1, 1)], 0.003, 0.010, 0.010, mat="C_Pillar")
     lens = Geo.join([block(0.043, 0.029, 0.004, 0.006, 0.002, crown=0.001, mat="C_Lens").move(s_ * 0.042, 0.010, 0.0062) for s_ in (-1, 1)]) + Geo.join([button(0.020, 0.010, 0.002, 0.002, mat="C_Small", legend=icon("lamp", 0.005)).geo.move(s_ * 0.042, -0.026, 0.0085) for s_ in (-1, 1)])
     car.add("Cabin_Roof", (lamp + lens).at(f), 0.015)
+    for s_ in (-1, 1):                                       # the visors, folded up behind the header
+        visor_under(car, "Cabin_Roof", s_ * 0.112, s_ * 0.462, -0.150, -0.002, 0.016, seed=25 + s_)
 
 
 def mirror_arm(path, r, socket, mat="C_Small"):

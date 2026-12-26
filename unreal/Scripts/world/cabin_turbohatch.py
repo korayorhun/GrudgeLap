@@ -48,6 +48,7 @@ car.material("C_Ring", "metal_satin", (0.60, 0.61, 0.62), rough=0.62)
 car.material("C_Seat", "leather_seat", 0.032)
 car.material("C_Hide", "leather_fine", 0.031)
 car.material("C_Lining", "lining_cloth", (0.46, 0.455, 0.44))
+car.material("C_Visor", "vinyl", (0.395, 0.385, 0.365), rough=0.96, specular=0.32)
 car.material("C_Trim", "plastic_fine", (0.40, 0.395, 0.38), rough=1.10, bump=1.4, size=2.4)
 car.material("C_Post", "lining_cloth", (0.40, 0.395, 0.38), bump=1.3)            # the pillars wear the headlining's thin cloth
 car.material("C_Carpet", "carpet", 0.034)
@@ -941,9 +942,6 @@ def roof():
     cage = [[(x, edge(x)[0] + 0.006, edge(x)[1] + 0.002), (x, edge(x)[0] - 0.006, edge(x)[1] - 0.012), (x, edge(x)[0] - 0.060, edge(x)[1] - 0.004), (x, edge(x)[0] - 0.115, edge(x)[1] + 0.022)] for x in X_]
     head = loft(cage, [0, 0.008, 0.03, 0], 0.010, (0, -0.6, 0.2)).lifted(wave(0.0004, 0.12, 42))
     car.add("Cabin_Roof", panel(head, head.whole(0.001, 0.004), (), 0.001, 0.004, 0.019, mat="C_Lining"), 0.045)
-    for x in (X - 0.004, -X + 0.004):
-        v = visor(0.360, 0.150, 0.016, 0.026, mat="C_Lining").at(frame((x, -0.066, 0.6160), (0, 0.24, -1.0), (0, -1, -0.24)))
-        car.add("Cabin_Roof", v + Geo.join([pipe(np.array([(x + e * 0.145, 0.000, 0.6160), (x + e * 0.168, 0.000, 0.6140), (x + e * 0.180, 0.000, 0.6240)]), 0.0042, 12, mat="C_Trim", up=(0, 1, 0)) for e in (-1, 1)]), 0.060)
     lamp_ = plate(rounded([(-0.085, -0.036), (0.085, -0.036), (0.070, 0.036), (-0.070, 0.036)], 0.012), 0.014, 0.004, mat="C_Trim").at(frame((0, -0.130, 0.6500), (0, 0.10, -1), (0, -1, -0.10))) + plate(box2(0.052, 0.040, 0.006), 0.004, 0.0015, mat="C_Legend").at(frame((0, -0.130, 0.6480), (0, 0.10, -1), (0, -1, -0.10)))
     car.add("Cabin_Roof", lamp_)
     for s in (-1, 1):
@@ -982,6 +980,8 @@ def roof():
                 (0.550, ((0.602, -1.520), (0.597, -1.65), (0.575, -1.78), (0.533, -1.880))), (0.620, ((0.562, -1.470), (0.554, -1.60), (0.535, -1.72), (0.498, -1.830))), (0.680, ((0.512, -1.430), (0.505, -1.58), (0.492, -1.70), (0.452, -1.790)))]
         back = loft([[(s * a, b, z_) for a, b in p_] for z_, p_ in rows], [0, 0.05, 0.05, 0], 0.016, (0, -1.2, 0.45)).lifted(wave(0.0004, 0.2, 45))
         car.add("Cabin_Roof", panel(back, back.whole(0.001, 0.003), (), 0.001, 0.004, 0.034, mat="C_Trim"), 0.090)
+    for s in (-1, 1):                                                                 # the sun visors, folded up: they need the whole roof over them
+        visor_under(car, "Cabin_Roof", s * 0.112, s * 0.458, -0.180, -0.032, 0.017, rod="C_Plastic", seed=15 + s)
 
 
 def floor():
@@ -1145,8 +1145,8 @@ def foot_band():
         y = np.interp(xs, xs[ok], y[ok])
         y[1:-1] = 0.25 * y[:-2] + 0.5 * y[1:-1] + 0.25 * y[2:]
         rows.append(np.stack([xs, y - 0.007, np.full(len(xs), z)], 1))
-    skin = strip(rows, mat="C_Dark").tint(0.8)                                          # enamel, not a hole: at 0.3 it was the blackest thing in the picture
-    car.add("Cabin_Dash", both(skin, (0, 0.002, 0)), 0.060)
+    # Enamel, not a hole: beside the sunlit road it is twelve times darker in a photograph; among the dash's own parts it was three hundred times darker, for the occlusion counts the dash under it.
+    car.add("Cabin_Band", both(strip(rows, mat="C_Dark").tint(1.4), (0, 0.002, 0)).aged(0, 0), 0.060)
 
 
 def hatch():
@@ -1224,4 +1224,4 @@ car.slice(y=0.05, name="door", low=(-0.85, -0.40), high=(0.05, 0.75))
 tuck(car, nodes="Cabin_(Door|Roof)", only=[((-0.75, -2.20, 0.22), (0.75, -1.75, 0.70))]                                          # the border of the rear window over the tailgate's paint,
      + [((x[0], -1.66, 0.25), (x[1], -1.50, 0.29)) for x in ((-0.77, -0.69), (0.69, 0.77))]                                  # the side trims' rear ends,
      + [((x[0], -1.76, 0.65), (x[1], -1.56, 0.70)) for x in ((-0.53, -0.47), (0.47, 0.53))])                                 # the roof's trim; the doors' tops are to lie over the paint's edge
-car.finish(occlusion=not QUICK, windows=1.0, floor=0.12)
+car.finish(occlusion=not QUICK, windows=1.0, floor=0.12, floors={"Cabin_Band": 1.0})

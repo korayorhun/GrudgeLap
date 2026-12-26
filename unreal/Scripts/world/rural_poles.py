@@ -2,6 +2,7 @@
 
 pole_1..4 stand in the frame of the game's own pole (game/src/PowerLineBuilder.cs, Instanced-9): x along the line, y up, z across. The
 three conductors lie on the insulators at y = 9.72, z = -1.05, 0 and 1.05, x = 0 whatever the pole's lean: it is the foot that moves.
+pole_5 has a second arm for a line that leaves at an angle, pole_6 is where the line ends; yard_pole_1..2, guy_anchor, service_mast_1..2 and yard_lamp are what a farm hangs on it (rural_lines.py sets them all).
 wire_1m is a metre of conductor along y, centred, as Instanced-Wire is.
 delineator_1..6 replace the marker posts (WorldBuilder.MarkerPostMesh, Instanced-0..7): 1.05 m high, the reflector's face towards -z,
 centred 0.91 m up; the reflector is a material slot of its own (W_Rural_Reflector), white, for the engine to tint amber or leave."""
@@ -92,7 +93,7 @@ def crossarm(m, rng, tone, wooden_braces=False, checks=2):
 def pole_shaft(m, rng, tone, low, lean, tarred=1.0, checks=6, r=(0.158, 0.112), crook=0.03, top=9.53):
     """The shaft: its head behind the arm's middle, its foot where the lean has left it. low: the tone of the treated butt."""
     head = np.array([-(ARM[0] / 2 + r[1] - 0.006), 0.0])
-    ys = np.array([-1.0, 0.0, 1.5, 3.2, 5.0, 6.8, 8.4, 9.0, top])
+    ys = np.array([y for y in (-1.0, 0.0, 1.5, 3.2, 5.0, 6.8, 8.4, 9.0) if y < top - 0.3] + [top])
     down = (9.0 - ys) / 9.0
     foot = np.array(lean) * 9.0
     xz = head[None] + np.clip(down, 0, None)[:, None] * foot[None]
@@ -242,7 +243,47 @@ def tag_on(m, rng, axis, radius, y, angle, name, scale=1.0, tilt=0.0):
         bolt(m, q + right * s * 0.0 + np.array([0, s * 0.022 * scale, 0]) + n * 0.001, n, 0.007, "nail")
 
 
-def pole(name, seed, tone, low, lean, kind, arm, tarred=1.0, wooden=False, box_=False, earth=True, checks=6, r=(0.158, 0.112), tags=()):
+def second_arm(m, rng, tone, kind, wooden=False):
+    """An arm a quarter turn round, 0.90 m below the first, for the line that leaves the pole at an angle, and the three jumpers down to it."""
+    part = Mesh()
+    crossarm(part, rng, tone, wooden)
+    for z in (-ACROSS, 0.0, ACROSS):
+        insulator(part, (0, WIRE_Y, z), kind, rng)
+    at = -(ARM[0] / 2 + 0.112 - 0.006)
+    m.merge(part.moved(matrix(rotation((0, 1, 0), 90), (at, -0.90, at))))
+    for start, through, end in (((0.16, -ACROSS), (-0.55, 9.18, -1.02), (at - ACROSS, -0.07)), ((0.22, 0.0), (0.34, 9.16, -0.30), (at + 0.10, -0.02)), ((0.16, ACROSS), (0.78, 9.18, 0.86), (at + ACROSS, 0.07))):
+        tube(m, "W_Rural_Paint", curve([(start[0], WIRE_Y - 0.004, start[1]), (start[0] * 0.8, WIRE_Y - 0.12, start[1]), through, (end[0], WIRE_Y - 0.90 - 0.10, at + end[1] * 1.4), (end[0], WIRE_Y - 0.904, at + end[1])], step=0.05), 0.0045, 6, (0.10, 0.10, 0.10), tag="lead")
+
+
+def strain(m, rng, tone):
+    """What a line ends on: a second arm behind the shaft, and on the first one, towards the last span, an eye bolt, two bells and a clamp for each conductor (x = 0.52, y = ARM_Y); its tail goes over the pin insulator."""
+    back = -(ARM[0] + 2 * 0.112 - 0.012)
+    plank(m, (back, ARM_Y, -ARM[2] / 2), (back, ARM_Y, ARM[2] / 2), ARM[0], ARM[1], rng, tone=np.array(tone) * 0.92, step=0.06, warp=0.006, worn=0.010, checks=2, ragged=0.006, streak=0.24, tag="arm")
+    for z in (-0.86, 0.86):
+        tube(m, "W_Rural_Rust", [(back - 0.09, ARM_Y, z), (0.09, ARM_Y, z)], 0.008, 7, (0.75, 0.72, 0.70), tag="pin")
+    for z in (-ACROSS, 0.0, ACROSS):
+        tube(m, "W_Rural_Rust", [(back - 0.09, ARM_Y - 0.03, z), (0.11, ARM_Y - 0.012, z)], 0.009, 7, (0.75, 0.72, 0.70), tag="pin")
+        for x in (0.115, 0.255):
+            lathe(m, "W_Rural_Glaze", [(0.012, 0.0), (0.030, 0.006), (0.034, 0.040), (0.052, 0.052), (0.088, 0.066), (0.090, 0.074), (0.070, 0.078), (0.040, 0.074), (0.014, 0.080)], 20, (x, ARM_Y - 0.008, z), (1, 0, 0),
+                  c=GREY_GLAZE * rng.uniform(0.85, 1.1), tag="insulator")
+            tube(m, "W_Rural_Rust", [(x + 0.07, ARM_Y - 0.008, z), (x + 0.142, ARM_Y - 0.006, z)], 0.010, 7, (0.7, 0.67, 0.65), tag="pin")
+        box(m, "W_Rural_Steel", (0.13, 0.030, 0.034), (0.455, ARM_Y - 0.002, z), 0.006, 0.55, tag="clamp")
+        for x in (0.425, 0.475):
+            bolt(m, (x, ARM_Y + 0.013, z), (0, 1, 0), 0.014)
+        tube(m, "W_Rural_Paint", curve([(0.49, ARM_Y - 0.004, z), (0.40, ARM_Y + 0.17, z + 0.05), (0.18, WIRE_Y - 0.03, z + 0.02), (0.02, WIRE_Y - 0.003, z), (-0.16, WIRE_Y - 0.02, z)], step=0.03), 0.0065, 6, (0.30, 0.30, 0.31), tag="lead")
+
+
+def guy_band(m, axis, radius, y, angle):
+    """The strap and the eye a guy wire is made fast to."""
+    a = np.linspace(0, TAU, 33)
+    q = axis(y)
+    for dy in (-0.035, 0.035):
+        tube(m, "W_Rural_Rust", np.stack([q[0] + (radius(y) + 0.003) * np.cos(a), y + dy + 0 * a, q[2] + (radius(y) + 0.003) * np.sin(a)], 1), 0.006, 5, (0.75, 0.72, 0.70), caps=False, tag="strap")
+    p, n = on_pole(axis, radius, y, angle, 0.0)
+    box(m, "W_Rural_Rust", (0.05, 0.09, 0.05), p + n * 0.012, 0.006, (0.75, 0.72, 0.70), tag="strap")
+
+
+def pole(name, seed, tone, low, lean, kind, arm, tarred=1.0, wooden=False, box_=False, earth=True, checks=6, r=(0.158, 0.112), tags=(), corner=False, dead=False):
     rng = np.random.default_rng(seed)
     m = Mesh(name)
     axis, radius = pole_shaft(m, rng, tone, low, lean, tarred, checks, r)
@@ -253,6 +294,11 @@ def pole(name, seed, tone, low, lean, kind, arm, tarred=1.0, wooden=False, box_=
         ground_wire(m, rng, axis, radius, 3.6)
     if box_:
         transformer(m, rng, axis, radius)
+    if corner:
+        second_arm(m, rng, arm, kind, wooden)
+    if dead:
+        strain(m, rng, arm)
+        guy_band(m, axis, radius, 8.95, np.pi)
     for y, angle, what, scale, tilt in tags:
         tag_on(m, rng, axis, radius, y, angle, what, scale, tilt)
     # Old staples and nails of forgotten notices, at the height a man reaches.
@@ -269,6 +315,124 @@ POLES = {
     "pole_2": dict(seed=302, tone=(0.42, 0.33, 0.255), low=(0.15, 0.115, 0.09), lean=(-0.016, 0.029), kind="glass", arm=(0.50, 0.46, 0.41), tarred=1.0, wooden=True, checks=8, r=(0.166, 0.118), tags=((2.2, 1.7, "tag_b", 1.1, 0.08),)),
     "pole_3": dict(seed=303, tone=(0.52, 0.42, 0.32), low=(0.19, 0.145, 0.11), lean=(-0.008, -0.013), kind="grey", arm=(0.58, 0.50, 0.41), tarred=0.9, box_=True, r=(0.168, 0.122), tags=((2.3, -1.5, "tag_a", 1.0, 0.0), (2.12, -1.5, "tag_b", 0.9, 0.05))),
     "pole_4": dict(seed=304, tone=(0.55, 0.40, 0.27), low=(0.24, 0.17, 0.115), lean=(0.012, -0.030), kind="brown", arm=(0.88, 0.70, 0.47), tarred=0.55, checks=5, r=(0.152, 0.108), tags=((1.95, 1.5, "tag_a", 1.0, -0.05),)),
+}
+# The corner's and the last one: made like the four above, drawn from generators of their own.
+POLES["pole_5"] = dict(seed=305, tone=(0.50, 0.41, 0.33), low=(0.18, 0.14, 0.11), lean=(-0.010, 0.006), kind="brown", arm=(0.56, 0.49, 0.42), tarred=0.85, corner=True, r=(0.166, 0.118), tags=((2.1, 0.4, "tag_a", 1.0, 0.02),))
+POLES["pole_6"] = dict(seed=306, tone=(0.57, 0.47, 0.37), low=(0.20, 0.15, 0.115), lean=(-0.012, 0.004), kind="grey", arm=(0.60, 0.52, 0.44), tarred=0.9, box_=True, dead=True, r=(0.168, 0.122), tags=((2.2, -1.2, "tag_b", 1.0, 0.04),))
+
+
+# ---- what a farm hangs on the line ------------------------------------------------------------------------------------------------
+
+def conduit(m, rng, line, top, side, box_at):
+    """A riser: line(y) the pipe's middle, side the way out from the wall or the pole. Its weatherhead, and a meter with its box at a man's height."""
+    ys = np.linspace(box_at + 0.2, top, 30)
+    dirty = 1 + 0.12 * noise(np.stack([ys, 0 * ys], 1), 0.9, 3, 3)
+    tube(m, "W_Rural_Paint", np.array([line(y) for y in ys]), 0.027, 12, np.array([0.40, 0.41, 0.42]) * dirty[:, None], tag="riser")
+    lathe(m, "W_Rural_Paint", [(0.030, -0.06), (0.040, 0.0), (0.052, 0.05), (0.048, 0.11), (0.020, 0.135), (0.0005, 0.137)], 14, line(top), c=(0.42, 0.43, 0.44), tag="weatherhead")
+    t = unit(np.cross(side, (0, 1, 0)))
+    for k in (-1, 0, 1):              # the three leads bend out of it down to the cable
+        q = line(top) + np.array([0, 0.045, 0]) + t * 0.018 * k
+        tube(m, "W_Rural_Paint", curve([q, q + side * 0.10 + (0, 0.02, 0), q + side * 0.17 + (0, -0.12, 0), q + side * (0.15 + 0.01 * k) + (0, -0.24, 0), line(top - 0.17) + side * 0.09], step=0.02), 0.006, 6, (0.04, 0.04, 0.04), tag="lead")
+    q = line(top - 0.18)
+    box(m, "W_Rural_Rust", (0.05, 0.06, 0.05), q + side * 0.045, 0.006, (0.75, 0.72, 0.70), tag="clevis")
+    lathe(m, "W_Rural_Glaze", [(0.012, -0.03), (0.034, -0.028), (0.026, -0.008), (0.026, 0.008), (0.034, 0.028), (0.012, 0.03)], 14, q + side * 0.09, c=BROWN_GLAZE, tag="spool")
+    q = line(box_at) + side * 0.045
+    rot = np.stack([t, (0, 1, 0), np.cross(t, (0, 1, 0))], 1)
+    box(m, "W_Rural_Paint", (0.27, 0.42, 0.13), q, 0.008, (0.46, 0.47, 0.47), matrix=rot, cells=0.05, tag="meterbox")
+    f = q + side * 0.065 + (0, 0.07, 0)
+    lathe(m, "W_Rural_Paint", [(0.092, -0.01), (0.092, 0.022), (0.084, 0.028)], 24, f, side, c=0.5, hard=(1,), tag="meterring")
+    lathe(m, "W_Rural_Glass", [(0.084, 0.02), (0.080, 0.07), (0.064, 0.098), (0.0005, 0.108)], 24, f, side, c=(0.10, 0.11, 0.11), tag="meter")
+
+
+def yard_pole(name, seed, tone, low, lean, r):
+    """A farm's own pole, 7.6 m high, its shaft in the origin: it takes the cable from the line and hands it on, and the yard light hangs on it."""
+    rng = np.random.default_rng(seed)
+    part = Mesh(name)
+    axis, radius = pole_shaft(part, rng, tone, low, lean, 0.8, 5, r, crook=0.02, top=7.6)
+    for y, angle in ((7.30, 0.3), (7.22, 3.3)):
+        q, n = on_pole(axis, radius, y, angle, 0.0)
+        box(part, "W_Rural_Rust", (0.04, 0.12, 0.04), q + n * 0.012, 0.005, (0.75, 0.72, 0.70), tag="clevis")
+        lathe(part, "W_Rural_Glaze", [(0.012, -0.03), (0.034, -0.028), (0.026, -0.008), (0.026, 0.008), (0.034, 0.028), (0.012, 0.03)], 14, q + n * 0.055, c=GREY_GLAZE, tag="spool")
+    out = np.array([np.cos(2.0), 0, np.sin(2.0)])
+    conduit(part, rng, lambda y: on_pole(axis, radius, y, 2.0, 0.030)[0], 6.9, out, 1.6)
+    ys = np.linspace(-0.15, 1.45, 12)
+    tube(part, "W_Rural_Paint", np.array([on_pole(axis, radius, y, 2.0, 0.030)[0] for y in ys]), 0.027, 12, (0.36, 0.36, 0.36), tag="riser")
+    for _ in range(9):
+        q, n = on_pole(axis, radius, rng.uniform(1.1, 2.1), rng.uniform(0, TAU), 0.0)
+        bolt(part, q, n, 0.008, "nail", c=(0.4, 0.34, 0.32))
+    m = part.moved(matrix(np.eye(3), (ARM[0] / 2 + r[1] - 0.006, 0, 0)))
+    m.name = name
+    m.bake_ao(cell=0.03, reach=0.45, strength=0.6, floor=0.4)
+    write_glb(os.path.join(ROOT, "poles", name + ".glb"), m)
+
+
+def service_mast(name, top, seed):
+    """The pipe up a wall that takes the cable: its middle in the origin, the wall 0.07 m behind it (-z), the weatherhead at top."""
+    rng = np.random.default_rng(seed)
+    m = Mesh(name)
+    lean = rng.uniform(-0.012, 0.012)
+    line = lambda y: np.array([lean * (y - 1.5), y, 0.0])
+    conduit(m, rng, line, top, np.array([0, 0, 1.0]), 1.55)
+    box(m, "W_Rural_Wood", (0.34, 0.60, 0.03), (0, 1.56, -0.055), 0.004, (0.5, 0.45, 0.4), tag="board")
+    for y in np.arange(2.3, top - 0.4, 0.95):
+        a = np.linspace(-0.4, np.pi + 0.4, 12)
+        q = line(y)
+        tube(m, "W_Rural_Rust", np.stack([q[0] + 0.031 * np.cos(a), y + 0 * a, 0.031 * np.sin(a)], 1), 0.0035, 5, (0.8, 0.78, 0.76), tag="strap")
+    tube(m, "W_Rural_Paint", [line(-0.1), line(1.36)], 0.020, 10, (0.36, 0.36, 0.36), tag="riser")
+    m.bake_ao(cell=0.02, reach=0.2, strength=0.6, floor=0.4)
+    write_glb(os.path.join(ROOT, "poles", name + ".glb"), m)
+
+
+def guy_anchor(name="guy_anchor", slope=55.0):
+    """An anchor's rod where it leaves the ground, its eye and the yellow sleeve over the wire's foot, faded and scuffed by cattle: x towards the pole, rising by the slope the wire has."""
+    m = Mesh(name)
+    d = np.array([np.cos(np.radians(slope)), np.sin(np.radians(slope)), 0])
+    tube(m, "W_Rural_Rust", [d * -0.25, d * 0.20], 0.010, 8, (0.7, 0.66, 0.62), tag="rod")
+    a = np.linspace(0, TAU, 17)
+    s = np.array([-d[1], d[0], 0])
+    tube(m, "W_Rural_Rust", d * 0.225 + (d * np.cos(a)[:, None] + s * np.sin(a)[:, None]) * 0.028, 0.008, 6, (0.7, 0.66, 0.62), caps=False, tag="rod")
+    f = np.linspace(0.30, 2.60, 40)
+    n = 13
+    b = np.linspace(-2.2, 2.2, n)     # a split sleeve, open below
+    up, side = s, np.array([0, 0, 1.0])
+    sec = np.array([d * t + 0.026 * (up * np.cos(b)[:, None] + side * np.sin(b)[:, None]) for t in f])
+    p = sec.reshape(-1, 3)
+    c = np.tile(np.array([0.72, 0.50, 0.075]), (len(p), 1)) * (1 + 0.10 * noise(p, (3, 3, 3), 71, 2))[:, None]
+    c = mix(c, np.array([0.74, 0.62, 0.34]), 0.45 * smooth(-0.2, 0.6, noise(p, (5, 1.2, 5), 72, 3)))        # bleached
+    c = mix(c, np.array([0.16, 0.13, 0.10]), 0.6 * smooth(0.35, 0.8, noise(p, (30, 14, 30), 73, 2)) * smooth(1.9, 0.6, p[:, 1]))
+    loft(m, "W_Rural_Paint", sec, dusty(np.clip(c, 0, 1), p, 74, 0.6, 0.4).reshape(40, n, 3), close=False, caps=False, tag="sleeve")
+    loft(m, "W_Rural_Paint", sec[:, ::-1] - 0.0, np.clip(c * 0.45, 0, 1).reshape(40, n, 3)[:, ::-1], close=False, caps=False, tag="sleeve")
+    write_glb(os.path.join(ROOT, "poles", name + ".glb"), m)
+
+
+def yard_lamp(name="yard_lamp", seed=331):
+    """The light every ranch has, burning from dusk to dawn: a pipe arm from its plate at z = 0 (a pole or a wall), the spun head with the switch that sees the daylight on top, a ribbed lens gone yellow, 1.05 m out and 6.3 to
+    6.5 m up: there the game lights it (GLP.YardLamp in GlpGame.cpp)."""
+    m = Mesh(name)
+    zinc = np.array([0.42, 0.43, 0.43])
+    box(m, "W_Rural_Paint", (0.10, 0.20, 0.10), (0, 6.36, -0.035), 0.004, zinc * 0.9, tag="plate")
+    for y in (6.30, 6.42):
+        bolt(m, (0.03, y, 0.016), (0, 0, 1), 0.018)
+    pipe = curve([(0, 6.34, 0.0), (0, 6.42, 0.16), (0, 6.58, 0.45), (0, 6.655, 0.75), (0, 6.665, 0.96)], step=0.04)
+    tube(m, "W_Rural_Paint", pipe, 0.0205, 12, zinc * (1 + 0.15 * noise(pipe, 5.0, 81, 2))[:, None], tag="pipe")
+    at = (0, 0, 1.05)
+    lathe(m, "W_Rural_Paint", [(0.170, 6.500), (0.178, 6.503), (0.176, 6.515), (0.135, 6.560), (0.112, 6.580), (0.108, 6.690), (0.100, 6.735), (0.060, 6.752), (0.045, 6.753)], 32, at, c=(0.62, 0.63, 0.63), hard=(4,), tag="head")
+    lathe(m, "W_Rural_Paint", [(0.043, 6.752), (0.043, 6.800), (0.036, 6.815), (0.0005, 6.818)], 18, at, c=(0.10, 0.12, 0.16), hard=(1,), tag="eye")
+    lathe(m, "W_Rural_Paint", [(0.170, 6.501), (0.110, 6.545), (0.0005, 6.56)], 32, at, c=(0.55, 0.55, 0.53), tag="inside")
+    ribs = [(0.158 - 0.030 * k / 16 + (0.004 if k % 2 else 0.0), 6.500 - 0.185 * k / 16) for k in range(17)]
+    lathe(m, "W_Rural_Glass", ribs[::-1], 40, at, c=(0.60, 0.585, 0.50), tag="lens")
+    lathe(m, "W_Rural_Glass", [(r_ - 0.006, y) for r_, y in ribs], 40, at, c=(0.45, 0.44, 0.38), tag="lens")
+    m.bake_ao(cell=0.012, reach=0.12, strength=0.5, floor=0.5, only=("W_Rural_Paint",))
+    write_glb(os.path.join(ROOT, "poles", name + ".glb"), m)
+
+
+YARD = {
+    "yard_pole_1": lambda n: yard_pole(n, 311, (0.58, 0.49, 0.40), (0.22, 0.17, 0.13), (0.014, -0.010), (0.118, 0.086)),
+    "yard_pole_2": lambda n: yard_pole(n, 312, (0.50, 0.44, 0.38), (0.26, 0.20, 0.155), (-0.022, 0.012), (0.112, 0.080)),
+    "service_mast_1": lambda n: service_mast(n, 5.2, 321),
+    "service_mast_2": lambda n: service_mast(n, 6.5, 322),
+    "guy_anchor": lambda n: guy_anchor(n),
+    "yard_lamp": lambda n: yard_lamp(n),
 }
 
 
@@ -407,6 +571,9 @@ if __name__ == "__main__":
     for name, spec in POLES.items():
         if not wanted or name in wanted:
             pole(name, **spec)
+    for name, make in YARD.items():
+        if not wanted or name in wanted:
+            make(name)
     if not wanted or "wire_1m" in wanted:
         wire()
     for name, make in DELINEATORS.items():

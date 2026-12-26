@@ -91,6 +91,8 @@ public:
 	bool Wrecked() const { return bWrecked; }
 	/** The replay is on screen. */
 	bool Replays() const { return bReplays; }
+	/** It is seen from the place somebody stood at with a camera, from a second before the blow on. */
+	bool Stood() const { return bReplays && Stand.IsSet(); }
 	/** The recorded time that is on screen, s: the drive's own, or where the replay stands. */
 	double Moment() const { return bReplays ? Shown : Clock; }
 	/** The recorder's own time, which stands at its end while the replay runs. */
@@ -347,6 +349,8 @@ private:
 	void ClearView();
 	void RaisePlants(bool bForget);
 	double Hidden(const FVector& Eye, const FVector& Seen, const TArray<struct FGlpFence>& Fences) const;
+	/** It is the tree the car has run into: its leaves' row or its wood's. */
+	bool Met(const FPlant& Plant) const { return Stopper.bKnown && !Stopper.bMoves && FVector::DistSquared2D(Plant.Foot, Stopper.Foot) < FMath::Square(60.0); }
 	FVector ChooseStand(double First, double Final, bool bEnd) const;
 	/** What the replay's camera by the road is there to see: from one moment of the recording to another. The bushes before that are out of the picture (ClearView). */
 	double SeesFrom = 0.0, SeesTo = 0.0;

@@ -71,7 +71,7 @@ void FGlpRoadside::ReadTests()
 	if (FString Text; FParse::Value(Line, TEXT("GlpRoadsidePlan="), Text, false))
 	{
 		static const TPair<const TCHAR*, int32> Names[] = { { TEXT("marker"), GLP_ROADSIDE_MARKER }, { TEXT("box"), GLP_ROADSIDE_MAILBOX }, { TEXT("wire"), GLP_ROADSIDE_WIRE_FENCE }, { TEXT("rail"), GLP_ROADSIDE_RAIL_FENCE },
-			{ TEXT("gate"), GLP_ROADSIDE_GATE }, { TEXT("pole"), GLP_ROADSIDE_POLE }, { TEXT("tree"), GlpRoadsideTune::Tree }, { TEXT("sawhorse"), Sawhorse }, { TEXT("look"), Aftermath } };
+			{ TEXT("gate"), GLP_ROADSIDE_GATE }, { TEXT("pole"), GLP_ROADSIDE_POLE }, { TEXT("tree"), GlpRoadsideTune::Tree }, { TEXT("sawhorse"), Sawhorse }, { TEXT("sign"), RoadSign }, { TEXT("look"), Aftermath } };
 		TArray<FString> Steps;
 		Text.ParseIntoArray(Steps, TEXT("+"));
 		for (const FString& Step : Steps)
@@ -213,6 +213,7 @@ void FGlpRoadside::Gather()
 			Row.bRows = Many != nullptr;
 			Row.Look = !Name.IsEmpty() && FChar::IsDigit(Name[Name.Len() - 1]) ? Name[Name.Len() - 1] - TEXT('0') : 0;
 			Row.bWhite = Name.Contains(TEXT("White"));
+			Row.bSign = Name.Contains(TEXT("Way_"));
 			// The second and the fourth of the wire fences stand on steel posts (rural_fences.py, WIRES).
 			Row.bSteel = What == GLP_ROADSIDE_WIRE_FENCE ? Row.Look == 2 || Row.Look == 4 : Name.Contains(TEXT("steel"));
 			Row.Box = Mesh->GetStaticMesh()->GetBoundingBox();
@@ -613,7 +614,7 @@ bool FGlpRoadside::PlaceCar(const FTest& Test, const glp_state& State, float Spe
 	}
 	for (int32 i = 0; i < Things.Num(); i++)
 	{
-		if (const FThing& Thing = Things[i]; Thing.Kind == Test.Kind && Thing.By == INDEX_NONE)
+		if (const FThing& Thing = Things[i]; (Test.Kind == RoadSign ? Rows[Thing.Rows].bSign : Thing.Kind == Test.Kind) && Thing.By == INDEX_NONE)
 		{
 			const FVector At = 0.5 * (Thing.Foot + Thing.Far), Along = Thing.Far - Thing.Foot;
 			Goals.Add({ At, FVector(-Along.Y, Along.X, 0.0).GetSafeNormal(), i, FVector::Dist2D(At, Here) });
@@ -1406,7 +1407,18 @@ void FGlpRoadside::Strike(int32 Cause, float Waits)
 		switch (Kind)
 		{
 		case GLP_ROADSIDE_MARKER:
-			LayFlat(AnyOf(Rows[Thing.Rows].bWhite ? TEXT("marker_flat_white_") : TEXT("marker_flat_amber_")), Cause, Whole(Thing), Waits);
+			if (UInstancedStaticMeshComponent* Many = Rows[Thing.Rows].bRows && Rows[Thing.Rows].bSign ? Cast<UInstancedStaticMeshComponent>(Rows[Thing.Rows].Mesh.Get()) : nullptr)
+			{
+				// A road sign (built.py, Steel-Way-*) has no bent piece of its own: it lies down itself, the way the car went, on the ground's slope, its plate a hand over the grass. Show() stands it up again from Rest.
+				const FVector Way = FVector(One.Velocity.X, One.Velocity.Y, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+				FTransform Lies = Thing.Rest;
+				Lies.SetRotation(FQuat(FVector::CrossProduct(FVector::UpVector, Way), 1.5) * Lies.GetRotation());
+				Many->UpdateInstanceTransform(Thing.Index, Lies, false, false, true);
+			}
+			else
+			{
+				LayFlat(AnyOf(Rows[Thing.Rows].bWhite ? TEXT("marker_flat_white_") : TEXT("marker_flat_amber_")), Cause, Whole(Thing), Waits);
+			}
 			What = FGlpCrashHeard::Post;
 			Dust = 0.18f;
 			Deep = 0.f;

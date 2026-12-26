@@ -28,7 +28,7 @@ class UStaticMeshComponent;
  * What the simulation has broken is out of its way until the next credit, so nothing that looks solid may stay behind: a post that a standing bay still leans on stays, one between two broken bays
  * goes with the second of them.
  *
- * Command line for automated runs: -GlpRoadsidePlan=<s>:<what>[@<km/h>][:<degrees>][/<view>] with marker, box, wire, rail, gate, sawhorse or pole puts the car that many seconds into the drive 12 m
+ * Command line for automated runs: -GlpRoadsidePlan=<s>:<what>[@<km/h>][:<degrees>][/<view>] with marker, sign, box, wire, rail, gate, sawhorse or pole puts the car that many seconds into the drive 12 m
  * before the nearest of them that it can run up to, lets it go with that speed (80) after a moment, square to it or so many degrees off, and leaves the wheel alone; several with + between them; the view chase, film or cockpit.
  * The step look puts it back to where the last run-up began, or look:<m> so far beyond it, and lets it stand there, for what lies about afterwards.
  * -GlpRoadsideShots=<s>+<s>+... takes pictures that long after each touch (Saved/Screenshots/Glp/roadside_[<step>_]<s>.png) and quits half a second after the last.
@@ -101,7 +101,7 @@ private:
 		TWeakObjectPtr<UStaticMeshComponent> Mesh;
 		bool bRows = false;
 		int32 Look = 0;                                    // the variant: the number its mesh's name ends with, 0 without one
-		bool bWhite = false, bSteel = false;               // a white marker; a steel gate, a fence on steel posts
+		bool bWhite = false, bSteel = false, bSign = false;      // a white marker; a steel gate, a fence on steel posts; a road sign, which gives way as a marker does
 		FBox Box = FBox(ForceInit);                        // cm
 	};
 	/** One of them; its place in Things is its place in the simulation's list. */
@@ -190,7 +190,7 @@ private:
 		TOptional<EGlpView> View;
 	};
 	/** Of a test: a sawhorse, which is a prop of the simulation's and none of its roadside things; the step look. */
-	static constexpr int32 Sawhorse = 100, Aftermath = 101;
+	static constexpr int32 Sawhorse = 100, Aftermath = 101, RoadSign = 102;
 
 	void ReadTests();
 	void Gather();

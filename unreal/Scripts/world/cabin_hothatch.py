@@ -36,6 +36,7 @@ car.material("C_Mat", "carpet", 0.035)
 car.material("C_Card", "vinyl", (0.042, 0.043, 0.045), rough=1.02)
 car.material("C_Pillar", "plastic_fine", 0.050, rough=1.1, bump=0.6)
 car.material("C_Lining", "lining_vinyl", (0.40, 0.40, 0.385))
+car.material("C_Visor", "vinyl", (0.335, 0.335, 0.322), rough=0.96, specular=0.32)
 car.material("C_Needle", "plain", (0.95, 0.17, 0.02), rough=0.45, lit=(0.9, 0.16, 0.02))
 
 W = frame((X, 0.104, 0.190), (0, -0.9222, 0.3866))             # the wheel's hub, z up the column
@@ -444,8 +445,6 @@ def roof():
         r = loft(rows, [0, 0.020, 0.005, 0], 0.012, (0, -0.3, 0.2)).lifted(wave(0.0005, 0.2, 63))
         car.add("Cabin_Roof", panel(r, r.whole(0.001, 0.003), (), 0.0015, 0.004, 0.016, mat="C_Lining"))
         car.add("Cabin_Roof", seal(np.array([q[3] for q in rows]) + (s_ * 0.001, 0, 0), (-s_ * 0.55, 0, -0.8), 0.0060, 0.008))
-        f = frame((s_ * 0.275, -0.1075, 0.658), (0, -0.444, -0.896), (0, 1, 0))      # its front edge hangs free of the header, its outer end stops before the header turns down
-        car.add("Cabin_Roof", visor(0.320, 0.135, 0.016, 0.024, 0.0014, "C_Lining").at(f))
         # The B-post, from the sill to the roof.
         def before_pane(x, y, z):                                 # its rear edge came through the quarter window's glass
             h = car.shell.ray((1.0, y, z), (-1.0, 0, 0), "glass", True)
@@ -453,8 +452,11 @@ def roof():
         b = loft([[(s_ * q, y, z) for q, y in ((0.655 - k, -0.735), (0.628 - k, -0.745), (0.628 - k, -0.800), (before_pane(0.655 - k, -0.830, z), -0.830))]
                   for z, k in ((-0.32, 0.0), (0.0, 0.0), (0.23, 0.008), (0.45, 0.052), (0.50, 0.066), (0.55, 0.080), (0.60, 0.093), (0.66, 0.110))], [0, 0.012, 0.012, 0], 0.02, (0, -0.3, 0.2)).lifted(wave(0.0006, 0.2, 64))
         car.add("Cabin_Roof", facing(b.sheet(0.02, "C_Pillar"), (-s_, 0, 0)))
+    for s_ in (-1, 1):                                       # the visors, folded up
+        visor_under(car, "Cabin_Roof", s_ * 0.106, s_ * 0.408, -0.186, -0.042, 0.016, seed=45 + s_)
 
 
+NEARER = 0.045
 OUTER = ((-1, (-0.930, 0.110, 0.200), (-0.7601, 0.270, 0.340), 0.0, 0.0), (1, (0.7601, 0.110, 0.200), (0.930, 0.275, 0.340), 0.0045, 0.0045))      # side, the old housing's box, how far the right one stands ahead and up
 
 
@@ -477,12 +479,13 @@ def outer_mirrors():
         piece = piece[n[piece] @ whole > FLAT]
         log(f"outer mirror {'LR'[s_ > 0]}: {len(g.T)} triangles, its glass {area[piece].sum() * 1e4:.0f} cm2 (car_mirrors.py wants {AREA[0] * 1e4:.0f} to {AREA[1] * 1e4:.0f})")
         glass = np.isin(np.arange(len(g.T)), piece)
-        made += [smooth_box(pick(g, ~glass)), pick(g, glass).of("GLP_WingGlass").aged(0, 0)]
+        # The old model's housings stand 4.5 cm too far out: from the seat one saw their necks and next to nothing of the glass.
+        made += [q.move(-s_ * NEARER) for q in (smooth_box(pick(g, ~glass)), pick(g, glass).of("GLP_WingGlass").aged(0, 0))]
         # The gaiter: rings from inside the housing's flank to a little behind the black triangle on the door, whose slope the last ones take.
-        a, b = np.array([-0.7760, 0.2100 + ahead, 0.2650 + up]), np.array([-0.6660, 0.2560 + ahead, 0.2655 + up])
+        a, b = np.array([-0.7760 + NEARER, 0.2100 + ahead, 0.2650 + up]), np.array([-0.6660, 0.2560 + ahead, 0.2655 + up])
         w = np.linspace(0, 2 * math.pi, 72, endpoint=False)
         t = np.unique(np.r_[np.linspace(0, 0.13, 5), np.linspace(0.13, 0.80, 109), np.linspace(0.80, 1.0, 9)])
-        fold = np.where((t > 0.13) & (t < 0.80), 0.5 - 0.5 * np.cos((t - 0.13) / 0.67 * 9 * 2 * math.pi), 0.0) ** 1.5
+        fold = np.where((t > 0.13) & (t < 0.80), 0.5 - 0.5 * np.cos((t - 0.13) / 0.67 * 5 * 2 * math.pi), 0.0) ** 1.5
         rows = []
         for q, f in zip(t, fold):
             wide, tall = 0.0400 + 0.0040 * q + 0.0030 * f, 0.0435 + 0.0015 * q + 0.0030 * f

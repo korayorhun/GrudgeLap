@@ -306,6 +306,7 @@ MATERIALS = {
     "W_Steel_Wood": dict(tex="Wood", tile=(2.0, 2.0)),
     "W_Steel_SignFace": dict(tex="SignFace", tile=(1.0, 1.0)),
     "W_Steel_GuideFace": dict(tex="GuideFace", tile=(1.0, 1.0)),
+    "W_Steel_WayFace": dict(tex="WayFace", tile=(1.0, 1.0)),
     # No textures: coloured glass, and the one lens that is lit.
     "W_Steel_Lens": dict(tex=None, tile=(1.0, 1.0), rough=0.12),
     "W_Steel_LampGreen": dict(tex=None, tile=(1.0, 1.0), rough=0.2, emissive=(0.0, 1.0, 0.16), strength=2.2),

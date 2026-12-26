@@ -1,7 +1,8 @@
 """Draws the signs' faces (MUTCD drawings, letters in the OFL font Overpass) and ages them: two atlases with their normal and
-roughness maps and a table of where each face lies. python -I steel_faces.py
+roughness maps and a table of where each face lies. python -I steel_faces.py [SignFace GuideFace WayFace: only these]
 textures/T_Steel_SignFace_*.jpg  4096 x 4096, 750 texels a metre: roadside signs, plaques, crossbuck and barricade boards
 textures/T_Steel_GuideFace_*.jpg 4096 x 2048, 345 texels a metre: the overhead guide signs, with the button copy of the 1980s
+textures/T_Steel_WayFace_*.jpg   2048 x 2048, 600 texels a metre: cattle, open range, the mile, a limit, a winding road
 textures/faces.json              name -> atlas, rectangle (u0, v0, u1, v1), size in metres, bullet marks (metres from the centre)"""
 import json, math, os, site, sys
 sys.path.append(site.getusersitepackages())
@@ -14,6 +15,7 @@ from steel_textures import SRC, OUT, F, noise, rank, smooth, srgb, lin, slope, e
 FONT = os.path.join(SRC, "font", "Overpass[wght].ttf"); IN = 0.0254; SS = 3
 YELLOW, BLACK, WHITE, GREEN, ORANGE, RED = (0.82, 0.41, 0.012), (0.012, 0.012, 0.013), (0.70, 0.70, 0.67), (0.006, 0.112, 0.056), (0.78, 0.155, 0.012), (0.42, 0.02, 0.018)
 FADED = {YELLOW: (0.80, 0.55, 0.16), BLACK: (0.052, 0.051, 0.050), WHITE: (0.60, 0.59, 0.54), GREEN: (0.050, 0.175, 0.115), ORANGE: (0.76, 0.30, 0.11), RED: (0.48, 0.12, 0.10)}
+PLATE = (0.70, 0.70, 0.6701); FADED[PLATE] = FADED[WHITE]       # white without buttons: a marker's shield is one cut sheet
 
 
 class Art:
@@ -36,6 +38,19 @@ class Art:
         if angle: im = im.rotate(angle, Image.BICUBIC, expand=True)
         s.mask(); cx, cy = s.p(x, y); s.im.paste(im, (round(cx - im.width / 2), round(cy - im.height / 2))); return s.done(ink)
 
+    def words(s, t, cap, x, y, ink, weight=640, track=0.075):
+        """A name in capitals and small letters, as guide signs have them: capitals of height cap (metres) centred on (x, y), the tails below the line."""
+        f = ImageFont.truetype(FONT, 400); f.set_variation_by_axes([weight]); b = f.getbbox("H"); H = b[3] - b[1]; im = Image.new("L", (int(sum(f.getlength(c) + track * H for c in t)) + 80, 700), 0); d = ImageDraw.Draw(im); q = 40.0
+        for c in t: d.text((q, 150 - b[1]), c, font=f, fill=255); q += f.getlength(c) + track * H
+        bb = im.getbbox(); im = im.crop((bb[0], 150 - H // 2, bb[2], 150 + H + H // 2)); k = cap * s.k / H; im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+        s.mask(); cx, cy = s.p(x, y); s.im.paste(im, (round(cx - im.width / 2), round(cy - im.height / 2))); return s.done(ink)
+
+    def shield(s, x, y, size, number, ink=PLATE, ground=BLACK):
+        """A United States route marker as guide signs carry it: the white shield, its number in black."""
+        half = [(0.0, 0.455), (0.10, 0.485), (0.20, 0.485), (0.30, 0.44), (0.37, 0.385), (0.43, 0.42), (0.485, 0.30), (0.455, 0.20), (0.47, 0.08), (0.50, -0.06), (0.485, -0.19), (0.42, -0.31), (0.30, -0.40), (0.14, -0.445), (0.0, -0.50)]
+        p = np.array(half + [(-u, v) for u, v in half[-2:0:-1]]) * size; t = np.linspace(0, len(p), 400, endpoint=False); q = np.stack([np.interp(t, np.arange(len(p) + 1), np.r_[p[:, i], p[0, i]]) for i in (0, 1)], 1)
+        s.poly([(x + a, y + b) for a, b in q], ink); return s.text(number, size * 0.50, x, y - 0.01 * size, ground, 700, 0.06, squeeze=0.92)
+
     def turned(s, deg):
         """The drawing turned: a diamond is stored as the square plate it is."""
         s.layers = [(c, None if m is None else np.clip(ndi.rotate(m, deg, reshape=False, order=1), 0, 1)) for c, m in s.layers]; return s
@@ -52,10 +67,16 @@ def guide_arrow(a, x, y, size, deg, ink):
     u = size / 20; P = np.array([(-1.9, -10), (1.9, -10), (1.9, 0.6), (6.6, -3.4), (6.6, 1.6), (0, 10), (-6.6, 1.6), (-6.6, -3.4), (-1.9, 0.6)]) * u; t = -math.radians(deg); c, s = math.cos(t), math.sin(t); return a.poly([(x + q[0] * c - q[1] * s, y + q[0] * s + q[1] * c) for q in P], ink)
 
 
-def age(a, seed, fade=0.5, dirt=0.5, bullets=(), stickers=0, buttons=0.0, seams=0.0, stained=()):
-    """Sun, rain, dust and people. Returns linear colour, height in millimetres, roughness, metal."""
+def age(a, seed, fade=0.5, dirt=0.5, bullets=(), stickers=0, buttons=0.0, seams=0.0, stained=(), planks=0.0, renewed=(), over=(), runs=0.0):
+    """Sun, rain, dust and people. Returns linear colour, height in millimetres, roughness, metal. planks: how unlike the extruded planks have faded, for each came from a coat of its own; renewed: the ones put in later,
+    counted from below; over: sheets riveted over an older word (x, y, width, height), less faded; runs: what rain has washed down from every bolt along the planks' seams."""
     W, H, px = a.W, a.H, a.px; rg = np.random.default_rng(seed); X, Y = np.meshgrid((np.arange(W) + 0.5) / px - a.w / 2, a.h / 2 - (np.arange(H) + 0.5) / px); n = lambda b, s, lo, hi=None, ax=1.0, ay=1.0: noise(H, W, b, seed * 100 + s, lo, hi, ax, ay)
     f = np.clip(fade + 0.11 * n(1.3, 1, 1, 12) + 0.05 * n(0.7, 2, 10, 90) + 0.20 * fade * (Y / a.h), 0, 1)[..., None]; col = np.zeros((H, W, 3), F); height = np.zeros((H, W), F); rough = 0.44 + 0.16 * f[..., 0] + 0.02 * n(0.8, 3, 4); metal = np.zeros((H, W), F)
+    if planks:
+        own = np.random.default_rng(900 + seed); row = np.clip(((Y + a.h / 2) / max(seams, 0.1)).astype(int), 0, 31); f = f + (planks * np.clip(own.normal(0, 1, 32), -1.7, 1.7)[row] + 0.10 * planks * n(0.9, 12, 1, 6))[..., None]
+        for k in renewed: f = np.where((row == k)[..., None], 0.10 + 0.25 * f, f)
+        for x0, y0, w0, h0 in over: f = np.where(((np.abs(X - x0) < w0 / 2) & (np.abs(Y - y0) < h0 / 2))[..., None], 0.55 * f - 0.05, f)
+        f = np.clip(f, 0, 1)
     for ink, m in a.layers:
         c = np.array(ink, F) * (1 - f) + np.array(FADED[ink], F) * f; m = np.ones((H, W, 1), F) if m is None else m[..., None]; col = col * (1 - m) + c * m
         if buttons and ink == WHITE and m.min() < 0.5 and m.max() > 0.5: height = np.maximum(height, ndi.gaussian_filter(m[..., 0], 0.8) * 1.6)
@@ -76,6 +97,16 @@ def age(a, seed, fade=0.5, dirt=0.5, bullets=(), stickers=0, buttons=0.0, seams=
             ring = np.clip(ndi.maximum_filter(disc, 3) - disc, 0, 1)[..., None]; col = col * (1 - 0.35 * disc[..., None]) * (1 - 0.5 * ring); height += disc * 1.2; rough = rough * (1 - 0.45 * disc)
     if seams:                                        # extruded planks, a foot high, bolted one over the other
         for k in np.arange(-a.h / 2 + seams, a.h / 2 - 0.02, seams): g = np.exp(-((Y - k) / 0.0022) ** 2); height -= g * 2.5; col *= (1 - 0.62 * g)[..., None]; col *= (1 - 0.10 * np.exp(-np.clip(k - Y, 0, None) / 0.05) * (Y < k))[..., None]
+    for x0, y0, w0, h0 in over:
+        q = np.maximum(np.abs(X - x0) - w0 / 2, np.abs(Y - y0) - h0 / 2); height += 1.2 * (q < 0); col *= (1 - 0.45 * np.exp(-(q / 0.004) ** 2) - 0.12 * np.exp(-np.clip(q, 0, None) / 0.02) * (q >= 0) * (Y < y0))[..., None]
+        for x1 in np.linspace(x0 - w0 / 2 + 0.05, x0 + w0 / 2 - 0.05, max(2, round(w0 / 0.45))):
+            for y1 in (y0 - h0 / 2 + 0.04, y0 + h0 / 2 - 0.04): g = np.exp(-(np.hypot(X - x1, Y - y1) / 0.007) ** 2); height += 1.5 * g; col = col * (1 - 0.6 * g[..., None]) + 0.6 * g[..., None] * np.array([0.33, 0.33, 0.32], F)
+    if runs:                                         # bolts behind the seams, two feet apart: rust and road film below each, longest where the rain runs together
+        own = np.random.default_rng(950 + seed)
+        for y1 in np.arange(-a.h / 2 + seams, a.h / 2 - 0.02, seams):
+            for x1 in np.arange(-a.w / 2 + 0.30, a.w / 2 - 0.2, 0.61):
+                x2, long, strong = x1 + own.normal(0, 0.02), own.lognormal(-1.75, 0.55), runs * own.uniform(0.15, 1.0); d = y1 - Y; w = 0.007 + 0.010 * np.clip(d, 0, 1)
+                g = (strong * np.exp(-((X - x2 - 0.012 * np.sin(d * 9 + x1)) / w) ** 2) * (d > 0) * np.exp(-np.clip(d, 0, None) / long))[..., None]; col = col * (1 - g) + g * np.array([0.105, 0.085, 0.060], F)
     # Dust film, heavier low down and in the corners, washed in runs from the top edge.
     run = np.clip(0.5 + 0.34 * n(0.5, 4, 6, 400, ay=26.0) + 0.2 * n(1.0, 5, 2, 40, ay=4.0), 0, 1) * np.clip(0.35 + 0.65 * (0.5 + Y / a.h), 0, 1); film = np.clip(0.30 + 0.16 * n(1.2, 6, 1, 30) + 0.10 * n(0.3, 7, 60), 0, 1); d = np.clip(dirt * (0.55 * film + 0.55 * run ** 1.6), 0, 0.8)[..., None]; col = col * (1 - 0.42 * d) + 0.42 * d * np.array([0.21, 0.17, 0.125], F); rough = np.clip(rough + 0.14 * d[..., 0], 0, 1)
     edge = np.minimum(a.w / 2 - np.abs(X), a.h / 2 - np.abs(Y)); e = smooth(0.012, 0.0, edge + 0.004 * n(0.8, 8, 20, 300))[..., None]; col = col * (1 - 0.45 * e) + 0.45 * e * np.array([0.30, 0.29, 0.26], F)
@@ -132,15 +163,47 @@ def roadside():
 
 
 def guide():
+    """As the state's sign shop has laid them out: names in capitals and small letters beside the route's marker, words of command in capitals, at the weight of its alphabet; and as thirty summers have left them."""
     P = 345; f = {}; b = (0.0, 2.0 * IN, 9 * IN, WHITE); kw = dict(buttons=0.042, seams=12 * IN)
-    for k, (word, deg) in enumerate((("SPEED", 0), ("STUNT", 45))):
-        a = Art(5.18, 1.83, GREEN, P).border(*b).text(word, 0.50, -0.78, 0.40, WHITE, 800, 0.07).text("TRACK", 0.50, -0.78, -0.40, WHITE, 800, 0.07); f[word.lower()] = guide_arrow(a, 1.72, 0.0, 1.16, deg, WHITE), dict(seed=80 + k, fade=0.46 + 0.08 * k, dirt=0.62, **kw)
-    f["checkpoint"] = Art(7.62, 1.22, GREEN, P).border(*b).text("CHECKPOINT", 0.62, 0, 0, WHITE, 800, 0.08), dict(seed=84, fade=0.58, dirt=0.7, **kw)
-    f["checkpoint_b"] = Art(7.62, 1.22, GREEN, P).border(*b).text("CHECKPOINT", 0.62, 0, 0, WHITE, 800, 0.08), dict(seed=85, fade=0.42, dirt=0.6, **kw)
-    f["start"] = Art(5.18, 1.52, GREEN, P).border(*b).text("START", 0.86, 0, 0, WHITE, 800, 0.10), dict(seed=86, fade=0.48, dirt=0.55, **kw)
-    f["start_b"] = Art(5.18, 1.52, GREEN, P).border(*b).text("START", 0.86, 0, 0, WHITE, 800, 0.10), dict(seed=87, fade=0.60, dirt=0.7, **kw)
+    for k, (word, deg, more) in enumerate((("Speed", 0, dict(planks=0.20, renewed=(4,), runs=0.55)), ("Stunt", 45, dict(planks=0.24, over=((-0.34, -0.42, 2.10, 0.70),), runs=0.45)))):
+        a = Art(5.18, 1.83, GREEN, P).border(*b).shield(-1.92, 0.0, 0.98, "33").words(word, 0.44, -0.36, 0.40, WHITE).words("Track", 0.44, -0.36, -0.40, WHITE)
+        f[word.lower()] = guide_arrow(a, 1.82, 0.0, 1.10, deg, WHITE), dict(seed=80 + k, fade=0.52 + 0.08 * k, dirt=0.75, **kw, **more)
+    f["checkpoint"] = Art(7.62, 1.22, GREEN, P).border(*b).text("CHECKPOINT", 0.56, 0, 0, WHITE, 680, 0.13), dict(seed=84, fade=0.60, dirt=0.8, planks=0.22, renewed=(1,), runs=0.6, bullets=[(2.96, 0.31, 0.0055), (3.08, 0.12, 0.0055), (2.86, 0.02, 0.0045)], stained=[(2.96, 0.31), (3.08, 0.12), (2.86, 0.02)], **kw)
+    f["checkpoint_b"] = Art(7.62, 1.22, GREEN, P).border(*b).text("CHECKPOINT", 0.56, 0, 0, WHITE, 680, 0.13), dict(seed=85, fade=0.50, dirt=0.75, planks=0.24, over=((-2.05, 0.0, 2.5, 0.78),), runs=0.5, **kw)
+    f["start"] = Art(5.18, 1.52, GREEN, P).border(*b).text("START", 0.80, 0, 0, WHITE, 700, 0.14), dict(seed=86, fade=0.54, dirt=0.7, planks=0.20, renewed=(3,), runs=0.5, **kw)
+    f["start_b"] = Art(5.18, 1.52, GREEN, P).border(*b).text("START", 0.80, 0, 0, WHITE, 700, 0.14), dict(seed=87, fade=0.62, dirt=0.75, planks=0.22, runs=0.6, **kw)
+    return f
+
+
+def beast(a, size):
+    """The cow of the crossing sign: the herd's own (rural_cow.py), head up, seen from the side."""
+    b = open(os.path.join(SRC, "..", "..", "Rural", "cow", "cow_red.glb"), "rb").read(); n = int.from_bytes(b[12:16], "little"); doc = json.loads(b[20:20 + n]); tri = []
+    for part in doc["meshes"][0]["primitives"]:
+        def read(i, kind, wide): v = doc["bufferViews"][doc["accessors"][i]["bufferView"]]; return np.frombuffer(b, kind, doc["accessors"][i]["count"] * wide, 28 + n + v.get("byteOffset", 0) + doc["accessors"][i].get("byteOffset", 0)).reshape(-1, wide)
+        at = part["attributes"]; p = read(at["POSITION"], np.float32, 3).astype(float); up = read(at["TEXCOORD_1"], np.float32, 2); p = p[:, :2] + up; tri.append(p[read(part["indices"], np.uint32 if doc["accessors"][part["indices"]]["componentType"] == 5125 else np.uint16, 1).reshape(-1, 3)])
+    t = np.concatenate(tri); lo, hi = t.reshape(-1, 2).min(0), t.reshape(-1, 2).max(0); k = size / (hi - lo).max(); t = (t - (lo + hi) / 2) * k; t[..., 0] *= -1; s = a.mask()
+    for q in t: s.d.polygon([s.p(*v) for v in q], fill=255)
+    return a.done(BLACK)
+
+
+def wayside():
+    P = 600; f = {}; D = 48 * IN; rb = 3.0 * IN
+    def diamond(draw): a = Art(D, D, YELLOW, P); b = Art(D, D, YELLOW, P); draw(b); a.layers += [(c, m) for c, m in b.turned(45).layers[1:]]; return a.border(0.75 * IN, 1.25 * IN, rb, BLACK)
+    for i, (fd, dt, bl) in enumerate(((0.55, 0.65, [(0.10, 0.12, 0.0055), (0.16, 0.05, 0.0055), (-0.25, -0.18, 0.0045)]), (0.38, 0.6, [(-0.05, 0.30, 0.0055)]))): f[f"cattle_{'ab'[i]}"] = diamond(lambda b: beast(b, 32 * IN)), dict(seed=180 + i, fade=fd, dirt=dt, bullets=bl, stained=[(q[0], q[1]) for q in bl])
+    f["range"] = Art(30 * IN, 18 * IN, YELLOW, P).text("OPEN", 5.0 * IN, 0, 3.7 * IN, BLACK, 700, 0.10).text("RANGE", 5.0 * IN, 0, -3.7 * IN, BLACK, 700, 0.10).border(0.375 * IN, 0.625 * IN, 1.5 * IN, BLACK), dict(seed=183, fade=0.5, dirt=0.7)
+    def swing(b):                                    # W1-5: up, over, back and up again, the head as the curve's
+        t = np.linspace(-1, 1, 60); y = t * 11.0 * IN - 3.0 * IN; x = 3.4 * IN * np.sin(t * 1.55 * math.pi); p = np.stack([x, y], 1); g = np.gradient(p, axis=0); g /= np.linalg.norm(g, axis=1, keepdims=True); n = np.stack([-g[:, 1], g[:, 0]], 1) * 1.6 * IN
+        d = g[-1]; m = np.array([-d[1], d[0]]); e = p[-1]; b.poly([tuple(q) for q in np.concatenate([p + n, [e + m * 5.0 * IN, e + d * 7.0 * IN, e - m * 5.0 * IN], (p - n)[::-1]])], BLACK)
+    f["winding"] = diamond(swing), dict(seed=184, fade=0.45, dirt=0.7, bullets=[(0.33, 0.21, 0.0055)], stained=[(0.33, 0.21)])
+    f["limit65"] = Art(36 * IN, 48 * IN, WHITE, P).text("SPEED", 6.4 * IN, 0, 16.6 * IN, BLACK, 700, 0.10).text("LIMIT", 6.4 * IN, 0, 7.6 * IN, BLACK, 700, 0.12).text("65", 16.5 * IN, 0, -10.2 * IN, BLACK, 700, 0.10).border(0.625 * IN, 0.875 * IN, 2.25 * IN, BLACK), dict(seed=185, fade=0.55, dirt=0.7, stickers=1)
+    a = Art(10 * IN, 36 * IN, GREEN, P).text("MILE", 2.9 * IN, 0, 14.4 * IN, WHITE, 700, 0.06, squeeze=0.86)
+    for i, c in enumerate("118"): a.text(c, 6.0 * IN, 0, (7.0 - 8.2 * i) * IN, WHITE, 700)
+    f["mile"] = a.border(0.0, 0.40 * IN, 1.2 * IN, WHITE), dict(seed=186, fade=0.50, dirt=0.85)
     return f
 
 
 if __name__ == "__main__":
-    t = {}; atlas("SignFace", roadside(), 4096, 4096, t); atlas("GuideFace", guide(), 4096, 2048, t); json.dump(t, open(os.path.join(OUT, "faces.json"), "w"), indent=1); print(len(t), "faces")
+    book, want = os.path.join(OUT, "faces.json"), sys.argv[1:]; t = json.load(open(book)) if want else {}
+    for name, faces, W, H in (("SignFace", roadside, 4096, 4096), ("GuideFace", guide, 4096, 2048), ("WayFace", wayside, 2048, 2048)):
+        if not want or name in want: atlas(name, faces(), W, H, t)
+    json.dump(t, open(book, "w"), indent=1); print(len(t), "faces")

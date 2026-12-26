@@ -1,6 +1,8 @@
 // The valley's wind on a plant: gusts that travel over the country, the whole plant leaning by the square of its height, leaves trembling on their stalks.
 //
-// Inputs: Position (cm, before the offset), Vertex (x random per blade, y height share, z thinness), T (seconds), Stiffness (1 grass .. 9 a tree), Tall (cm, from the ground up).
+// Inputs: Position (cm, before the offset), Vertex (x random per blade, y height share, z thinness), T (seconds), Stiffness (1 grass .. 9 a tree), Tall (cm, from the ground up),
+// Own (0..1: how far every blade swings by itself; the rest of the swing belongs to the place, so that neighbours move together. What moves by itself and is thinner than a few pixels cannot be
+// followed from frame to frame: with 1 on a tree each leaf flew twelve centimetres to and fro alone, and the crowns were balls of down).
 // Yields (0 a tree with a trunk that stops a car, else 1); of the player's car (MPC_Car, AGlpGame::LayPlants): CarAt, the ground under its middle (cm), w half its length; CarAhead, where the
 // nose points, w half its width; CarUp, w the room under its floor (cm); CarWake, from the car to where it was a moment ago (cm), w how far plants lie down for it at all.
 struct FGlpWind
@@ -28,12 +30,15 @@ float side = dot(p, across);
 float n = W.Value(float2(along / 24.0, side / 70.0)) * 0.65 + W.Value(float2(along / 8.0, side / 18.0) + 17.0) * 0.35;
 float gust = smoothstep(0.38, 0.82, n);
 float phase = Vertex.x * 6.283;
-float flutter = sin(T * 6.3 + phase + dot(p, float2(1.7, 2.3))) * (0.3 + 0.7 * gust);
+// A tree swings as slowly as its height asks for, and a whole bough of it at once.
+float great = smoothstep(150.0, 900.0, Tall);
+float swing = T * lerp(6.3, 2.5, great) + dot(p, float2(1.7, 2.3)) * lerp(1.0, 0.3, great);
+float flutter = lerp(sin(swing), sin(swing + phase), Own) * (0.3 + 0.7 * gust);
 float lean = (0.05 + 0.20 * gust + 0.06 * flutter) / max(Stiffness, 0.1);
 float h = Vertex.y;
 float3 sway = float3(Dir, -0.35 * lean) * (lean * h * h * Tall);
 // A leaf turns on its stalk, a blade shivers: a centimetre at most, more in a gust.
-float tremble = Vertex.z * h * (0.25 + 0.75 * gust) * min(0.012 * Tall, 1.1);
+float tremble = Vertex.z * h * (0.25 + 0.75 * gust) * min(0.012 * Tall, 1.1) * lerp(0.5, 1.0, Own);
 sway += float3(sin(T * 9.1 + phase * 3.0), cos(T * 8.3 + phase * 5.0), sin(T * 10.7 + phase * 7.0)) * tremble;
 // What the car drives over lies down under it, the way it goes, and gets up again behind it, last in its two wheel tracks. Before 0.95 the sagebrush stood through the floor, between the driver
 // and the dials, and the grass through the bonnet.

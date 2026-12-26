@@ -3,6 +3,7 @@
 Usage: python sky_photo.py <the .hdr of a "pure sky", upper half used> <name> <out folder> [contrast]
        python sky_photo.py round <name> <out folder> [clear]        "round" again, of a finished picture; clear: a sky with its sun or moon in it
        python sky_photo.py range <name> <out folder> <degrees>      "horizon" again, of a finished picture: the haze before the range takes the colour of the sky behind it
+       python sky_photo.py starless <name> <out folder>             paints out the stars a night's photograph has in the gaps of its clouds, for a deck that is to be closed
 degrees: round from the picture's sun or moon to where the range stands. The horizon's whole ring holds the glow about a low sun, which laid cream before mountains that
 stand on the far side of the sky; under a closed deck the ring is even and stays.
 contrast: an exponent on the light over its mean (1: as photographed); a closed deck, seen in a picture made for the land under it, is nearly white, and 1.4 brings its
@@ -75,7 +76,35 @@ def of_the_range(name, out, degrees):
     json.dump(about, open(path, "w"), indent=1)
 
 
+def starless(name, out):
+    """Points of light a few pixels wide that stand out from what is round them take its tone."""
+    path = os.path.join(out, f"{name}.png")
+    picture = np.asarray(Image.open(path).convert("RGB"))
+    # What stands out from the darkest of its neighbourhood opened again, and is small: the clouds' own edges stand out too, but they are long.
+    light = picture.max(-1)
+    over = light.astype(np.int16) - ndimage.maximum_filter(ndimage.minimum_filter(light, 11), 11)
+    star = ndimage.binary_propagation(over > 18, mask=over > 9)
+    marks, count = ndimage.label(star)
+    size = np.bincount(marks.ravel())
+    star &= size[marks] < 90
+    wide = ndimage.binary_dilation(star, iterations=2)
+    # The tone round about, the stars themselves left out.
+    rest = (~wide).astype(np.float32)
+    weight = ndimage.gaussian_filter(rest, 4.0)
+    share = np.clip(ndimage.gaussian_filter(wide.astype(np.float32), 0.8), 0.0, 1.0)
+    grain = np.random.default_rng(5)
+    result = picture.copy()
+    for c in range(3):
+        tone = ndimage.gaussian_filter(picture[..., c] * rest, 4.0) / np.maximum(weight, 1e-3) + grain.random(light.shape, np.float32) * 2.0 - 1.0
+        result[..., c] = np.clip(picture[..., c] * (1.0 - share) + tone * share + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(result).save(path, compress_level=3)
+    print(name, f"{int((size[1:] < 90).sum())} points of light painted out")
+
+
 def main():
+    if sys.argv[1] == "starless":
+        starless(sys.argv[2], sys.argv[3])
+        return
     if sys.argv[1] == "range":
         of_the_range(sys.argv[2], sys.argv[3], float(sys.argv[4]))
         return

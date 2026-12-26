@@ -17,7 +17,7 @@ fork on its crest, a speed route that sweeps round the east side and passes unde
 that jumps the speed route on that drawbridge, runs the loop and the banked 180 and crosses over itself. The scenery
 is the one you remember, and since 0.90 it stands in the real Jackson Hole: the Teton range at its true distance and
 height, from elevation models and the colours a satellite measured, photographed skies for every hour and weather, and
-a valley of three quarters of a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
+a valley of a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
 signs that tip over when you clip them, ranch fences, gates and letter boxes that break when you drive through them, and a level crossing where a train really does come through; by day, at
 sunrise, at dusk or at night, dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials
 through a steering wheel that turns as you steer, with the road behind you in the mirror, and in the rain the drops
@@ -37,8 +37,8 @@ loop, eğimli 180°), çukurlar, iki yönlü trafik, süreye karşı kontrol nok
 darbeler (yalnız sert bir çarpma ya da birikenler kaza olur: kaput katlanır, ön cam ağ gibi çatlar, benzin tutuşur), her
 kazadan sonra kendi müziğiyle anlık tekrar, gizli skid pad ve *grudge match*: en iyi turunuzun hayaleti sonraki her turda sizinle yarışır. Manzara
 hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve uydunun
-ölçtüğü renklerle gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, yaprak yaprak büyütülmüş 780
-bin bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar,
+ölçtüğü renklerle gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, yaprak yaprak büyütülmüş bir
+milyon bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar,
 içinden geçince kırılan çitler, kapılar ve posta kutuları, hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece; kuru, kapalı, ıslak ya da
 yağmurlu. Arabanın kendi kabininde oturur, çalışan göstergeleri dönen direksiyonun içinden okur, arkanızdaki yolu
 aynada görürsünüz; yağmurda damlalar ön camda birikir, silecekler süpürür; ya da arabayı arkadan, ya da uzaktan uzun
@@ -131,7 +131,7 @@ again.
 | F9 | attract mode (the scripted driver drives) |
 | F10 | check for updates |
 | F11 | full screen |
-| F12 | screenshot |
+| F12 | picture: saved in `Pictures\GrudgeLap`; its name holds the place, the car, the light and the sky, so that a place that looks wrong can be found again |
 | M (title screen) | open the replay music folder (or drop a song onto the window) |
 
 A gamepad works too: the left stick steers, the right trigger is the throttle and the left the brake, RB / LB

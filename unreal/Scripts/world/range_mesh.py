@@ -159,8 +159,8 @@ def triangles_of(leaf, cell, half):
     return np.concatenate(out)
 
 
-def cut(found, half, levels, sides, limit, near):
-    """Tiles: squares halved until each holds few enough triangles. Yields (x0, z0, side, [(level, picked leaves)])."""
+def cut(found, half, levels, sides, limit, near, few=6000):
+    """Tiles: squares halved until each holds few enough triangles and none with more than `few` lies across the border of the rectangle `near`. Yields (x0, z0, side, [(level, picked leaves)])."""
     centre = [(np.stack([(c + 0.5) * cell - half, (r + 0.5) * cell - half], 1), 2 + 2 * f.sum(1)) for (r, c, f), cell in zip(found, levels)]
 
     def straddles(x0, z0, side):
@@ -176,7 +176,7 @@ def cut(found, half, levels, sides, limit, near):
             total += int(n[m].sum())
         if not total:
             return
-        if side > sides[1] and (total > limit or (near is not None and total > 6000 and straddles(x0, z0, side))):
+        if side > sides[1] and (total > limit or (near is not None and total > few and straddles(x0, z0, side))):
             for dz in (0, side // 2):
                 for dx in (0, side // 2):
                     yield from walk(x0 + dx, z0 + dz, side // 2, inside)
@@ -297,6 +297,7 @@ def mesh():
     drawn = np.load(os.path.join(WORK, "drawn4.npy"), mmap_mode="r")
     field = np.array(drawn)
     strip = inner_strip()
+    bare = np.array(np.load(os.path.join(WORK, "land4.npy"), mmap_mode="r"))
     sky = np.array(load("sky"))
     kind = np.array(np.load(os.path.join(WORK, "class.npy")))
     limit = half // STEP * 2
@@ -309,6 +310,12 @@ def mesh():
         at = lambda a, b: field[np.clip(a, 0, limit), np.clip(b, 0, limit)].astype(np.float64)
         gx = (at(r, c + d) - at(r, c - d)) / (2.0 * STEP * d)
         gz = (at(r + d, c) - at(r - d, c)) / (2.0 * STEP * d)
+        # The woods' roof is for their outline. In the light its crowns, each turned another way, were crumpled hide where a photograph has one even dark mass in broad folds: a wood takes its light from the
+        # slope it stands on, a sixth of it from the roof.
+        k, e = kind[np.clip(r // 2, 0, M - 1), np.clip(c // 2, 0, M - 1), 2] / 255.0 * 0.84, np.maximum(d, 5)
+        on = lambda a, b: bare[np.clip(a, 0, limit), np.clip(b, 0, limit)].astype(np.float64)
+        gx += k * ((on(r, c + e) - on(r, c - e)) / (2.0 * STEP * e) - gx)
+        gz += k * ((on(r + e, c) - on(r - e, c)) / (2.0 * STEP * e) - gz)
         under = (np.abs(ix) < GROUND_HALF) & (np.abs(iz) < GROUND_HALF)
         edge = (np.maximum(np.abs(ix), np.abs(iz)) <= GROUND_HALF)
         gx[edge] = gz[edge] = 0.0
@@ -340,25 +347,25 @@ def mesh():
         files.add({"name": f"Range_{number:03d}", "centre": [float(v) for v in centre], "size": side, "triangles": count, "material": slot}, part)
         number += 1
     print(f"{number} tiles of the square, {time.time() - t0:.0f} s", flush=True)
-    del field, sky, kind
+    del field, bare, sky, kind
 
     number = horizon(files, number)
     files.close()
     tiles = files.tiles
-    box = {"W_Range_Near": NEAR, "W_Range_Far": (-SQUARE, SQUARE, -SQUARE, SQUARE), "W_Range_Horizon": (-65536.0, 65536.0, -65536.0, 65536.0)}
+    box = {"W_Range_Near": NEAR, "W_Range_Far": (-SQUARE, SQUARE, -SQUARE, SQUARE), "W_Range_North": NORTH, "W_Range_Horizon": (-65536.0, 65536.0, -65536.0, 65536.0)}
     json.dump({"axes": "metres, the game's own: x east, y up, z south; a tile's mesh lies about its centre", "files": files.names,
-               "materials": {k: {"texture": {"W_Range_Near": "range_near.png", "W_Range_Far": "range_far.png", "W_Range_Horizon": "range_horizon.png"}[k], "covers_x0_x1_z0_z1": list(v)} for k, v in box.items()},
+               "materials": {k: {"texture": k[2:].lower() + ".png", "covers_x0_x1_z0_z1": list(v)} for k, v in box.items()},
                "vertex_colour": "R sky share (ambient occlusion), G wood, B snow", "triangles": sum(t["triangles"] for t in tiles), "cells": {str(k): v for k, v in counts.items()}, "tiles": tiles},
               open(os.path.join(OUT, "range.json"), "w"), indent=1)
     print(f"{len(tiles)} tiles, {sum(t['triangles'] for t in tiles) / 1e6:.2f} M triangles, {time.time() - t0:.0f} s")
 
 
 def horizon(files, number):
-    """The land from the square's edge to 65 km, coarse, on the real heights: its inner border takes the square's own."""
+    """The land from the square's edge to 65 km, coarse, on the real heights: its inner border takes the square's own. The range's northern end is as fine as range_north.py draws it."""
     f = np.load(os.path.join(WORK, "far.npz"))
     a, h = f["axis"], f["height"].astype(np.float64)
     far = 65536
-    levels = (512, 256, 128)
+    levels = (512, 256, 128, 64, 32, 16)
     # Seen from the road over the detailed land: one march from the middle of the circuit is enough at this distance.
     n = len(a)
     inner = np.load(os.path.join(WORK, "drawn4.npy"), mmap_mode="r")
@@ -382,6 +389,11 @@ def horizon(files, number):
             seen[i[m], j[m]] = True
     seen = ndimage.binary_dilation(seen, iterations=2)
     size = np.where(seen, 128.0, 1e4)
+    north = np.load(os.path.join(WORK, "north.npz"))
+    nx, nz, nh, nsky, nsnow, nwood = (north[k] for k in ("x", "z", "h", "sky", "snow", "wood"))
+    middle = a[:-1] + 64.0
+    within = ((middle > NORTH[0]) & (middle < NORTH[1]))[None] & ((middle > NORTH[2]) & (middle < NORTH[3]))[:, None]
+    size = np.where(within, np.where(seen, 16.0, 64.0), size)
     split = quadtree(size, far, levels, 128)
     # The first cells round the square are 128 m, as its border's nodes.
     for k, cell in ((1, 256), (0, 512)):
@@ -399,17 +411,36 @@ def horizon(files, number):
         r, c = (iz + far) // 128, (ix + far) // 128
         at_ = lambda p, q: h[np.clip(p, 0, n - 1), np.clip(q, 0, n - 1)]
         gx, gz = (at_(r, c + 1) - at_(r, c - 1)) / 256.0, (at_(r + 1, c) - at_(r - 1, c)) / 256.0
+        y = h[r, c].copy()
+        # Round the northern end the nodes are its own; those off the coarse grid lie all within its margin.
+        m = (ix >= nx[0]) & (ix <= nx[-1]) & (iz >= SQUARE) & (iz <= nz[-1])
+        assert (m | ((ix % 128 == 0) & (iz % 128 == 0))).all()
+        i, j, d = ((iz[m] - nz[0]) // 8).astype(int), ((ix[m] - nx[0]) // 8).astype(int), np.clip(local[m] // 8, 2, 16)
+        own = lambda p, q: nh[np.clip(p, 0, len(nz) - 1), np.clip(q, 0, len(nx) - 1)].astype(np.float64)
+        y[m], gx[m], gz[m] = own(i, j), (own(i, j + d) - own(i, j - d)) / (16.0 * d), (own(i + d, j) - own(i - d, j)) / (16.0 * d)
+        # On the square's edge its own nodes, or a crack would show the sky.
+        edge = iz == int(SQUARE)
+        y[edge] = np.asarray(inner[-1])[np.clip((ix[edge] + int(SQUARE)) // 4, 0, inner.shape[1] - 1)]
         v = np.stack([-gx, np.ones_like(gx), -gz], 1)
-        return h[r, c], v / np.linalg.norm(v, axis=1, keepdims=True)
+        return y, v / np.linalg.norm(v, axis=1, keepdims=True)
 
-    def attributes(ix, iz):
-        k = snow.shape[0]
-        r, c = np.clip((iz + far) * k // (2 * far), 0, k - 1), np.clip((ix + far) * k // (2 * far), 0, k - 1)
-        return np.stack([np.full(len(ix), 0.95), wood[r, c], snow[r, c]], 1), np.stack([(ix + far) / (2.0 * far), (iz + far) / (2.0 * far)], 1)
+    def attributes_of(slot):
+        def attributes(ix, iz):
+            k = snow.shape[0]
+            r, c = np.clip((iz + far) * k // (2 * far), 0, k - 1), np.clip((ix + far) * k // (2 * far), 0, k - 1)
+            if slot == "W_Range_Horizon":
+                return np.stack([np.full(len(ix), 0.95), wood[r, c], snow[r, c]], 1), np.stack([(ix + far) / (2.0 * far), (iz + far) / (2.0 * far)], 1)
+            u, v = (ix - NORTH[0]) / (NORTH[1] - NORTH[0]), (iz - NORTH[2]) / (NORTH[3] - NORTH[2])
+            i, j = (np.clip((t * nsnow.shape[0]).astype(int), 0, nsnow.shape[0] - 1) for t in (v, u))
+            p, q = np.clip(((iz - nz[0]) // 16).astype(int), 0, nsky.shape[0] - 1), np.clip(((ix - nx[0]) // 16).astype(int), 0, nsky.shape[1] - 1)
+            return np.stack([nsky[p, q], nwood[i, j], nsnow[i, j]], 1), np.stack([u, v], 1)
 
-    for x0, z0, side, picks in cut(found, far, levels, (32768, 16384), 200_000, None):
-        centre, part, count = tile_mesh(x0, z0, side, picks, found, levels, far, height, attributes, "W_Range_Horizon", 60.0)
-        files.add({"name": f"Range_{number:03d}", "centre": [float(v) for v in centre], "size": side, "triangles": count, "material": "W_Range_Horizon"}, part)
+        return attributes
+
+    for x0, z0, side, picks in cut(found, far, levels, (32768, 1024), 200_000, NORTH, 0):
+        slot = "W_Range_North" if x0 >= NORTH[0] and x0 + side <= NORTH[1] and z0 >= NORTH[2] and z0 + side <= NORTH[3] else "W_Range_Horizon"
+        centre, part, count = tile_mesh(x0, z0, side, picks, found, levels, far, height, attributes_of(slot), slot, 20.0 if slot == "W_Range_North" else 60.0)
+        files.add({"name": f"Range_{number:03d}", "centre": [float(v) for v in centre], "size": side, "triangles": count, "material": slot}, part)
         number += 1
     return number
 

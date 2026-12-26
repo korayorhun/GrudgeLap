@@ -46,6 +46,9 @@ namespace GlpInstance
 	 */
 	const FString& DataDir();
 
+	/** Where the pictures go that the player takes: a folder of the game's own in the player's Pictures, wherever Windows keeps those; the data folder's when Windows does not say. */
+	FString PicturesDir();
+
 	/**
 	 * The first start with this data folder takes over what the earlier versions kept, without replacing anything that
 	 * is already here: the previews' files from the game's Saved/GrudgeLap, and the Godot version's high scores, best

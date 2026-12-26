@@ -34,6 +34,8 @@ CRACK_OPEN = 5.0                         # mm of height at which the shader open
 SECTIONS = 6
 WHEELS = (1.95, 3.50)                    # metres from the centre line to the wheel paths; the lane's middle between them
 LANE = 2.72
+LINE = 4.175                             # metres from the centre line to the middle of the white line (road_fork.py LINE)
+SEAM = 4.47                              # where the lanes' newer mat ends (road_shaders.py SEAM); outside it the old road lies on as a paved shoulder
 
 # Linear albedos.
 ASPHALT = np.array([0.206, 0.189, 0.166], np.float32)          # sun-bleached, a little warm
@@ -41,6 +43,8 @@ BITUMEN = np.array([0.030, 0.028, 0.026], np.float32)          # what a fresh br
 TAR = np.array([0.122, 0.115, 0.105], np.float32)              # old crack sealant, greyed by dust and wheels: about two thirds of the road's own tone, as in photographs of the valley's roads. Asphalt() in road_shaders.py mixes the same tone close to the eye
 DUST = srgb(158, 134, 110)                                       # what blows off the shoulder and the land
 SOIL = srgb(104, 82, 62)
+ROT = np.array([0.074, 0.062, 0.036], np.float32)               # where weeds have stood and rotted
+MOSS = np.array([0.118, 0.118, 0.044], np.float32)              # what grows in a joint nobody drives on
 VERGE = np.array([0.150, 0.070, 0.036], np.float32)             # the shoulder's packed cinder next to the asphalt, dust and all
 CINDER = np.array([srgb(*c) for c in ((132, 66, 36), (118, 58, 34), (98, 56, 40), (84, 52, 42), (62, 46, 40), (150, 84, 46), (140, 112, 88))])
 
@@ -137,6 +141,7 @@ class Section:
         self.mends = np.random.default_rng((1989_00 + k, 95))
         self.lip = np.random.default_rng((1989_00 + k, 96))
         self.wand = np.random.default_rng((1989_00 + k, 97))                             # where the sealing hand skipped a stretch
+        self.old = np.random.default_rng((1989_00 + k, 98))                              # the paved shoulder and what has gone from its rim
         self.scan = scan
         self.grain, self.tone, self.warm = ground(rng, scan)
         self.resist = np.clip(self.grain, 0.4, 1.8) + 0.25 * noise(rng, (H, W), 2.2)       # bright stones hold, the dark mortar gives
@@ -455,6 +460,10 @@ class Section:
                     ok = (ys > 2) & (ys < H - 3)
                     self.draw(ys[ok].astype(np.float32), xs[ok].astype(np.float32), rng.uniform(3, 7), (False, False))
             bite = lerp(0.06, np.clip(bite, 0.02, 0.33), fade)
+            # No edge of an old road runs straight: over a third of the length it has gone back by one to four hands, in reaches of some ten metres, and wheels have broken out what was left between.
+            # Nothing of it comes near the white line.
+            gone = 0.30 * smoothstep(0.25, 1.55, noise1(self.old, H, metres(11.0), 3, 0.5)) + 0.26 * smoothstep(0.75, 1.55, noise1(self.old, H, metres(2.8), 3, 0.55))
+            bite = np.minimum(bite + fade * gone, 0.78)
             self.bites[side] = bite
             half = slice(0, W // 2) if side < 0 else slice(W // 2, W)
             inside[:, half] = HALF - np.abs(x_m[half])[None, :] - bite[:, None]
@@ -467,7 +476,49 @@ class Section:
             # Teeth of one size along the whole road are a drawn line: here the rim is nearly smooth, there it is chewed, with bites of a foot among the small ones.
             chewed = lerp(0.6, lerp(0.25, 1.5, smoothstep(-0.9, 1.3, noise1(self.lip, H, metres(3.5), 2))), fade)[:, None]
             inside[view] += chewed * (teeth + fade[:, None] * 0.013 * fbm(self.lip, shape, (metres(0.40), metres(0.30)), 2))
+        for side, part in ((-1, slice(0, int(metres(HALF - SEAM)))), (1, slice(W - int(metres(HALF - SEAM)), W))):
+            shape = (H, part.stop - part.start)
+            deep = smoothstep(0.12, 0.40, self.bites[side])[:, None]
+            inside[:, part] += deep * (0.050 * fbm(self.old, shape, (metres(0.55), metres(0.30)), 4, 0.6))
         return inside
+
+    def shoulders(self):
+        """Outside the white line lies the road as it was before the lanes were laid anew over it: a joint along the new mat's edge, open or sealed by stretches, the old asphalt beyond it cracked
+        across every few metres and along, its cracks never sealed."""
+        # The makers of cracks draw from self.rng; what lies here takes its own numbers, so that every crack in the lanes stays in its place.
+        lanes, self.rng = self.rng, self.old
+        rng, rows = self.old, np.arange(H, dtype=np.float32)
+        steady = ends(6.0)[:, 0]
+        self.seams = {}
+        for side in (-1, 1):
+            at = SEAM + steady * np.clip(0.011 * noise1(rng, H, metres(7.0), 2) + 0.004 * noise1(rng, H, metres(0.45), 3), -0.030, 0.030)
+            self.seams[side] = at
+            xs = metres(side * at + HALF).astype(np.float32)
+            self.draw(rows, xs, 8.0, (False, False), limit=lerp(0.6, smoothstep(-1.3, 0.8, noise1(rng, H, metres(3.5), 3)), steady))
+            self.pour(rows, xs, 0.050, skip=0.62, hold=None)
+            for _ in range(int(rng.integers(3, 7))):
+                self.branch(rows[2000:-2000], xs[2000:-2000], 3.0, (0.2, 0.7))
+            inner, outer = (SEAM + 0.01, HALF) if side > 0 else (-HALF, -SEAM - 0.01)
+            v = rng.uniform(1.5, 4.0)
+            while v < 85.5:
+                ys, xs = self.across(v, inner, outer, rng.normal(0.0, 2.5), 0.05)
+                wide = rng.uniform(3.0, 9.0)
+                self.draw(ys, xs, wide, (False, False))
+                for _ in range(int(rng.integers(0, 3))):
+                    self.branch(ys, xs, 0.6 * wide, (0.15, 0.6))
+                v += rng.uniform(1.4, 7.5)
+            for _ in range(int(rng.integers(2, 5))):                                         # along it, where it bends over its broken foot
+                v0 = rng.uniform(3.0, 72.0)
+                ys, xs = self.along(side * rng.uniform(4.72, 5.12), v0, min(v0 + rng.uniform(4.0, 18.0), 85.0), 0.07, 3.0)
+                self.draw(ys, xs, rng.uniform(4.0, 9.0))
+                for _ in range(int(rng.integers(2, 7))):
+                    self.branch(ys, xs, 3.5, (0.15, 0.5))
+            for _ in range(int(rng.integers(1, 3))):                                         # and broken into pieces here and there
+                across, along = rng.uniform(0.70, 0.95), rng.uniform(1.8, 7.0)
+                v0 = rng.uniform(8.0, 80.0)
+                if self.free(side * 5.0 - across / 2, side * 5.0 + across / 2, v0 - along / 2, v0 + along / 2, 0.5):
+                    self.fatigue(side * (HALF - 0.05 - across / 2), v0, across, along, rng.uniform(0.10, 0.17), rng.uniform(6.0, 9.0), pop=0.06)
+        self.rng = lanes
 
     # ---- the whole road ----------------------------------------------------------------------------------
 
@@ -572,6 +623,7 @@ class Section:
                 self.draw(ys, xs, rng.uniform(3, 6))
                 for _ in range(int(rng.integers(2, 6))):
                     self.branch(ys, xs, 3.0, (0.15, 0.5))
+        self.shoulders()
         inside = self.edge()
         self.compose(inside)
 
@@ -609,6 +661,10 @@ class Section:
         breaks = {side: np.quantile(line[side], (0.50, 0.62, 0.88, 0.93)) for side in ("lip_l", "lip_r")}
         n.update(rubble=Noise(lip, whole, metres(0.10), 3, 0.6))
         n.update(teeth=Noise(own, whole, (metres(0.045), metres(0.22)), 2, 0.6), chips=Noise(own, whole, (metres(0.20), metres(0.10)), 5, 0.68), crumble=Noise(own, whole, metres(0.030), 2, 0.6))
+        old = self.old
+        for name, side in (("l", -1), ("r", 1)):
+            line.update({f"seam_{name}": self.seams[side], f"tone_{name}": noise1(old, H, metres(12.0), 3), f"spill_{name}": noise1(old, H, metres(6.0), 4, 0.55), f"rot_{name}": noise1(old, H, metres(4.0), 3), f"moss_{name}": noise1(old, H, metres(5.0), 3)})
+        n.update(old_a=Noise(old, whole, (metres(3.0), metres(0.60)), 3), old_b=Noise(old, whole, metres(0.32), 4, 0.6), silt=Noise(old, whole, (metres(1.6), metres(0.40)), 4, 0.6), tufts=Noise(old, whole, metres(0.22), 3, 0.6))
         half = (H // 2, W // 2)
         self.colour, self.cover, self.data = np.empty((*half, 3), np.float32), np.empty(half, np.float32), np.empty((*half, 4), np.float32)
         step = 2048
@@ -620,6 +676,10 @@ class Section:
             grain, tone, warm, opened, tar_m, old_m, new, bare, lips_f, crack_mm, level, in_m, beside, fade = (
                 f[rows] for f in (self.grain, self.tone, self.warm, self.open, self.tar, self.old_tar, self.new, self.bare, self.lips, self.crack, self.level, inside, beside_all, fade_all))
             along = {k: v[rows][:, None] for k, v in line.items()}
+            left = x_m[None, :] < 0
+            old = {k: np.where(left, along[k + "_l"], along[k + "_r"]) for k in ("seam", "tone", "spill", "rot", "moss")}
+            off_mat = ax - old["seam"]                                                    # metres outside the joint
+            outer = smoothstep(-0.005, 0.005, off_mat)
             # wheel paths: a little darker and smoother, not everywhere alike; now and then the bitumen has bled up in them
             wheel = sum(np.exp(-((ax - w - 0.06 * along["wander"] * fade) / 0.27) ** 2) for w in WHEELS)
             wheel = np.clip(wheel * (1.0 + 0.30 * fade * np.where(x_m[None, :] < 0, along["left"], along["right"])), 0, 1.5)
@@ -638,6 +698,9 @@ class Section:
             worked = smoothstep(-0.045, 0.045, reach + 0.045 * here["crumbs"] + 0.050 * here["teeth"] - np.abs(off))
             worked *= (0.62 + 0.38 * smoothstep(-0.9, 0.7, here["joint"])) * (0.80 + 0.20 * fade * np.clip(along["band"], -1.6, 1.0)) * (1.0 - 0.45 * np.exp(-(off / 0.030) ** 2))
             shade *= 1.0 - 0.52 * worked * np.clip(1.45 - 0.50 * grain, 0.4, 1.2)
+            # The old asphalt of the shoulder is darker, blotched and coarser: rain has washed the fines from between its stones. The new mat's edge has ravelled a little.
+            shade *= lerp(1.0, (0.76 + fade * (0.060 * old["tone"] + 0.050 * here["old_a"] + 0.045 * here["old_b"])) * np.clip(grain, 0.35, 2.4) ** 0.30, outer)
+            shade *= 1.0 - 0.16 * smoothstep(-0.075, -0.005, off_mat + 0.020 * here["crumbs"]) * (1.0 - outer)
             # the cracks: dirt beside them, the paler broken lips, the dark inside
             shade *= 1.0 - 0.10 * beside
             shade *= 1.0 + 0.22 * lips_f * smoothstep(-0.4, 1.2, here["lips"]) * (1.0 - new * 0.5)
@@ -662,6 +725,9 @@ class Section:
             dense = (0.85 * np.exp(-reach / 0.07) + 0.50 * banks * np.exp(-reach / 0.22) + 0.05) * (1.0 + 0.50 * drift * fade)
             dense += 0.10 * beside * filled + 0.05 * np.exp(-(x_m[None, :] / 0.35) ** 2) * (1 + drift)
             dense *= 1.0 - 0.75 * np.clip(wheel, 0, 1)
+            # Nothing sweeps the shoulder: dust lies on it in flats and tongues, thickest along the joint's little step and towards the rim.
+            silt = 0.17 + fade * (0.13 * here["silt"] + 0.07 * old["spill"]) + 0.16 * np.exp(-np.maximum(off_mat, 0.0) / 0.07) + 0.16 * np.exp(-reach / 0.25)
+            dense += outer * np.maximum(silt, 0.0)
             hollow = np.clip(1.25 - grain, -0.6, 0.8)
             sand = smoothstep(0.40, 0.95, dense + 0.35 * hollow * (dense > 0.08))
             sand = np.maximum(sand, 0.16 * smoothstep(0.02, 0.30, dense)) * (1.0 - 0.9 * broke)
@@ -672,12 +738,21 @@ class Section:
             foot = np.maximum(-in_m, 0.0) + 0.010 * here["crumble"] + 0.08 * (1.0 - there)
             cover = np.maximum(sand * 0.60, gone * (0.70 + 0.30 * smoothstep(0.0, 0.075, foot)) * (1.0 - 0.75 * lumps))
             cover = np.maximum(cover, (1.0 - gone) * (1.0 - there) * 0.70 * smoothstep(0.16, 0.0, in_m + 0.05 * here["rubble"]) * smoothstep(0.0, 0.05, in_m + 0.03))
+            # and tongues of it, single stones at their tips, up to half a metre in; never over the joint.
+            tongue = 0.05 + 0.50 * smoothstep(0.2, 1.9, (old["spill"] + 0.45 * here["silt"]) * fade)
+            cover = np.maximum(cover, (1.0 - gone) * (1.0 - 0.8 * broke) * 0.72 * smoothstep(tongue, 0.0, in_m + 0.045 * here["rubble"]) * smoothstep(0.02, 0.14, off_mat))
             # colour
             warm = 1.0 + 0.30 * (warm - 1.0)
             base = ASPHALT[None, None, :] * (np.clip(grain, 0.3, 2.6) ** GRAIN * shade)[..., None]
             base[..., 0] *= warm
             base[..., 2] /= warm
             crack_colour = lerp(BITUMEN * 0.8, DUST * 0.26, (filled * 0.7)[..., None])
+            # Moss and small weeds in the shoulder's cracks, by stretches, with a stain about them; and where the rim is eaten away or overgrown, the dark of what has rotted there.
+            grown = outer * smoothstep(0.1, 1.2, (old["moss"] + 0.5 * here["tufts"]) * fade)
+            crack_colour = lerp(crack_colour, MOSS * np.clip(grain, 0.5, 1.6)[..., None], (0.85 * grown)[..., None])
+            base = lerp(base, MOSS * np.clip(grain, 0.5, 1.6)[..., None], (0.30 * grown * beside)[..., None])
+            rot = outer * smoothstep(0.25, 1.35, (0.8 * old["rot"] + 0.75 * here["tufts"]) * fade) * smoothstep(0.42, 0.02, in_m) * (1.0 - gone)
+            base = lerp(base, ROT * np.clip(grain, 0.4, 2.0)[..., None], (0.62 * rot)[..., None])
             base = lerp(base, crack_colour, (crack * 0.94)[..., None])
             base = lerp(base, (BITUMEN * 2.2 + 0.25 * SOIL) * np.clip(grain, 0.5, 2.0)[..., None], (bare * 0.85)[..., None])
             dusty = np.clip(0.28 + 0.16 * here["dusty_a"] + 0.30 * np.clip(wheel, 0, 1) + 0.10 * here["dusty_b"], 0.0, 0.8)
@@ -686,7 +761,7 @@ class Section:
             base = lerp(base, tar, cover_tar[..., None])
             loose = DUST[None, None, :] * (np.clip(grain, 0.45, 1.9) ** 0.8)[..., None]
             broken = lerp(VERGE, SOIL, 0.35 * smoothstep(-0.2, 1.0, here["soil"])[..., None]) * np.clip(grain, 0.4, 2.0)[..., None]
-            base = lerp(base, loose, (sand * 0.80)[..., None])
+            base = lerp(base, loose, (sand * 0.80 * (1.0 - 0.6 * rot))[..., None])
             broken = lerp(broken, BITUMEN * 2.4 * np.clip(grain, 0.5, 1.8)[..., None], lumps[..., None])
             broken = lerp(BITUMEN * np.clip(grain, 0.4, 1.6)[..., None], broken, smoothstep(0.015, 0.070, foot)[..., None])
             base = lerp(base, BITUMEN * (np.clip(1.6 * grain - 0.5, 0.35, 2.2) * (1.0 + rubble * np.clip(0.9 * here["crumbs"], -0.4, 1.8)))[..., None], broke[..., None])
@@ -700,6 +775,7 @@ class Section:
             mm -= depth + 7.0 * bare + 3.0 * lip * np.clip(1.2 - grain, 0, 1) + broke * sunk
             mm = lerp(mm, np.float32(-15.0) + 3.0 * (grain - 1.0) + 13.0 * lumps, gone)
             mm += 1.2 * sand * (1 - gone)
+            mm -= 1.5 * outer * (1.0 - gone)                                              # the new mat lies higher; more than this and the shader opens the whole shoulder as a crack
             # roughness
             rough = 0.91 - 0.07 * np.clip(wheel, 0, 1) - 0.26 * bleed - 0.05 * oil - 0.04 * new
             rough = lerp(rough, 0.40 + 0.34 * dusty + 0.05 * streak, cover_tar)
@@ -707,10 +783,10 @@ class Section:
             # what is left of the paint
             worn = np.where(x_m[None, :] < -2.0, along["worn_l"], np.where(x_m[None, :] > 2.0, along["worn_r"], along["worn_m"]))
             paint = 0.80 + fade * (0.12 * np.clip(worn, -1.8, 1.6) + 0.06 * here["paint_a"]) + 0.17 * here["chips"] + 0.05 * here["paint_b"] - 0.10 * (grain - 1.0)
-            # The edge lines go from outside: there the asphalt under them ravels and the shoulder's grit scours them.
-            scour = 0.09 + 0.12 * np.clip(np.where(x_m[None, :] < 0, along["scour_l"], along["scour_r"]) * fade, -0.75, 1.7)
-            paint -= scour * smoothstep(5.13, 5.235, ax)
-            for at, crossing in ((-5.175, "cross_l"), (0.0, "cross_m"), (5.175, "cross_r")):  # where drivers cut across a line
+            # The edge lines go from outside, where the shoulder's grit scours them.
+            scour = 0.05 + 0.10 * np.clip(np.where(x_m[None, :] < 0, along["scour_l"], along["scour_r"]) * fade, -0.5, 1.7)
+            paint -= scour * smoothstep(LINE - 0.045, LINE + 0.060, ax)
+            for at, crossing in ((-LINE, "cross_l"), (0.0, "cross_m"), (LINE, "cross_r")):  # where drivers cut across a line
                 paint -= 0.30 * smoothstep(0.7, 1.6, along[crossing]) * fade * np.exp(-((x_m - at) / 0.35) ** 2)[None, :]
             paint -= 0.9 * smoothstep(0.15, 0.6, opened) + 0.30 * lips_f * smoothstep(-0.5, 0.8, here["paint_c"])
             before = np.clip(old_m / PX + 0.5, 0, 1)

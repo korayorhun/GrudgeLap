@@ -34,6 +34,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "GlpAudio.h"
+#include "GlpBirds.h"
 #include "GlpCrash.h"
 #include "GlpRoadside.h"
 #include "GlpHud.h"
@@ -696,6 +697,7 @@ void AGlpGame::BeginPlay()
 		Crash->AskFreeWay = [this](const FVector& Place, const FVector& Way, double Wide) { return Roadside->FreeWay(Place, Way, Wide); };
 		Crash->AskFences = [this](const FVector& Centre, double Radius, TArray<FGlpFence>& Out) { Roadside->Fences(Centre, Radius, Out); };
 	}
+	Birds = MakeShared<FGlpBirds>(this);
 
 	LoadSettings();
 	if (int32 Hands = 1; FParse::Value(FCommandLine::Get(), TEXT("GlpHands="), Hands))
@@ -1000,6 +1002,7 @@ void AGlpGame::ApplyWeather()
 	}
 	TArray<double> DomeSun;
 	FLinearColor DomeShadows(1.f, 0.f, 0.f);   // which of the three fields of cloud shadows its clouds lay on the land (dress.py, CLOUD_SHADOWS_HLSL)
+	TArray<double> DomeStarts;                 // and the places of that field, metres, from which a game begins well: x and y of each (sky_shadows.py, starts)
 	TSortedMap<double, TArray<double>> DomeRound;
 	FLinearColor DomeWhite = FLinearColor::Black, DomeHaze = FLinearColor::Black, DomeLight = FLinearColor::Black;
 	if (Dome)
@@ -1019,6 +1022,14 @@ void AGlpGame::ApplyWeather()
 			else if (Name == TEXT("GLP.SkyShadows") && V.Num() == 3)
 			{
 				DomeShadows = FLinearColor(static_cast<float>(V[0]), static_cast<float>(V[1]), static_cast<float>(V[2]));
+			}
+			else if (Name == TEXT("GLP.SkyStarts"))
+			{
+				DomeStarts = V;
+			}
+			else if (Name == TEXT("GLP.SkyFill") && V.Num() == 3)
+			{
+				Look.SkyFill = Look.SkyFill * FLinearColor(static_cast<float>(V[0]), static_cast<float>(V[1]), static_cast<float>(V[2]));
 			}
 			else if (Name.StartsWith(TEXT("GLP.SkyRound")))
 			{
@@ -1047,7 +1058,9 @@ void AGlpGame::ApplyWeather()
 		if (USkyLightComponent* Light = Vault->GetLightComponent())
 		{
 			SkyIntensity = SkyIntensity < 0.f ? Light->Intensity : SkyIntensity;
-			Light->SetIntensity(SkyIntensity * (Dome ? Look.SkyLightGain : 1.f));
+			const float Fill = Look.SkyFill.GetMax();
+			Light->SetIntensity(SkyIntensity * (Dome ? Look.SkyLightGain * Fill : 1.f));
+			Light->SetLightColor(Dome && Fill > 0.f ? FLinearColor(Look.SkyFill.R / Fill, Look.SkyFill.G / Fill, Look.SkyFill.B / Fill) : FLinearColor::White);
 		}
 	}
 	USkyAtmosphereComponent* Sky = nullptr;
@@ -1084,6 +1097,17 @@ void AGlpGame::ApplyWeather()
 		if (UMaterialInstanceDynamic* Shadows = Cast<UMaterialInstanceDynamic>(CloudShadows.Get()))
 		{
 			Shadows->SetVectorParameterValue(TEXT("Which"), DomeShadows);
+			// Every game has another piece of sky over it: the turns through the hour's photographs count on, and each time round they take the next start. The pattern drifts with the material's
+			// clock, which has run since the program began, so what it has drifted by now is taken back. Stepping through the cars on the title screen leaves the shadows where they are.
+			if (const int32 Starts = DomeStarts.Num() / 2; Starts > 0 && CloudsLaid != SkyTurn)
+			{
+				const int32 Which = FMath::Abs(SkyTurn) / FMath::Max(Photographs.Num(), 1) % Starts;
+				FLinearColor Wind = FLinearColor::Black;
+				Shadows->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("Wind")), Wind);
+				const double Now = World->GetTimeSeconds();
+				Shadows->SetVectorParameterValue(TEXT("Start"), FLinearColor(static_cast<float>(DomeStarts[2 * Which] + Wind.R * Now), static_cast<float>(DomeStarts[2 * Which + 1] + Wind.G * Now), 0.f, 0.f));
+				CloudsLaid = SkyTurn;
+			}
 		}
 		// The shadows of the clear day's photographed clouds (0.90, Scripts/world/dress.py cloud_shadows).
 		Light->SetLightFunctionMaterial(Hour == EGlpHour::Day && !bOvercast ? CloudShadows.Get() : nullptr);
@@ -1512,6 +1536,7 @@ FGlpLampState AGlpGame::LampState(int32 Catalogue, bool bPlayer) const
 	State.bCards = State.bBeams || Current.weather == GLP_WEATHER_RAIN;
 	State.bPlayer = bPlayer;
 	State.BeamColour = BeamColour(Catalogue);
+	State.Ev = LookEv;
 	return State;
 }
 
@@ -1562,7 +1587,7 @@ void AGlpGame::BuildNightLamps()
 			}
 		}
 	}
-	// The farms' yard lamps (the Godot version's NightLamps.YardLamp): on the export's poles (tag GLP.YardLamp, the
+	// The farms' yard lamps (the Godot version's NightLamps.YardLamp): on the poles and barn walls of rural_lines.py (tag GLP.YardLamp, the
 	// node's frame the Godot one's), a sodium dusk-to-dawn lamp under the head at 6.3 m, 1.05 m out on the arm: a 100 W
 	// high-pressure sodium lamp's 750 cd straight down through a refractor's spread (about 19 lux under it, 1 lux 15 m
 	// out), and its glow all round.
@@ -1719,6 +1744,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// The live gauges' pictures and the cloud shadows' material are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
 	CloudShadows.Reset();
+	Birds.Reset();
 	Roadside.Reset();
 	Crash.Reset();
 	if (TuneCatcher && GEngine && GEngine->GameViewport)
@@ -1921,7 +1947,8 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 			}
 			if (Kind.Wake > 0.f)
 			{
-				Puff.Position += PuffRandom.VRand() * FVector(18.0, 18.0, 0.0) + FVector(0.0, 0.0, PuffRandom.FRandRange(0.f, 22.f));
+				// It is seen where it leaves the tread behind the tyre, never before the tyre: a wet tyre is the darkest thing in the picture, and from behind the car stood on legs of glass.
+				Puff.Position += PuffRandom.VRand() * FVector(18.0, 18.0, 0.0) + FVector(0.0, 0.0, PuffRandom.FRandRange(0.f, 22.f)) - (To - From).GetSafeNormal() * PuffRandom.FRandRange(35.f, 70.f);
 				Puff.Velocity = Puff.Velocity * 1.4 + Carried * PuffRandom.FRandRange(0.4f, 1.6f);
 				Puff.Drag = 1.7f;
 			}
@@ -2034,7 +2061,7 @@ void AGlpGame::ThrowPuffs(float DeltaSeconds, const FVector& Eye)
 		// The plane is a metre across; it faces the eye (its +Z towards it).
 		const FVector ToEye = (Eye - Puff.Position).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 		PuffTransforms[i] = FTransform(FRotationMatrix::MakeFromZ(ToEye).ToQuat(), Puff.Position, FVector(FMath::Lerp(Puff.StartSize, Puff.EndSize, T)));
-		Data[0] = Puff.Opacity * (1.f - T) * (Puff.Drag > 0.f ? -1.f : 1.f);     // below nothing: water, which M_Puff draws finer
+		Data[0] = Puff.Opacity * (1.f - T) * (Puff.Drag > 0.f ? -FMath::Min(Puff.Age / 0.12f, 1.f) : 1.f);     // below nothing: water, which M_Puff draws finer
 		Data[1] = Puff.Colour.R;
 		Data[2] = Puff.Colour.G;
 		Data[3] = Puff.Colour.B;
@@ -2202,6 +2229,7 @@ void AGlpGame::NewSession()
 	Rig.Reset();
 	Input.Reset();
 	DrivingTime = 0.f;
+	RolledTime = 0.f;
 	DriveTime = 0.f;
 	Dash = 0.f;
 
@@ -2308,6 +2336,10 @@ void AGlpGame::NewSession()
 	{
 		Crash->Begin(Session, CarIndex, PlayerCar(), CarSpec);
 		Roadside->Begin(Session);
+	}
+	if (Birds)
+	{
+		Birds->Begin(Hour != EGlpHour::Night, Current.weather < GLP_WEATHER_WET);
 	}
 	if (Audio)
 	{
@@ -2774,6 +2806,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 	if (Current.phase == GLP_PHASE_DRIVING)
 	{
 		DrivingTime += DeltaSeconds;
+		RolledTime += FVector(Current.velocity[0], Current.velocity[1], Current.velocity[2]).SizeSquared() > 9.0 ? DeltaSeconds : 0.f;
 	}
 	// The instrument cluster at the foot of the screen lags the lateral G and settles back (Hud.cs).
 	// The 1989 cabinet slid its painted dashboard; here only the two dials under the chase view sway, by a hand's breadth of nothing (0.96): at six times this they swam 150 pixels across the road.
@@ -3055,8 +3088,22 @@ void AGlpGame::HandleGlobalKeys()
 	}
 	if (Input.Pressed(EKeys::F12))
 	{
-		const FString File = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), FString::Printf(TEXT("grudgelap-%s.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"))));
+		// The place in the stills' own form (GlpStills.cpp): a place somebody sends a picture of can be stood at again.
+		FString Place;
+		if (const APlayerController* Player = GetWorld()->GetFirstPlayerController(); Player && Player->PlayerCameraManager)
+		{
+			const FVector Eye = Player->PlayerCameraManager->GetCameraLocation() / 100.0, At = Eye + Player->PlayerCameraManager->GetCameraRotation().Vector() * 50.0;
+			// A still's angle is the upright one of a 16:9 window; the camera's runs across the picture and is opened for a narrow window (SyncViews).
+			const FVector2f Canvas = HudCanvas();
+			const float Upright = GlpSpace::Opened(Player->PlayerCameraManager->GetFOVAngle(), 9.f / (16.f * (InFilmView() ? 1.f : GlpSpace::NarrowLens(Canvas.X, Canvas.Y))));
+			Place = FString::Printf(TEXT(" eye=%.2f,%.2f,%.2f at=%.2f,%.2f,%.2f fov=%.1f"), Eye.X, Eye.Z, -Eye.Y, At.X, At.Z, -At.Y, Upright);
+		}
+		const FString File = FPaths::Combine(GlpInstance::PicturesDir(), FString::Printf(TEXT("grudgelap %s %s car%d %s %s sky%d weather%d%s.png"),
+			*Version(), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")), CarIndex, ViewTag(), GlpLook::HourName(Hour), SkyTurn, Current.weather, *Place));
+		IFileManager::Get().MakeDirectory(*GlpInstance::PicturesDir(), true);
 		FScreenshotRequest::RequestScreenshot(File, true, false);
+		PictureAt = FPlatformTime::Seconds();
+		UE_LOG(LogGlpGame, Log, TEXT("picture: %s"), *File);
 	}
 }
 
@@ -3301,7 +3348,15 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 	if (!InFilmView())   // whose long lens suits any window
 	{
 		const FVector2f Canvas = HudCanvas();
-		Shot.HorizontalFov = GlpSpace::Opened(Shot.HorizontalFov, GlpSpace::NarrowLens(Canvas.X, Canvas.Y));
+		const float Narrow = GlpSpace::NarrowLens(Canvas.X, Canvas.Y);
+		Shot.HorizontalFov = GlpSpace::Opened(Shot.HorizontalFov, Narrow);
+		if (bInside && !FixedCamera && !Orbit)
+		{
+			// A narrow window ends before the inner mirror and spends its other side on the door. There the driver looks a little towards the car's middle, by the seat's distance from it: five degrees
+			// in a window of 8:9, none at 16:9 (0.97).
+			constexpr float MostTurn = 13.f;
+			Shot.Rotation = Shot.Rotation * FRotator(0.0, MostTurn * (Narrow - 1.f) * FMath::Clamp(-Rig.Eye.X / 0.3f, -1.f, 1.f), 0.0).Quaternion();
+		}
 	}
 	Camera->SetWorldLocationAndRotation(Shot.Location, Shot.Rotation);
 	Camera->SetFieldOfView(Shot.HorizontalFov);
@@ -3324,6 +3379,10 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 	{
 		SyncCrash(DeltaSeconds, Shot);
 		Roadside->Tick(DeltaSeconds * Crash->Pace(), Crash->Moment(), { Car->Root()->GetActorTransform(), Car->BodyBox(), CowlLocal, Crash->Replays() });
+	}
+	if (Birds)
+	{
+		Birds->Tick(DeltaSeconds * (Crash ? Crash->Pace() : 1.f), Car->Root()->GetActorLocation(), GlpSpace::SimToUnreal(Current.velocity), Shot.Location, Shot.Rotation.GetForwardVector(), Current.phase == GLP_PHASE_DRIVING);
 	}
 	FallRain(DeltaSeconds, Shot.Location, Shot.Rotation);
 	if (Ghost)
@@ -3485,12 +3544,19 @@ void AGlpGame::SyncCrash(float DeltaSeconds, const FGlpShot& Shot)
 	Crash->Tick(DeltaSeconds, Shot, InCockpit(), Light);
 	// A fire at night: the camera's own exposure over the level's, for as long as it burns.
 	const float Ev = Crash->Ev(LookEv);
-	const bool bExposed = Ev > LookEv + 0.02f;
+	// Under a low sun a wreck often lies in the shade of the wood it ran into, two stops under the land the hour is exposed for. Whoever photographs it opens the lens: the engine's meter may do so by up to
+	// a stop, and in the sun it finds no reason to.
+	const bool bOpens = Crash->Stood() && (Hour == EGlpHour::Dusk || Hour == EGlpHour::Sunrise);
+	const bool bExposed = Ev > LookEv + 0.02f || bOpens;
 	if (bExposed || bFireExposed)
 	{
 		FPostProcessSettings& Settings = Camera->PostProcessSettings;
 		Settings.bOverride_AutoExposureMinBrightness = Settings.bOverride_AutoExposureMaxBrightness = bExposed;
 		Settings.AutoExposureMinBrightness = Settings.AutoExposureMaxBrightness = Ev;
+		if (bOpens)
+		{
+			Settings.AutoExposureMinBrightness = Ev - 1.f;
+		}
 		bFireExposed = bExposed;
 	}
 }

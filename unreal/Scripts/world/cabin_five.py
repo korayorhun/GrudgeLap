@@ -63,6 +63,7 @@ car.material("C_Spoke", "metal_satin", 0.032, rough=1.15, metal=0)
 car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Suede", "alcantara", (0.255, 0.222, 0.178))
 car.material("C_Lining", "lining_cloth", (0.40, 0.385, 0.36))
+car.material("C_Visor", "vinyl", (0.355, 0.335, 0.305), rough=0.96, specular=0.32)
 car.material("C_Carpet", "carpet", 0.042)
 car.material("C_Thread", "thread", 0.050)
 car.material("C_Plate", "carbon", 0.9, rough=1.5)
@@ -603,9 +604,6 @@ def roof():
     cage = [[(x, edge(x)[0] + 0.006, edge(x)[1] + 0.002), (x, edge(x)[0] - 0.006, edge(x)[1] - 0.012), (x, edge(x)[0] - 0.055, edge(x)[1] - 0.004), (x, edge(x)[0] - 0.098, edge(x)[1] + 0.014)] for x in X_]
     head = loft(cage, [0, 0.008, 0.03, 0], 0.010, (0, -0.6, 0.2)).lifted(wave(0.0004, 0.12, 42))
     car.add("Cabin_Roof", panel(head, head.whole(0.001, 0.004), (), 0.001, 0.004, 0.019, mat="C_Lining"), 0.045)
-    for x in (X - 0.005, -X + 0.005):                                                # sun visors, folded up
-        v = visor(0.375, 0.150, 0.017, 0.026, mat="C_Lining").at(frame((x, -0.062, 0.6240), (0, 0.24, -1.0), (0, -1, -0.24)))
-        car.add("Cabin_Roof", v + Geo.join([pipe(np.array([(x + e * 0.150, 0.004, 0.624), (x + e * 0.172, 0.004, 0.622), (x + e * 0.186, 0.004, 0.632)]), 0.0042, 12, mat="C_Plastic", up=(0, 1, 0)) for e in (-1, 1)]), 0.060)
     lamp_ = plate(box2(0.105, 0.052, 0.010), 0.012, 0.003, mat="C_Plastic").at(frame((0, -0.120, 0.6445), (0, 0, -1), (0, -1, 0))) + plate(box2(0.060, 0.036, 0.006), 0.004, 0.0015, mat="C_Legend").at(frame((0.012, -0.120, 0.6420), (0, 0, -1), (0, -1, 0)))
     car.add("Cabin_Roof", lamp_)
     # Along the doors: a cloth rail, the opening's rubber.
@@ -627,6 +625,8 @@ def roof():
         belt = sweep(dense(np.array([up_, down]), 0.03), box2(0.0470, 0.0014, 0.0005, 2), up=(-s, 0, 0.1), mat="C_Belt")
         ear = plate(rounded([(-0.030, -0.018), (0.030, -0.018), (0.022, 0.018), (-0.022, 0.018)], 0.006), 0.009, 0.0025, mat="C_Plastic").at(frame(up_ + (-s * 0.006, 0, 0.004), (-s, 0, -0.25), (0, 0, 1)))
         car.add("Cabin_Roof", belt + ear, 0.070)
+    for s in (-1, 1):                                                                 # the sun visors, folded up: they need the whole roof over them
+        visor_under(car, "Cabin_Roof", s * 0.108, s * 0.456, -0.176, -0.030, 0.017, rod="C_Plastic", seed=5 + s)
 
 
 def floor():

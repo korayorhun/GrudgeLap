@@ -91,7 +91,7 @@ def main():
     ground = sum(np.where(b > 1e-9, a * b, 0.0) for a, b in w)
     say(np.nanmin(ground - rim[under, 1]) > 0.05, f"{int(under.sum())} nodes under the ground, {np.nanmin(ground - rim[under, 1]):.2f} to {np.nanmax(ground - rim[under, 1]):.2f} m below it")
     print("tiles and triangles by slot:", {k: (v[0], round(v[1] / 1e6, 2)) for k, v in slots.items()})
-    for name in ("range_near.png", "range_far.png", "range_horizon.png"):
+    for name in ("range_near.png", "range_far.png", "range_north.png", "range_horizon.png"):
         path = os.path.join(OUT, name)
         from PIL import Image
         Image.MAX_IMAGE_PIXELS = None

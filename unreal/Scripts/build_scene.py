@@ -1234,6 +1234,12 @@ if (Light.x > 0.0)
         // Out to nothing at the 50 degrees: cut there as it stood it left a step of a hundredth of the screen's white
         // along a circle round the sun.
         float halo = (pow(facing, 24.0) * 0.5 + pow(facing, 5.0) * 0.12) * smoothstep(0.64, 0.70, facing);
+        // At the pane's foot too: the stencil that ends it there has the pixels of the upscaler's input, and against the black scuttle the veil's edge stood in steps.
+        // The foot is bowed, and in a low car its middle lies 8 to 20 cm below the origin of g: the two wipers stand along it, one near the middle and one out by the pillar (the Testarossa's both near the middle).
+        float2 left = G.Pivot(0), right = G.Pivot(1);
+        float bow = left.x < -0.3 ? (left.y - right.y) / (left.x * left.x - right.x * right.x) : 0.33;
+        float foot = min(0.0, right.y + 0.06) + bow * g.x * g.x;
+        halo *= side ? 1.0 : smoothstep(foot, foot + 0.035, g.y);
         // A veil, a little denser here and there: with more of the noise in it clouds hung on the glass (until 0.93).
         float dust = 0.62 + 0.16 * G.Noise(g * 27.0) * G.Noise(g * 72.0 + 4.0);
         float arcs = 0.0;
@@ -2640,9 +2646,9 @@ MIRROR_FLANK_HLSL = """// The car's row in the picture of its paint: a quarter f
 float2 At = clamp(Side == 0.0 ? Uv : Uv / float2(0.25, 0.18) + 0.5, 0.012, 0.988);
 return float2(Side == 0.0 ? 0.5 + 0.5 * At.x : (At.x + (Side < 0.0 ? 0.0 : 1.0)) * 0.25, (max(Row, 1.0) - 1.0 + At.y) / 16.0);"""
 MIRROR_SOFT_HLSL = """// How many sizes smaller a copy of the camera's picture the glass is read from. What moves in a mirror moves without the glass, so the upscaler can gather nothing over the frames and takes the picture
-// as it is; and it asks for sharper copies than the screen has pixels, which threw away the camera's twice as many: hills and signs stood in stairs. The inner mirror looks through the rear window,
-// which nobody wipes in the rain.
-return 0.85 + (Side == 0.0 ? 1.6 * Rain : 0.0);"""
+// as it is; and it asks for sharper copies than the screen has pixels, which threw away the camera's twice as many: hills and signs stood in stairs. An outer mirror shows a
+// small part of that picture enlarged: there the camera's own pixels, which nothing smooths, stood as blocks. The inner mirror looks through the rear window, which nobody wipes in the rain.
+return Side == 0.0 ? 0.85 + 1.6 * Rain : 1.7;"""
 MIRROR_GLASS_HLSL = """// The road behind and over it what the mirror sees of its own car, both through tinted glass: at a silver mirror's 0.85 it read as a lit screen.
 // At night (Air, the hour's light in cd/m2: a tenth, thousands from dawn to dusk) it is dimmed as such a mirror is: at the day's share the sky behind was the brightest thing in a stormy night.
 float Keeps = lerp(0.34, 0.7, smoothstep(0.0, 1.5, log10(max(dot(Air.rgb, float3(0.2126, 0.7152, 0.0722)), 0.001))));
@@ -3502,7 +3508,13 @@ float panel = lerp(0.94, 1.07, chance.z) * (1.0 + unlike) * (1.0 - 0.55 * seam.y
 float3 zinc = float3(0.245, 0.254, 0.266) * panel * lerp(1.0, 0.72, Wet);
 // Six tenths of the sun: the beams under the deck and the loop's other side keep the rest off, which only the traced shadows know.
 Glow = zinc * ResolvedView.DirectionalLightColor.rgb * through * lerp(0.2, 0.6, far);
-return zinc * lerp(1.0, lerp(0.62, 0.8, far), wall);'''
+// In its own shade on a sunny day the deck got the sky's blue and nothing else and stood there as a navy sheet, a fiftieth of the sunlit road (0.97). The steel round it is grey, by the light the ground throws up,
+// which the engine's volume hardly has; and its bars read apart: an edge out in the open, a flank that sees only the next bar. What a clear sky's photograph asks for besides (dress.py, FILL) is warm already.
+float own = smoothstep(0.15, -0.10, dot(face, sun)) * saturate(dot(ResolvedView.DirectionalLightColor.rgb, 0.3333) / 2.0e4);
+float3 sky = ResolvedView.SkyLightColor.rgb;
+float3 fill = sky.g > 1e-6 ? max(sky / sky.g, 0.25) : float3(1.0, 1.0, 1.0);
+float3 shaded = lerp(float3(1.0, 1.0, 1.0), float3(1.50, 1.20, 0.81) / fill * (1.0 + 0.8 * unlike), own);
+return zinc * shaded * lerp(1.0, lerp(lerp(0.62, 0.8, far), lerp(0.40, 0.66, far), own), wall);'''
 
 
 def grating_surface(name, coverage, **props):

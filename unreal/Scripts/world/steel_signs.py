@@ -33,7 +33,7 @@ def sheet(w, h, radius, step, bullets=(), round_=True):
 
 def blank(asset, face, o=(0, 0, 0), turn=0.0, radius=0.04, step=0.03, bend=None, mat="W_Steel_SignFace", thick=0.003, back=ALU, seed=0, tint=(1, 1, 1)):
     """A sign's plate: printed in front, bare aluminium behind, dented where it was shot. turn: degrees clockwise. bend(x, y) -> dz."""
-    t = FACES[face]; w, h = t["size"]; P, T, k = sheet(w, h, radius, step, t["bullets"]); u0, v0, u1, v1 = t["uv"]; z = 0.0012 * fbm(np.c_[P * 1.6, np.full(len(P), seed * 3.1)], 2, seed)
+    t = FACES[face]; mat = "W_Steel_WayFace" if t["atlas"] == "WayFace" else mat; w, h = t["size"]; P, T, k = sheet(w, h, radius, step, t["bullets"]); u0, v0, u1, v1 = t["uv"]; z = 0.0012 * fbm(np.c_[P * 1.6, np.full(len(P), seed * 3.1)], 2, seed)
     if bend: z = z + bend(P[:, 0], P[:, 1])
     for x, y, r in t["bullets"]: q = np.hypot(P[:, 0] - x, P[:, 1] - y); z = z - (0.0025 if r < 0.0048 else 0.0045) * np.exp(-(q / (r * 2.4)) ** 2)
     a, b, c = (np.c_[P, z][T[:, i]] for i in range(3)); fn = np.cross(b - a, c - a); fn[fn[:, 2] < 0] *= -1; n = np.zeros((len(P), 3))
@@ -268,6 +268,13 @@ def everything():
     g["SM_Sign_Limit60_B"] = lambda n: plate_sign(n, "limit_b", "square", 1.60, 109, bend=corner(1, 1, 0.55, 0.4, 0.91, 1.22), radius=0.057)
     g["SM_Sign_Limit60_C"] = lambda n: plate_sign(n, "limit_c", "wood", 1.50, 110, radius=0.057)
     for i, (v, k, b) in enumerate((("a", "square", None), ("b", "wood", None), ("c", "square", corner(1, -1, 0.6, 0.35, 0.76, 0.91)), ("d", "square", None))): g[f"SM_Sign_Chevron_{v.upper()}"] = lambda n, v=v, k=k, b=b, i=i: plate_sign(n, "chevron_" + v, k, 1.25 + 0.03 * i, 120 + i, bend=b, radius=0.038)
+    # Beside the second half of either way round (rural_wayside.py).
+    def herd(n, face, kind, seed, plaque): a = plate_sign(n, face, kind, 1.72, seed, 45, corner(1, -1, 0.5, 0.3, 1.22, 1.22), 0.076); f = 0.070 if kind == "wood" else 0.0318; plaque and blank(a, "range", (0, 1.42, f + 0.014), radius=0.038, seed=seed + 1); return a
+    g["SM_Way_Cattle_A"] = lambda n: herd(n, "cattle_a", "wood", 190, True)
+    g["SM_Way_Cattle_B"] = lambda n: herd(n, "cattle_b", "square", 192, False)
+    g["SM_Way_Winding"] = lambda n: plate_sign(n, "winding", "wood", 1.58, 194, 45, radius=0.076)
+    g["SM_Way_Limit65"] = lambda n: plate_sign(n, "limit65", "wood", 1.52, 195, bend=corner(-1, 1, 0.5, 0.3, 0.91, 1.22), radius=0.057)
+    g["SM_Way_Mile"] = lambda n: plate_sign(n, "mile", "channel", 1.05, 196, radius=0.03)
     g["SM_Crossbuck_A"] = lambda n: crossbuck(n, "a", 130)
     g["SM_Crossbuck_B"] = lambda n: crossbuck(n, "b", 131)
     for i in range(4):

@@ -396,7 +396,13 @@ namespace
 		auto Under = [&Title](float Along) { return FLinearColor(0.f, 0.f, 0.f, 0.62f * (1.f - FMath::SmoothStep(Title.bNarrow ? 0.68f : 0.35f, 1.f, Along))); };
 		if (Title.bNarrow)
 		{
-			P.Shade(0.f, 0.f, Size.X, Title.Shade(), 1, 32, [&Under](float, float Down) { return Under(Down); });
+			// Only behind the type, which stands on the left: across its whole width a tall window's sky was a storm front.
+			P.Shade(0.f, 0.f, Size.X, Title.Shade(), 24, 32, [&Under](float Across, float Down)
+			{
+				FLinearColor Dark = Under(Down);
+				Dark.A *= 1.f - FMath::SmoothStep(0.34f, 0.80f, Across);
+				return Dark;
+			});
 		}
 		else
 		{
@@ -447,6 +453,10 @@ namespace
 		if (!G.PictureNotice().IsEmpty())
 		{
 			Line(G.PictureNotice(), 582.f, 14.f, Blue);
+		}
+		if (G.PictureTaken())
+		{
+			Line(TEXT("PICTURE SAVED IN PICTURES, GRUDGELAP"), 606.f, 14.f, Blue);
 		}
 		if (G.ShowsFrameRate() && Pictures > 0)
 		{
@@ -612,7 +622,11 @@ void AGlpHud::DrawHUD()
 		FString Text;
 		FLinearColor Colour;
 	};
-	TArray<FLeftLine, TInlineAllocator<2>> LeftLines;
+	TArray<FLeftLine, TInlineAllocator<3>> LeftLines;
+	if (G->PictureTaken())
+	{
+		LeftLines.Add({ TEXT("PICTURE SAVED IN PICTURES, GRUDGELAP"), FGlpPainter::Srgb(0.6f, 0.9f, 1.f) });
+	}
 	if (G->ShowsFrameRate())
 	{
 		// Dashes for the game's first half second: there is no count yet, and a nought would be a figure.
@@ -739,13 +753,13 @@ void AGlpHud::DrawHUD()
 		Centred(TEXT("F5: new game     ESC or BACK: menu"), PanelY + 580.f - 34.f, 20.f, Grey);
 	}
 
-	// The keys, along the foot of the screen for the first seconds of a run (0.90 in every view; until then all the time outside the cockpit).
-	if (S.phase == GLP_PHASE_DRIVING && G->DrivingSeconds() < 20.f)
+	// The keys, along the foot of the screen until the car has rolled for some seconds: who drives has found them, and from the seat they lie over the driver's gloves.
+	if (S.phase == GLP_PHASE_DRIVING && G->DrivingSeconds() < 20.f && G->RolledSeconds() < 6.f)
 	{
 		const float Y = Size.Y - 8.f;
 		const FString Drive = FString::Printf(TEXT("arrows/WASD drive   E/Q or 1-%d gears   N neutral   shift = clutch"), S.forward_gears);
 		const FString Rest = TEXT("ENTER key   SPACE abort/skip   C camera   U units   ESC menu");
-		const FLinearColor Colour = FGlpPainter::Srgb(0.9f, 0.9f, 0.9f, 0.9f);
+		const FLinearColor Colour = FGlpPainter::Srgb(0.9f, 0.9f, 0.9f, 0.9f * FMath::Clamp(6.f - G->RolledSeconds(), 0.f, 1.f));
 		if (bFilm || G->InCockpit())
 		{
 			P.Text(Drive + TEXT("   ") + Rest, 20.f, Y, EAlign::Left, Size.X - 40.f, 13.f, Colour, true);

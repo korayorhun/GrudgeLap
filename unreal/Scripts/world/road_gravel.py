@@ -2,7 +2,9 @@
 Usage: python road_gravel.py [layer ...]        (0 to 3; without any, all of them)
 Writes into Import/World/Road, 4096 x 4096 each, and 2048 x 2048 as <name>_2k.png:
   T_Road_Stones<k>_Color.png     (sRGB) absolute albedo; A the stones' height, 0..1
-  T_Road_Stones<k>_Surface.png   (linear) R, G the height's slope along the picture's columns and rows, 0.5 +- 0.5; B roughness; A occlusion
+  T_Road_Stones<k>_Surface.png   (linear) R, G the height's slope along the picture's columns and rows, 0.5 +- 0.5; B the stone's lot (the soil: roughness, which nobody reads); A occlusion
+A stone's lot is a number from 0 to 1, the same over the whole stone and evenly spread over all of them: road_shaders.py Weathered takes the paint off those whose lot lies below the share of bare
+stones at that place. The scans' roughness has no use: these materials have so little sheen (0.05) that it cannot be seen.
 Layers: 0 and 1 loose cinder (two cuttings of their own), 2 cinder packed by tyres, with its dust, 3 soil, straw and the last stray stones.
 
 No scan of such a road shoulder exists under a free licence, but there is one of rust-red gravel (Poly Haven rocky_gravel, 1.8 m, with a gum tree's leaves on
@@ -172,7 +174,8 @@ def each_stone(rng, height, rgb, share=1.0, small=0.0022):
     for i in range(3):
         out[..., i] = lerp(rgb[..., i], grain * tone[stone, i], hold)
     print(f"  {count} stones")
-    return out
+    lot = np.random.default_rng(970 + count % 1000).permutation(count).astype(np.float32) / max(count - 1, 1)          # numbers of its own: the tones above stay as they are
+    return out, lot[stone]
 
 
 def straw(rng, rgb, height, sx, sy, count, colours, length=(0.02, 0.14)):
@@ -198,7 +201,7 @@ def straw(rng, rgb, height, sx, sy, count, colours, length=(0.02, 0.14)):
                 rgb[iy, ix] *= 0.86
 
 
-def finish(k, rgb, height, sx, sy, rough, ao, mean, span, relief=1.0, pale=0.24, saturation=1.0):
+def finish(k, rgb, height, sx, sy, lot, ao, mean, span, relief=1.0, pale=0.24, saturation=1.0):
     """Tones to the wanted mean, occlusion from the scan and from the tile's own hollows, and out to disk."""
     lum = luminance(rgb)
     rgb = lerp(lum[..., None], rgb, saturation)
@@ -211,7 +214,7 @@ def finish(k, rgb, height, sx, sy, rough, ao, mean, span, relief=1.0, pale=0.24,
     rgb *= np.array(mean, np.float32) / rgb.mean((0, 1))
     low, high = span
     colour = np.dstack([rgb, np.clip((height - low) / (high - low), 0, 1)])
-    surface = np.clip(np.dstack([0.5 + 0.5 * sx * relief, 0.5 + 0.5 * sy * relief, np.clip(0.90 + 0.30 * (rough - rough.mean()), 0.6, 1.0), ao]), 0, 1)
+    surface = np.clip(np.dstack([0.5 + 0.5 * sx * relief, 0.5 + 0.5 * sy * relief, lot, ao]), 0, 1)
     for suffix, a, b in (("", colour, surface), ("_2k", halve(colour), halve(surface))):          # the smaller ones are what the game loads
         save(os.path.join(OUT, f"T_Road_Stones{k}_Color{suffix}.png"), np.dstack([to_srgb8(a[..., :3], np.random.default_rng(k)), np.rint(a[..., 3] * 255).astype(np.uint8)]))
         save(os.path.join(OUT, f"T_Road_Stones{k}_Surface{suffix}.png"), np.rint(b * 255).astype(np.uint8))
@@ -229,8 +232,8 @@ def main():
                 continue
             rng = np.random.default_rng(400 + k)
             rgb, h, sx, sy, rough, ao = quilt(rng, [(gravel, 1.0, 1.0)], 6, (1.0, 1.9) if k == 0 else (1.15, 2.4))
-            rgb = each_stone(rng, h, rgb)
-            finish(k, rgb, h, sx, sy, rough, ao, (0.162, 0.068, 0.028) if k == 0 else (0.146, 0.061, 0.027), (-9.0, 11.0))
+            rgb, lot = each_stone(rng, h, rgb)
+            finish(k, rgb, h, sx, sy, lot, ao, (0.162, 0.068, 0.028) if k == 0 else (0.146, 0.061, 0.027), (-9.0, 11.0))
             print(f"  {time.time() - started:.0f} s", flush=True)
     if 2 in wanted:
         rng = np.random.default_rng(402)
@@ -243,8 +246,8 @@ def main():
         for a, b in ((rgb, g_rgb),):
             a[...] = lerp(a, b * (rgb.mean((0, 1)) / b.mean((0, 1)) * 0.80), top[..., None])
         h, sx, sy, rough, ao = lerp(h, 2.0 + 0.4 * g_h, top), lerp(sx * 0.9, g_sx * 0.7, top), lerp(sy * 0.9, g_sy * 0.7, top), lerp(rough, g_rough, top), lerp(ao, g_ao, top)
-        rgb = each_stone(rng, h, rgb, 0.55)
-        finish(2, rgb, h, sx, sy, rough, ao, (0.174, 0.086, 0.044), (-7.0, 10.0), 0.85, 0.30)
+        rgb, lot = each_stone(rng, h, rgb, 0.55)
+        finish(2, rgb, h, sx, sy, lot, ao, (0.174, 0.086, 0.044), (-7.0, 10.0), 0.85, 0.30)
         print(f"  {time.time() - started:.0f} s", flush=True)
         del earth
     if 3 in wanted:
@@ -259,7 +262,7 @@ def main():
         rgb = lerp(rgb, g_rgb * (np.array((0.135, 0.062, 0.032), np.float32) / g_rgb.mean((0, 1))), top[..., None])
         h, sx, sy, rough, ao = lerp(h, 3.0 + 0.5 * g_h, top), lerp(sx, g_sx, top), lerp(sy, g_sy, top), lerp(rough, g_rough, top), lerp(ao, g_ao, top)
         straw(rng, rgb, h, sx, sy, 5200, [np.array(c, np.float32) for c in ((0.34, 0.265, 0.145), (0.27, 0.205, 0.110), (0.40, 0.325, 0.190), (0.20, 0.145, 0.080))])
-        finish(3, rgb, h, sx, sy, rough, ao, tuple(rgb.mean((0, 1))), (-9.0, 11.0), 1.0, 0.45)
+        finish(3, rgb, h, sx, sy, np.clip(0.90 + 0.30 * (rough - rough.mean()), 0.6, 1.0), ao, tuple(rgb.mean((0, 1))), (-9.0, 11.0), 1.0, 0.45)
         print(f"  {time.time() - started:.0f} s", flush=True)
 
 

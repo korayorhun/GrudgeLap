@@ -13,12 +13,14 @@ import sys
 import unreal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import birds
 import built
 import cars
 import crash
 import far
 import heavy
 import paint
+import parked
 import road_materials
 import ue
 from ue import SOURCES, eal, log, mel, scene
@@ -113,9 +115,9 @@ def ground():
 # its sun shadow ("map" the shadow maps, "contact" only the short screen-space ones), stiffness, and how far the country's dryness turns its colour (plant.hlsl).
 # broad: six models of cottonwoods serve every place; each tree is wider than its height asks for by up to this share, by its own number, so that no two crowns are one shape.
 # sheer: sagebrush scatters the light through its many small hairy leaves (plant.hlsl); against the sun it shines silver only with a multiple of what one leaf lets through. brightness takes back
-# what that adds to the bushes with the sun behind the eye.
-# gloss: the leaves' specular, where it is not the package's own. A crown's leaves hang every way and mirror the sky here and there only; at 0.25 the whole crown took on the sky's light,
-# a milky veil from afar, and against the sun the aspens stood full of white flecks.
+# what that adds to the bushes with the sun behind the eye. A tuft of needles and a spray of leaves pass more on than one of their blades, too: with one blade's share a crown against the sun was a black cut-out (0.97).
+# gloss, under: the leaves' specular, where it is not the package's own, and how much lighter their lower face is (plant.hlsl). Aspens and cottonwoods are waxed above: photographs show them full of
+# white glints on a dark green, the middle of a sunlit crown at 0.015 to 0.04 of white. That needs brightness taken back with it: the palette's colours hold the shine already, and with both a crown is a milky veil.
 # lift: the share of a crown's stored shade that is left to the traced light (plant.hlsl): with all of it spruces and cottonwoods against the sun had three quarters of their crowns under a
 # hundredth of white, in photographs from the valley's road it is under a twentieth (0.96).
 # split: the leaves and the wood are two meshes (leaf_wood.py); only the leaves keep their area afar, for the twigs would swell into black slabs.
@@ -137,6 +139,9 @@ PLANTS = {
     "strip_along_tall": dict(package="Cover", files="meadow_tall_*", wide=True, begin=98, cull=300, preserve="area", shadow="contact", dryness=0.55, even=0.8, stand=0.28),
     "strip_along_dry": dict(package="Cover", files="meadow_dry_*", wide=True, begin=98, cull=300, preserve="area", shadow="contact", dryness=0.35, even=0.8, stand=0.42),
     "verge_clump": dict(package="Cover", files="verge_*", cull=90, wind=25, preserve="area", shadow="map", stiffness=1.0, dryness=0.2, brightness=0.88, deep=0.7),
+    # Low ones on the gravel beside the asphalt, a colony mostly of one kind (scatter.py deals the files out in this order), and bunchgrass round the sagebrush's feet.
+    "seedling": dict(package="Cover", files="verge_05_*,verge_06_*,verge_10_*,verge_11_*,verge_13_*,verge_14_*", cull=75, wind=20, preserve="area", shadow="map", stiffness=1.0, dryness=0.2, brightness=0.88, deep=0.7),
+    "tuft": dict(package="Cover", files="verge_02_*,verge_09_*,verge_11_*,verge_13_*,verge_14_*", cull=60, wind=20, preserve="area", shadow="map", stiffness=1.2, dryness=0.2, brightness=0.88, deep=0.7),
     "weeds": dict(package="Cover", files="verge_02_*,verge_04_*,verge_07_*,verge_08_*,verge_09_*", cull=90, wind=22, preserve="area", shadow="map", stiffness=1.2, dryness=0.2, brightness=0.88, deep=0.7),
     "flower_balsamroot": dict(package="Cover", files="flower_balsamroot_*", cull=140, wind=20, preserve="area", shadow="map", stiffness=1.8, dryness=0.0, deep=0.4),
     "flower_lupine": dict(package="Cover", files="flower_lupine_*", cull=140, wind=20, preserve="area", shadow="map", stiffness=1.6, dryness=0.0, deep=0.4),
@@ -150,25 +155,28 @@ PLANTS = {
     "sage_afar_open": dict(package="Woody", files="far_sage_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
     "sage_afar_small_dense": dict(package="Woody", files="far_sage_small_dense_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
     "sage_afar_small_open": dict(package="Woody", files="far_sage_small_open_*", begin=400, preserve="area", shadow="map", dryness=0.15, brightness=0.82, sheer=4.5, afar=0.55),
+    # The back of the banked bend (scatter.py), which is seen from half a kilometre: the near grass ends where its patches begin.
+    "sage_bank": dict(package="Woody", files="woody_sagebrush_[abcdefim]", wind=25, preserve="area", shadow="map", stiffness=4.0, dryness=0.15, brightness=0.76, sheer=4.5, afar=0.15),
+    "grass_bank": dict(package="Cover", files="far_dry_01,far_tall_*", wide=True, begin=96, cull=1200, preserve="area", shadow="contact", dryness=0.35, even=0.8, stand=0.42),
     "rabbitbrush": dict(package="Woody", files="woody_rabbitbrush_*", cull=300, wind=25, preserve="area", shadow="map", stiffness=3.0, dryness=0.15, brightness=0.86, sheer=3.0, afar=0.25),
-    "willow": dict(package="Woody", files="woody_willow_*", cull=900, wind=60, preserve="area", shadow="map", stiffness=3.0, dryness=0.0, afar=0.30, ray_traced=True, split=True),
+    "willow": dict(package="Woody", files="woody_willow_*", cull=900, wind=60, preserve="area", shadow="map", stiffness=3.0, dryness=0.0, brightness=0.66, gloss=0.40, under=0.40, sheer=0.80, afar=0.30, ray_traced=True, split=True),
     # Six of them, as many as scatter.py deals out (COTTONWOODS). Files a to d, which may still lie in the folder, are older crowns that ended in spires.
     # brightness: a cottonwood's crown in photographs of the valley (Mormon Row, July, noon) has a median of 0.03 to 0.05 of white; at 0.85 the game's had 0.06 to 0.11.
-    "tree_cottonwood": dict(package="Woody", files="woody_cottonwood_[efghij]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, brightness=0.75, gloss=0.10, afar=0.20, lift=0.4, ray_traced=True, split=True, broad=0.10),
-    "tree_aspen": dict(package="Woody", files="woody_aspen_[a-z]", small=("woody_aspen_sapling_*", 0.72), wind=80, small_wind=45, preserve="area", shadow="map", stiffness=7.0, dryness=0.0, gloss=0.10, afar=0.45, ray_traced=True, split=True),
-    "tree_solid": dict(package="Woody", files="woody_cottonwood_[efghij]", instead="woody_aspen_[a-z]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, brightness=0.75, gloss=0.10, afar=0.20, lift=0.4, ray_traced=True, split=True, broad=0.10),
-    # Of the five lodgepole pines only the two full ones: the tall thin three (54 to 99 square metres of needles, a spruce has 280 to 470) stood in the middle distance
+    "tree_cottonwood": dict(package="Woody", files="woody_cottonwood_[efghij]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, brightness=0.55, gloss=0.45, under=0.60, sheer=1.15, afar=0.30, lift=0.5, ray_traced=True, split=True, broad=0.10),
+    "tree_aspen": dict(package="Woody", files="woody_aspen_[a-z]", small=("woody_aspen_sapling_*", 0.72), wind=80, small_wind=45, preserve="area", shadow="map", stiffness=7.0, dryness=0.0, brightness=0.62, gloss=0.45, under=0.50, sheer=1.0, afar=0.45, ray_traced=True, split=True),
+    "tree_solid": dict(package="Woody", files="woody_cottonwood_[efghij]", instead="woody_aspen_[a-z]", wind=120, preserve="area", shadow="map", stiffness=9.0, dryness=0.0, brightness=0.55, gloss=0.45, under=0.60, sheer=1.15, afar=0.30, lift=0.5, ray_traced=True, split=True, broad=0.10),
+    # Of the seven lodgepole pines only the four full ones: the tall thin three (54 to 99 square metres of needles, a spruce has 280 to 470) stood in the middle distance
     # as poles with separate tufts.
-    "tree_conifer": dict(package="Conifer", files="conifer_lodgepole_[de],conifer_spruce_*,conifer_fir_*", small=("conifer_young_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=10.0, dryness=0.0, lift=0.4, ray_traced=True, split=True, broad=0.35),
+    "tree_conifer": dict(package="Conifer", files="conifer_lodgepole_[defg],conifer_spruce_*,conifer_fir_*", small=("conifer_young_*", 0.72), wind=120, preserve="area", shadow="map", stiffness=10.0, dryness=0.0, sheer=1.7, afar=0.12, lift=0.55, ray_traced=True, split=True, broad=0.35),
     # Dead wood under the trees (scatter.py): the fallen trunks' meshes at a fifth to a third of their size are limbs; a stump holds a car as a tree does.
     "limb": dict(package="Woody", files="woody_log_*", cull=130, preserve=None, shadow="map", dryness=0.0),
     "stump": dict(package="Woody", files="woody_stump_*", cull=320, preserve=None, shadow="map", dryness=0.0),
     "tree_dead": dict(package="Conifer", files="conifer_dead_*", preserve="area", shadow="map", dryness=0.0, ray_traced=True, split=True),
     # The woods on the hills, nearer than 230 m to no road: patches of 48 m, some dozens of trees each.
-    "wood_dense": dict(package="Conifer", files="patch_dense_*", preserve="area", shadow="map", dryness=0.0),
-    "wood_medium": dict(package="Conifer", files="patch_medium_*", preserve="area", shadow="map", dryness=0.0),
-    "wood_open": dict(package="Conifer", files="patch_open_*", preserve="area", shadow="map", dryness=0.0),
-    "wood_aspen": dict(package="Conifer", files="patch_aspen_*", preserve="area", shadow="map", dryness=0.0, afar=0.55),
+    "wood_dense": dict(package="Conifer", files="patch_dense_*", preserve="area", shadow="map", dryness=0.0, afar=0.18),
+    "wood_medium": dict(package="Conifer", files="patch_medium_*", preserve="area", shadow="map", dryness=0.0, afar=0.18),
+    "wood_open": dict(package="Conifer", files="patch_open_*", preserve="area", shadow="map", dryness=0.0, afar=0.18),
+    "wood_aspen": dict(package="Conifer", files="patch_aspen_*", preserve="area", shadow="map", dryness=0.0, brightness=0.60, gloss=0.25, under=0.30, sheer=0.80, afar=0.45),
 }
 # Trees a car runs into: the game hands their places to the simulation (GlpRoadside.cpp). tree_solid's are in it already; a sapling gives way.
 SOLID = ("tree_cottonwood", "tree_aspen", "tree_conifer", "tree_dead", "stump")
@@ -182,7 +190,7 @@ def sway(m, rgba):
     m.set_editor_property("max_world_position_offset_displacement", 95.0)   # a metre of sagebrush laid flat under a car
     return ue.custom(m, ue.shader("plant_wind.hlsl"), {
         "Position": node(m, unreal.MaterialExpressionWorldPosition, -900, 700, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS),
-        "Vertex": rgba, "T": node(m, unreal.MaterialExpressionTime, -900, 850), "Stiffness": ue.scalar(m, "Stiffness", 1.0, -900, 930), "Tall": ue.scalar(m, "Tall", 45.0, -900, 1010), "Yields": ue.scalar(m, "Yields", 1.0, -900, 1090),
+        "Vertex": rgba, "T": node(m, unreal.MaterialExpressionTime, -900, 850), "Stiffness": ue.scalar(m, "Stiffness", 1.0, -900, 930), "Tall": ue.scalar(m, "Tall", 45.0, -900, 1010), "Yields": ue.scalar(m, "Yields", 1.0, -900, 1090), "Own": ue.scalar(m, "Own", 0.0, -900, 1130),
         **{name: ue.players_car(m, name, -900, 1170 + 80 * i) for i, name in enumerate(("CarAt", "CarAhead", "CarUp", "CarWake"))}}, {}, y=800, description="Wind")
 
 
@@ -242,14 +250,18 @@ def plant_material(package, name, palette, wind):
         "Even": ue.scalar(m, "Even", 0.0, -900, 720),
         "Stand": ue.scalar(m, "Stand", 0.0, -900, 740),
         "StandRow": ue.scalar(m, "StandRow", 0.0, -900, 760),
+        "Side": node(m, unreal.MaterialExpressionTwoSidedSign, -900, 820),
+        "Under": ue.scalar(m, "Under", 0.0, -900, 840),
+        "Leaf": node(m, unreal.MaterialExpressionTextureCoordinate, -900, 880, coordinate_index=0),
+        # A twig of a conifer is a brush of needles turned every way, which spreads the sun's highlight out. The mesh's level sprays would mirror it whole: with the sun ahead they
+        # stand in the crowns as white flecks and the trees look frosted.
+        "Gloss": ue.scalar(m, "Gloss", 0.08 if package == "Conifer" else 0.25, -900, 860),
         "Distance": node(m, unreal.MaterialExpressionPixelDepth, -900, 600),
         "Wetness": ue.weather(m, "Wetness", -900, 560),
         "LeafLight": ue.weather(m, "LeafLight", -900, 640),
     }
-    leaf = ue.custom(m, ue.shader("plant.hlsl"), inputs, {"Through": 3, "Roughness": 1, "Occlusion": 1}, description="Plant")
-    # A twig of a conifer is a brush of needles turned every way, which spreads the sun's highlight out. The mesh's level sprays would mirror it whole: with the sun ahead they
-    # stand in the crowns as white flecks and the trees look frosted.
-    outputs = dict(base=(leaf, "return"), subsurface=(leaf, "Through"), roughness=(leaf, "Roughness"), occlusion=(leaf, "Occlusion"), specular=ue.scalar(m, "Gloss", 0.08 if package == "Conifer" else 0.25, -300, 950))
+    leaf = ue.custom(m, ue.shader("plant.hlsl"), inputs, {"Through": 3, "Roughness": 1, "Occlusion": 1, "Shine": 1}, description="Plant")
+    outputs = dict(base=(leaf, "return"), subsurface=(leaf, "Through"), roughness=(leaf, "Roughness"), occlusion=(leaf, "Occlusion"), specular=(leaf, "Shine"))
     if wind:
         outputs["offset"] = sway(m, rgba)
     return ue.finish(m, usages=("nanite", "instances"), **outputs)
@@ -303,7 +315,7 @@ def plants():
             meshes = {piece: next(iter(ue.meshes(package, os.path.join(source, piece + ".glb"), preserve=preserve, fallback=0.02).values())) for piece, preserve in pieces.items()}
             bounds = [mesh.get_bounds() for mesh in meshes.values()]
             moved = {"Stiffness": how["stiffness"], "Tall": max(b.origin.z + b.box_extent.z for b in bounds),
-                     "Yields": 0.0 if name in (*SOLID, "tree_solid") and path not in small else 1.0} if wind else {}
+                     "Yields": 0.0 if name in (*SOLID, "tree_solid") and path not in small else 1.0, "Own": 0.35 if how["stiffness"] < 2.5 else 0.0} if wind else {}
             scale = how.get("scale", 1.0) * (how.get("small_scale", 1.6) if path in small else 1.0)
             placed = ue.transforms(group, scale=scale, wide=how.get("wide", False), broad=how.get("broad", 0.0))
             for piece, mesh in meshes.items():
@@ -315,7 +327,7 @@ def plants():
                                 for kind, sampler in (("basecolor", "opaque"), ("normal", "normal"), ("orm", "mask"))}
                         looks[slot] = ue.instance(package, f"MI_{name}_{stem}_bark", master(package, wind, True), scalars=moved, textures=maps)
                     else:
-                        looks[slot] = ue.instance(package, f"MI_{name}_{stem}", master(package, wind, False), scalars={"Dryness": how["dryness"], **({"Even": how["even"], "Stand": how["stand"], "StandRow": stand_row} if "even" in how else {}), "Brightness": how.get("brightness", 1.0), "Sheer": how.get("sheer", 1.0), "Afar": how.get("afar", 0.0), "Lift": how.get("lift", 0.0), "Deep": how.get("deep", 1.0 if "even" in how else 0.0), **({"Gloss": how["gloss"]} if "gloss" in how else {}), **moved})
+                        looks[slot] = ue.instance(package, f"MI_{name}_{stem}", master(package, wind, False), scalars={"Dryness": how["dryness"], **({"Even": how["even"], "Stand": how["stand"], "StandRow": stand_row} if "even" in how else {}), "Brightness": how.get("brightness", 1.0), "Sheer": how.get("sheer", 1.0), "Afar": how.get("afar", 0.0), "Lift": how.get("lift", 0.0), "Under": how.get("under", 0.0), "Deep": how.get("deep", 1.0 if "even" in how else 0.0), **({"Gloss": how["gloss"]} if "gloss" in how else {}), **moved})
                 component = ue.instances(f"Plants-{name}-{piece}", mesh, placed, materials=looks, begin=how.get("begin", 0), cull=how.get("cull", 0),
                                          wind=how.get("small_wind", wind) if path in small else wind, ray_traced=how.get("ray_traced", False))
                 if name in SOLID and (piece.endswith("_wood") or "split" not in how) and path not in small:
@@ -401,12 +413,16 @@ SKIES = {
 }
 
 
+# Times the sky's light on the land, red, green and blue, not its picture (GlpGame.cpp, GLP.SkyFill): the engine works a shade out from its own blue and the photograph's clouds, and where there are hardly any
+# the shade under a bridge was navy ink, a fiftieth of the sunlit road; photographs of clear days have a twentieth, and a grey with a little blue in it (0.97).
+FILL = (2.3, 1.7, 1.3)
+FILL_CLOUDS = (1.5, 1.25, 1.0)    # the first and the third sky; the second, white with cloud, has shades of nearly the right grey and needs half of it
 # The clear day's other photographs (0.96): a game is driven under one of the four, the next one under the next (GlpGame.cpp, SkyTurn). gain: to have their clouds as white as the
-# first one's. shadows: the share of each of sky_shadows.py's three fields that lies on the land. drift as in SKIES: two of them have the glow round their sun in the picture.
+# first one's. shadows: which of sky_shadows.py's three fields lies on the land. drift as in SKIES: two of them have the glow round their sun in the picture.
 DAYS = {
-    "2": dict(gain=1.35, shadows=(1.0, 0.0, 0.0)),    # many cumuli under a veil of high ice
-    "3": dict(gain=1.10, shadows=(0.0, 0.0, 1.0)),    # flakes round the sun, long grey banks low down, the other side open
-    "4": dict(gain=1.70, shadows=(0.0, 1.0, 0.0), drift=0.01),    # all but clear
+    "2": dict(gain=1.35, shadows=(1.0, 0.0, 0.0), fill=(1.25, 1.12, 1.0)),    # many cumuli under a veil of high ice
+    "3": dict(gain=1.10, shadows=(0.0, 0.0, 1.0), fill=FILL_CLOUDS),    # flakes round the sun, long grey banks low down, the other side open
+    "4": dict(gain=1.25, shadows=(0.0, 1.0, 0.0), drift=0.01, fill=FILL),    # all but clear
 }
 
 
@@ -430,8 +446,9 @@ float3 p = Position * 0.01;
 float2 at = p.xy + Towards.xy / max(Towards.z, 0.1) * (1400.0 - p.z) - Wind.xy * T + Start.xy;
 float metres = length(p - Eye * 0.01);
 float through = dot(Picture.SampleLevel(PictureSampler, at / SIDE, clamp(log2(max(metres, 1.0) / 9000.0), 0.0, 5.0)).rgb, Which);
-// Under a cloud the camera would open up a little; the exposure here is fixed, so the shade round the car is kept lighter than the land's.
-return lerp(1.0, through, lerp(0.62, 0.86, smoothstep(80.0, 900.0, metres)));"""
+// Under a cloud the camera would open up a little; the exposure here is fixed, so the shade round the car is kept lighter than the land's (Depth: how much of it counts there and
+// beyond, and from where to where it deepens, metres). Until 0.97 it was full only from 900 m on, where a flat field is a line two pixels high.
+return lerp(1.0, through, lerp(Depth.x, Depth.y, smoothstep(Depth.z, Depth.w, metres)));"""
 
 
 def cloud_shadows(sun):
@@ -445,10 +462,16 @@ def cloud_shadows(sun):
         "Position": node(m, unreal.MaterialExpressionWorldPosition, -900, 0), "Eye": node(m, unreal.MaterialExpressionCameraPositionWS, -900, 100), "T": node(m, unreal.MaterialExpressionTime, -900, 200),
         "Picture": ue.texture_object(m, ue.texture("Sky", "T_cloud_shadows", os.path.join(folder, "shadows.png"), "linear", stay=True), "linear", -900, 300),
         "Towards": ue.vector(m, "Towards", (-forward.x, -forward.y, -forward.z, 0.0), -900, 450), "Wind": ue.vector(m, "Wind", (5.2, 3.0, 0.0, 0.0), -900, 600), "Start": ue.vector(m, "Start", (0.0, 0.0, 0.0, 0.0), -900, 750),
-        "Which": ue.vector(m, "Which", (1.0, 0.0, 0.0, 0.0), -900, 900)},
+        "Which": ue.vector(m, "Which", (1.0, 0.0, 0.0, 0.0), -900, 900), "Depth": (ue.vector(m, "Depth", (0.62, 0.92, 60.0, 300.0), -900, 1050), "RGBA")},
         {}, description="Cloud shadows")
     ue.finish(m, usages=(), emissive=made)
     settle(sun.light_component, light_function_material=m, light_function_fade_distance=12000000.0, disabled_brightness=1.0)
+
+
+def shadows_of(shares):
+    """What the game reads off a clear day's dome about its clouds' shadows: the field they are, and the places from which a game may begin (sky_shadows.py, starts)."""
+    starts = json.load(open(os.path.join(SOURCES, "Sky", "shadows.json")))["starts"][max(range(3), key=lambda k: shares[k])]
+    return ["GLP.SkyShadows=" + ",".join(f"{share:g}" for share in shares), "GLP.SkyStarts=" + ",".join(f"{v:g}" for start in starts for v in start)]
 
 
 def sky_round(told, white):
@@ -498,11 +521,13 @@ def sky():
         settle(actor.static_mesh_component, cast_shadow=False, affect_distance_field_lighting=False, affect_dynamic_indirect_lighting=False, visible_in_ray_tracing=False, use_as_occluder=False)
         return actor
 
-    dome("day", m, towards - 360.0 * about["sun_u"], ["GLP.SkyShadows=1,0,0"])
+    dome("day", m, towards - 360.0 * about["sun_u"], shadows_of((1.0, 0.0, 0.0)) + ["GLP.SkyFill=" + ",".join(f"{v:g}" for v in FILL_CLOUDS)])
     for number, asked in DAYS.items():
         told = json.load(open(os.path.join(folder, f"sky_day{number}.json")))
         other = ue.instance("Sky", f"MI_Sky_day{number}", m, scalars={"Gain": asked["gain"], "Drift": asked.get("drift", 0.0)}, textures={"Picture": picture(f"T_clouds_day{number}", told["picture"])})
-        actor = dome(f"day.{number}", other, towards - 360.0 * told["sun_u"], ["GLP.SkyShadows=" + ",".join(f"{share:g}" for share in asked["shadows"])])
+        actor = dome(f"day.{number}", other, towards - 360.0 * told["sun_u"], shadows_of(asked["shadows"]))
+        if "fill" in asked:
+            actor.set_editor_property("tags", list(actor.get_editor_property("tags")) + [unreal.Name("GLP.SkyFill=" + ",".join(f"{v:g}" for v in asked["fill"]))])
         actor.set_actor_hidden_in_game(True)
         actor.set_is_temporarily_hidden_in_editor(True)
         log(f"sky day.{number}: its sun {told['sun_up']:.0f} degrees up")
@@ -575,7 +600,7 @@ def rural():
     built.rural(leaves)
 
 
-STEPS = {"ground": ground, "plants": plants, "rural": rural, "steel": built.steel, "road": road_materials.dress, "buildings": built.buildings, "range": far.far_land, "look": look, "sky": sky, "cars": cars.cars, "heavy": heavy.heavy, "paint": paint.paint, "crash": crash.crash}
+STEPS = {"ground": ground, "plants": plants, "rural": rural, "steel": built.steel, "road": road_materials.dress, "buildings": built.buildings, "range": far.far_land, "look": look, "sky": sky, "cars": cars.cars, "heavy": heavy.heavy, "paint": paint.paint, "parked": parked.parked, "crash": crash.crash, "birds": birds.birds}
 # Steps that "all" leaves out until what they bring is shown to players (GlpCrash.h, GlpCrashScene::Ready).
 LATER = {}
 

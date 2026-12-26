@@ -70,6 +70,8 @@ from cabin_lib import Geo  # noqa: E402
 
 TALL = 1.725          # the figure's height in metres; a car with a low roof gets a smaller man (CARS)
 GLOVE = 0.0016        # the glove's thickness
+THICK = {2: 0.0085, 3: 0.0088, 4: 0.0083, 5: 0.0072}     # from a finger's bone to the skin of its pad, at the root of the finger
+TIP = {2: 0.0074, 3: 0.0068, 4: 0.0066, 5: 0.0052}       # and round its last bone
 X, Y, Z = np.eye(3)
 
 # What is a matter of taste, per car. lean: how far the chest leans back from upright (None: along the car's own backrest); tuck: the pelvis tips back further than the
@@ -483,23 +485,44 @@ class Figure:
         return H, knuckle - H @ (rest["knuckle"] - rest["wrist"])
 
     def close(self, car, s, R, H, wrist):
-        """Closes the fingers joint by joint: each phalanx turns until it touches the rim's tube, or as far as a joint goes."""
+        """Closes the fingers joint by joint: each phalanx turns until it touches the rim's tube, or as far as a joint goes. The body's hand at rest is spread, and bent about axes square to each finger its
+        tips lay a third of a finger apart on the rim. A real fist's axes lean, so that the fingers come together as they bend: each one's lean here is the least that brings it to its neighbour, the
+        middle finger first."""
         frame = self.hand[s]["frame"]
         at = lambda rest: wrist + H @ (rest - self.hand[s]["wrist"])
-        for finger, thick in ((2, 0.0085), (3, 0.0088), (4, 0.0083), (5, 0.0072)):
+        laid = {}
+        def bend(finger, lean):
+            """The finger closed about axes leaning by so many degrees in the palm's plane: its bones' rotations, and points along its last two bones with the glove's radius there."""
             names = [f"finger{finger}-{i}.{s}" for i in (1, 2, 3)]
-            axis = unit(np.cross(unit(self.tail(names[0]) - self.head(names[0])), frame[:, 2]))
-            bent, joint = 0.0, at(self.head(names[0]))
-            for name, most, least in zip(names, (88.0, 105.0, 70.0), (18.0, 12.0, 8.0)):
+            axis = turn(frame[:, 2], lean) @ unit(np.cross(unit(self.tail(names[0]) - self.head(names[0])), frame[:, 2]))
+            bent, joint, turns, points = 0.0, at(self.head(names[0])), {}, []
+            for name, most, least, wide in zip(names, (88.0, 105.0, 70.0), (18.0, 12.0, 8.0), (None, (1.22, 1.10), (1.10, 1.0))):
                 bone = self.tail(name) - self.head(name)
                 for more in np.arange(0.0, most + 0.1, 1.5):
                     r = H @ turn(axis, bent + more)
                     samples = joint + (r @ bone)[None] * np.array([[0.45], [0.75], [1.0]])
-                    if more >= least and car.rim_distance(samples).min() <= thick + GLOVE:
+                    if more >= least and car.rim_distance(samples).min() <= THICK[finger] + GLOVE:
                         break
                 bent += more
-                R[name] = H @ turn(axis, bent)
-                joint = joint + R[name] @ bone
+                turns[name] = H @ turn(axis, bent)
+                if wide:
+                    share = np.linspace(0.0, 1.0, 9)
+                    points.append(np.column_stack([joint + (turns[name] @ bone)[None] * share[:, None], TIP[finger] * np.interp(share, (0, 1), wide) + GLOVE]))
+                joint = joint + turns[name] @ bone
+            return turns, np.concatenate(points)
+        for finger, beside in ((3, None), (2, 3), (4, 3), (5, 4)):
+            laid[finger] = bend(finger, 0.0)
+            if beside is None:
+                continue
+            other = laid[beside][1]
+            gap = lambda made: (np.linalg.norm(made[1][:, None, :3] - other[None, :, :3], axis=2) - made[1][:, None, 3] - other[None, :, 3]).min()
+            way = 1.0 if gap(bend(finger, 3.0)) < gap(bend(finger, -3.0)) else -1.0
+            for lean in np.arange(0.0, 20.1, 0.5):
+                laid[finger] = bend(finger, way * lean)
+                if gap(laid[finger]) <= -0.0004:
+                    break
+        for turns, _ in laid.values():
+            R.update(turns)
         # The thumb lies along the near side of the rim: three small turns searched for the least gap, the least strain.
         names = [f"finger1-{i}.{s}" for i in (1, 2, 3)]
         bones = [self.tail(n) - self.head(n) for n in names]

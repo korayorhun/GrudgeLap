@@ -731,15 +731,21 @@ def far_patch(palette, seed, rows, shoots, wide, long, tone, straw, heads_, head
         az = r.uniform(0, 2 * np.pi, len(c))
         out = np.zeros(len(c))
     else:
+        # Tufts of one fullness whose blades all point away from their middle are a field of equal stars. Every tuft has its own fullness, steepness, height and lean; blades cross; one in
+        # four has grown into a neighbour.
         t = spread(r, w, plants, 0.2)
-        i = r.integers(0, len(t), shoots)
+        k = r.permutation(len(t))[:len(t) // 4]
+        beside = r.uniform(0, 2 * np.pi, len(k))
+        t[k] = t[(k + r.integers(1, len(t), len(k))) % len(t)] + np.stack([np.cos(beside), np.sin(beside)], 1) * r.uniform(0.07, 0.17, len(k))[:, None]
+        rad = r.uniform(0.03, 0.09, len(t)) * np.exp(r.normal(0, 0.15, len(t)))
+        full = rad ** 0.8 * np.exp(r.normal(0, 0.35, len(t)))
+        i = r.choice(len(t), shoots, p=full / full.sum())
         a, q = r.uniform(0, 2 * np.pi, shoots), np.sqrt(r.random(shoots))
-        rad = r.uniform(0.03, 0.09, len(t))
         c = t[i] + np.stack([np.cos(a), np.sin(a)], 1) * (q * rad[i])[:, None]
-        size = np.clip(height * (rad[i] / 0.06) ** 0.4 * np.exp(r.normal(0, 0.18, shoots)), 0.5, 1.4)
-        push = np.zeros((shoots, 2)) + lean * 0.5
+        size = np.clip(height * (rad[i] / 0.06) ** 0.4 * np.exp(r.normal(0, 0.20, len(t))[i] + r.normal(0, 0.20, shoots)), 0.4, 1.6)
+        push = (lean * 0.5 + r.normal(0, 0.26, (len(t), 2)))[i]
         colour = (tone + r.normal(0, 0.09, len(t)))[i] + r.normal(0, 0.08, shoots)
-        az, out = a, 0.5 * q
+        az, out = a + r.normal(0, 0.85, shoots), r.uniform(0.05, 0.75, len(t))[i] * q
     k = len(c)
     names = list(rows)
     kind = r.choice(len(names), k, p=np.array(list(rows.values())) / sum(rows.values()))

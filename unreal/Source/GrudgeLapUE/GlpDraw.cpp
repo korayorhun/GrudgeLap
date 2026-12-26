@@ -268,13 +268,13 @@ void FGlpPainter::Text(const FString& Text, float X, float Y, EAlign Align, floa
 	}
 	if (bShadow)
 	{
-		// Eight faint copies round the letters: an edge that reads on a bright sky and is not seen as one.
+		// Eight faint copies round the letters: an edge that carries white type over a white cloud, where nothing else does, and is not seen as one.
 		const float Reach = FMath::Max(1.f, Size * Scale * 0.05f);
 		for (int32 i = 0; i < 8; i++)
 		{
 			float Sine, Cosine;
 			FMath::SinCos(&Sine, &Cosine, i * UE_PI / 4.f);
-			FCanvasTextItem Edge(FVector2D(Left + Cosine * Reach, Top + (Sine + 0.4f) * Reach), FText::FromString(Text), Info, FLinearColor(0.f, 0.f, 0.f, 0.25f * Colour.A));
+			FCanvasTextItem Edge(FVector2D(Left + Cosine * Reach, Top + (Sine + 0.4f) * Reach), FText::FromString(Text), Info, FLinearColor(0.f, 0.f, 0.f, 0.40f * Colour.A));
 			Edge.BlendMode = SE_BLEND_Translucent;
 			Canvas->DrawItem(Edge);
 		}

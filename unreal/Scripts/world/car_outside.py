@@ -11,6 +11,7 @@ cars_join.py hangs on the car (the number plates come from car_plates.py, the ta
   closed     a soot-black sheet in an opening: the Testarossa's tail, where 126,000 triangles of wire net let the sun in and the sky out, seen as white dots and as blue flecks on the bumper's edge
   bars       the wide bars of a grille in a material of their own, so that paint.py can give them another finish than the rest of the black trim
   door gaps  a matt black ribbon over slits narrower than a pixel (car_gaps.py)
+  fins       plates that stand on edge in the air under the tail, made thicker and dull: as thin as a pixel and as bright as a mirror they flickered
   shield     a black dish behind a steel wheel's holes, through which the day shone
   window     the upright pane behind the seats with the black rubber round it (car_window.py)
   belly      the underside's faces once more, looking up: the engine's sun passes the backs of faces, and what fell in at a lamp's edge lay in the car's shadow as light dashes
@@ -54,7 +55,8 @@ CARS = {
                    window={"node": "^Object_40$", "material": "^GLP_Glass$"},      # the model's own pane, which gives the new one its place and leaves the car
                    tyre={"material": "^tire$"}, disc=dict(x=(0.0705, 0.0615), inner=0.074, outer=0.1585), valve=True, finish={"weels": ((0.52, 0.525, 0.53), 1.0, 0.33)}),
     "v8": dict(throats=[((x, -0.300), 0.18, dict(node="^Object_128$")) for x in (0.62, -0.62)], belly=dict(node="^Object_102$", material=r"^floor\.black$")),
-    "458": dict(tips=[((x, -0.2985, 2.028), 0.0435, 0.20, "steel", (0, -0.03, 1)) for x in (-0.1130, 0.0035, 0.1200)], drop=[{"node": "^TailPipe"}, {"node": "^Grille(Front|Rear)$"}], tyre={"node": "^Tyre(Wall)?_"}, valve=True,
+    "458": dict(tips=[((x, -0.2985, 2.028), 0.0435, 0.20, "steel", (0, -0.03, 1)) for x in (-0.1130, 0.0035, 0.1200)], drop=[{"node": "^TailPipe"}, {"node": "^Grille(Front|Rear)$"}, {"node": "^Diffuser_2$", "material": "^CarbonFibre"}], tyre={"node": "^Tyre(Wall)?_"}, valve=True, fins=dict(node="^Diffuser_2$", material="^CarbonFibre", thick=0.022),
+                belly=dict(material="^(RearFibreSurroundings|WheelArches)"),      # the diffuser's floor and the arches' liners, which let the sun through as light flecks in the car's shadow
                 nets=[(True, (-0.850, -0.290, 0.045, 0.210), {"node": "^InnerShellRear$", "material": "^DiffuseBlockers"}), (True, (0.290, 0.850, 0.045, 0.210), {"node": "^InnerShellRear$", "material": "^DiffuseBlockers"}),
                       (False, (-0.730, -0.130, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"}), (False, (0.130, 0.730, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"})]),
     "brz": dict(tips=[((x, -0.322, 2.130), 0.0440, 0.22, "steel", (0, -0.05, 1)) for x in (-0.312, 0.312)], tyre={"material": "^tyre$"}, grow=1.15, disc=dict(x=(0.0110, 0.0110), inner=0.080, outer=0.1580), valve=True, arches=(0.3135, 0.120)),
@@ -608,6 +610,20 @@ def belly(mesh, car, part, cell=0.04):
     return len(t)
 
 
+def fins(mesh, key, part):
+    """Every piece of a part as it is, but so many metres thick (x) and in the small parts' rubber."""
+    car = Car(key)
+    t = car.tri[car.pick(node=part["node"], material=part["material"])]
+    label = cars_join.pieces(t)
+    for one in np.unique(label):
+        p = t[label == one].reshape(-1, 3)
+        middle = (p[:, 0].min() + p[:, 0].max()) / 2
+        p[:, 0] = middle + (p[:, 0] - middle) * part["thick"] / np.ptp(p[:, 0])
+        n = unit(np.cross(p[1::3] - p[::3], p[2::3] - p[::3]))
+        mesh.add(p, np.repeat(n, 3, 0), region("rubber", 0.1 + 0.8 * (p[:, 2] - p[:, 2].min()) / np.ptp(p[:, 2]), 0.1 + 0.8 * (p[:, 1] - p[:, 1].min()) / np.ptp(p[:, 1])), np.arange(len(p)).reshape(-1, 3))
+    return len(np.unique(label))
+
+
 def bars(key, car, file, said):
     """The pieces of a part (said: node and material) that are wider than wide become a material of their own, name; the rest of the part comes back as it was. Returns the rule that drops the old one."""
     kinds = {True: Mesh(), False: Mesh()}
@@ -663,6 +679,8 @@ def body_parts(key, car, said):
     if "arches" in said:
         for p, n, t in car_arches.build(car, *said["arches"]):
             mesh.add(p, n, np.repeat(region("soot", 0.5, 0.6)[None], len(p), 0), t)
+    if "fins" in said:
+        print(f"{key}: {fins(mesh, key, said['fins'])} fins {1000 * said['fins']['thick']:.0f} mm thick")
     if "belly" in said:
         print(f"{key}: {belly(mesh, car, said['belly'])} faces of the underside once more, looking up")
     for at, reach, part in said.get("throats", ()):

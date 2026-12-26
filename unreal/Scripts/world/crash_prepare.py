@@ -296,12 +296,12 @@ def take(p, triangles):
     return {**made, "index": index.reshape(-1, 3), "material": p["material"]}
 
 
-def panes(low, high, area, box, screen):
-    """What each piece of the glass is: a lens, or a pane of the windscreen, the rear window or a side."""
+def panes(low, high, area, box, screen, foot):
+    """What each piece of the glass is: a lens, or a pane of the windscreen, the rear window or a side. Ahead of the windscreen's foot there are only lamps, however far their covers sweep up the wing."""
     kinds = []
     for q in range(len(area)):
         middle, size = (low[q] + high[q]) / 2, high[q] - low[q]
-        if area[q] < 0.035 or max(size) < 0.25:
+        if area[q] < 0.035 or max(size) < 0.25 or high[q][2] < foot:
             kinds.append("lens")
         elif size[0] > 0.75:
             kinds.append("screen" if middle[2] < screen else "rear")
@@ -384,7 +384,7 @@ def prepare(key):
     eye = (root @ worlds[names.index("Eye")])[:3, 3]
     of, count = pieces(glass)
     sheets = measure(glass, of, count)
-    kinds = panes(*sheets, box, eye[2] + 0.25)
+    kinds = panes(*sheets, box, eye[2] + 0.25, cowl)
     kinds = [k if k != "lens" else "lens_front" if sheets[0][q][2] < (box[0][2] + box[1][2]) / 2 else "lens_rear" for q, k in enumerate(kinds)]
     for kind in ("screen", "rear", "left", "right", "lens_front", "lens_rear"):
         chosen = np.array([k == kind for k in kinds])

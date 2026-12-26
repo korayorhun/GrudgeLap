@@ -193,24 +193,30 @@ def ball(level):
 
 # ---- barley ------------------------------------------------------------------------------------------------------------------------
 
-def barley(name, seed, tall=0.25):
-    """Barley some five weeks up: tillers of four to six leaves, the youngest upright, the older ones arched over and yellowing."""
-    rng = np.random.default_rng(seed)
+def barley(name, seed, tall=0.25, cover=1.0, ruts=()):
+    """Barley some five weeks up: tillers of four to six leaves, the youngest upright, the older ones arched over and yellowing. cover: the share of the seed that came up, in patches; ruts: metres
+    from the module's middle where the sprayer's wheels have run up and down the field since spring."""
+    rng, own = np.random.default_rng(seed), np.random.default_rng(seed + 50)
     m = Mesh(name)
     size = (2.0, 2.0)
     rows = (np.arange(12) + 0.5) / 12 * 2.0 - 1.0
 
+    def track(p):
+        """1 in a wheel's rut, 0 beside it."""
+        return np.max([np.exp(-(np.abs(p[:, 0] - r) / 0.17) ** 4) for r in ruts], 0) if len(ruts) else np.zeros(len(p))
+
     def height(p):
         near = np.abs(p[:, 0:1] - rows[None]).min(1)
         ridge = np.exp(-(near / 0.035) ** 2)
-        return 0.004 + 0.010 * ridge + 0.013 * blend(p, (5, 1, 4), 61, seed + 1, size, 3) + 0.007 * blend(p, (22, 1, 22), 62, seed + 2, size, 3, gain=0.6)
+        pressed = track(p)
+        return 0.004 + (0.010 * ridge + 0.013 * blend(p, (5, 1, 4), 61, seed + 1, size, 3) + 0.007 * blend(p, (22, 1, 22), 62, seed + 2, size, 3, gain=0.6)) * (1.0 - 0.7 * pressed) - 0.012 * pressed
 
     def colour(p, n):
         f = blend(p, (3, 1, 3), 63, seed + 3, size, 3)
         near = np.abs(p[:, 0:1] - rows[None]).min(1)
         # Shaded and moister under the leaves; a dry crust between the rows.
         c = mix(np.array([0.78, 0.70, 0.62]), np.array([0.98, 0.90, 0.80]), np.clip(0.5 + 0.8 * f, 0, 1))
-        return c * (1 - 0.30 * np.exp(-(near / 0.045) ** 2))[:, None]
+        return c * (1 - 0.30 * np.exp(-(near / 0.045) ** 2) * (1.0 - track(p)) - 0.10 * track(p))[:, None]
     ground(m, size, 0.020, height, colour, skirt=0.06)
     k = 900
     q = np.stack([rng.uniform(-0.985, 0.985, k), 0 * np.ones(k), rng.uniform(-0.985, 0.985, k)], 1)
@@ -226,6 +232,13 @@ def barley(name, seed, tall=0.25):
     vigour = 1 + 0.20 * blend(p, (1.5, 1, 1.5), 64, seed + 4, size, 2)
     gap = noise(p, (6, 1, 2.0), 65, 2, period=(2, 0, 2))
     ok = (gap > -0.72) & (rng.random(n) < 0.96)
+    if cover < 1.0:
+        came = cover + 0.40 * noise(p, (1.5, 1, 1.5), 66, 2, period=(2, 0, 2))
+        ok &= own.random(n) < np.clip(came, 0.04, 1.0)
+        vigour = vigour * np.clip(0.62 + 0.5 * came, 0.5, 1.0)
+    if len(ruts):      # a few blades live on in the rut, trodden down
+        ok &= own.random(n) > 1.05 * track(p) - 0.02
+        vigour = vigour * (1.0 - 0.5 * track(p))
     p, vigour = p[ok], vigour[ok]
     p[:, 1] = height(p) - 0.004
     n = len(p)
@@ -261,10 +274,12 @@ def barley(name, seed, tall=0.25):
     width = np.minimum(1, 0.55 + 2.2 * v) * np.clip(1 - v ** 2.4, 0.04, 1)
     old = age > 0.9
     sick = old & (rng.random(N) < 0.55)
+    if cover < 1.0:
+        sick |= own.random(N) < 0.35 * (1.0 - cover)
     row = np.where(sick, ROW["grass_dry"], np.where(rng.random(N) < 0.10 + 0.12 * age, ROW["grass_green"], np.where(leaf >= 3, ROW["barley_tip"], ROW["barley"])))
     low = np.clip(path[..., 1] / (0.75 * tall), 0, 1)
-    ao = 0.36 + 0.64 * low ** 0.8
-    blades(m, path, rng.uniform(0.0065, 0.0105, N) * (0.75 + 0.25 * leaf / 4), row, rng, top, thin=0.92, fold=0.38, side=side0, ao=ao, indiv=np.clip(rng.normal(0.5, 0.22, N), 0, 1), widths=width, tag="leaves")
+    ao = 0.16 + 0.84 * low ** 1.2      # its dark feet show between the tips
+    blades(m, path, rng.uniform(0.0065, 0.0105, N) * (0.75 + 0.25 * leaf / 4), row, rng, top, thin=0.42, fold=0.38, side=side0, ao=ao, indiv=np.clip(rng.normal(0.5, 0.22, N), 0, 1), widths=width, tag="leaves")
     # The sheaths: a slender stem per tiller.
     f = np.linspace(0, 1, 4)
     h = H * 0.42
@@ -284,6 +299,8 @@ THINGS = {
     "barley_1": lambda n: barley(n, 911),
     "barley_2": lambda n: barley(n, 912, tall=0.265),
     "barley_3": lambda n: barley(n, 913, tall=0.235),
+    "barley_4": lambda n: barley(n, 914, tall=0.215, cover=0.42),
+    "barley_5": lambda n: barley(n, 915, tall=0.245, ruts=(-0.78, 0.78)),
 }
 
 if __name__ == "__main__":

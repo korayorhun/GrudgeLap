@@ -7,7 +7,7 @@ Built with the helpers of ue.py round the code of road_shaders.py; the pictures 
   M_Road           Road-*        instances MI_Road_<path>: Seed (which section starts the path), DecksA/DecksB (metres of the path that are bridges and ramps: no gravel at the rim there)
   M_RoadShoulder   Shoulder-*    Width (the strip's, metres)
   M_RoadPaint      Lines-*, EdgeLines-*    instances MI_RoadPaint_<path> (Edge 0) and MI_RoadEdge_<path> (Edge 1); glass beads at night as build_scene.retro_material
-  M_RoadStone      gravel_*, stone_*, rock_*    instanced from placements.json
+  M_RoadStone      gravel_*, stone_*    instanced from placements.json; M_RoadRock    rock_*, the same with Painted 0
 All read MPC_Weather's Wetness; the asphalt also the puddle mask, which build_scene.py imports. Look parameters, 1 = as made: Tint, Relief (bumps), and the stones' Tint.
 """
 import json
@@ -171,16 +171,25 @@ def paint_material(maps):
 
 STONE_HLSL = """// A loose stone: the mesh's own colour on the skin's grain, each a little lighter or darker, darker when wet; dust on what looks up, as on the
 // strip it lies on (road_shaders.py Weathered).
-float3 c = Skin * Vertex * (1.25 + 0.55 * Chance);
+float3 c = Skin * Vertex * lerp(1.25 + 0.55 * Chance, 0.82 + 0.40 * Chance, Painted);
 float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
-c = lerp(c, grey * float3(1.14, 0.98, 0.84), 0.15);
-c = lerp(c, float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * saturate(Up.z)) * float3(0.89, 0.70, 0.39) * (1.0 + 0.9 * Chance) * Tint;
+float top = saturate(Up.z);
+// Rocks (Painted 0) as they were matched. The strip's stones: the sunlit ground round a stone of three centimetres throws light back on the sides it turns away from the sun, which nothing in the
+// engine works out at that size: against the light they are charcoal, a tenth of the ground beside them, where photographs show a third to a half. So these sides are paler, and only these: lifted
+// all round, the stones are white crumbs as soon as the sun stands behind the camera. sun: 1 from 20000 lux on; under a grey sky the light comes from everywhere, and by the moon's two lux
+// the lifted sides would glow in the headlamps.
+float sun = saturate(dot(View.AtmosphereLightIlluminanceOnGroundPostTransmittance[0].rgb, 1.0 / 60000.0));
+float turned = saturate(0.20 - 1.6 * dot(Up, View.AtmosphereLightDirection[0].xyz)) * (1.0 - top) * sun;
+float3 rock = lerp(lerp(c, grey * float3(1.14, 0.98, 0.84), 0.15), float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * top) * float3(0.89, 0.70, 0.39) * (1.0 + 0.9 * Chance);
+// The strip they lie on is dustier since 0.97: at the crusher's tones alone the stones were dark pellets on it, a sixth of its light where photographs show a third to a half.
+float3 stone = lerp(c, float3(0.195, 0.128, 0.066) * (0.62 + 4.0 * grey), 0.14 + 0.16 * top * top) * lerp(1.50, 5.0, turned);
+c = lerp(rock, stone, Painted) * Tint;
 Roughness = lerp(0.95, 0.45, Wetness);
 return c * lerp(1.0, 0.55, Wetness);"""
 
 
-def stone_material():
-    m = ue.new_material("Road", "M_RoadStone")
+def stone_material(name="M_RoadStone", painted=1.0):
+    m = ue.new_material("Road", name)
     node = scene.node
     uv = node(m, unreal.MaterialExpressionTextureCoordinate, -1200, 0)
     skin = node(m, unreal.MaterialExpressionTextureSample, -900, 0, texture=picture("T_Road_Rock_Color", "opaque"), sampler_type=ue.KIND["opaque"][2])
@@ -188,7 +197,7 @@ def stone_material():
     for sample in (skin, bump):
         mel.connect_material_expressions(uv, "", sample, "UVs")
     look = ue.custom(m, STONE_HLSL, {"Skin": (skin, "RGB"), "Vertex": scene.linear_vertex_colour(m, -900, -300), "Chance": node(m, unreal.MaterialExpressionPerInstanceRandom, -900, -150),
-                                     "Tint": ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, 550), "Wetness": ue.weather(m, "Wetness", -900, 700),
+                                     "Tint": ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, 550), "Painted": ue.scalar(m, "Painted", painted, -900, 625), "Wetness": ue.weather(m, "Wetness", -900, 700),
                                      "Up": node(m, unreal.MaterialExpressionVertexNormalWS, -900, 850)}, {"Roughness": 1}, description="Stone")
     return ue.finish(m, usages=("nanite", "instances"), base=(look, "return"), normal=(bump, "RGB"), roughness=(look, "Roughness"), specular=0.05)
 
@@ -225,11 +234,11 @@ def decks(path):
 
 
 def materials():
-    """All of the package's materials: {(mesh prefix, path): instance, "stone": material}."""
+    """All of the package's materials: {(mesh prefix, path): instance, "stone": material, "rock": material}."""
     maps = textures()
     road, shoulder, paint = road_material(maps), shoulder_material(maps), paint_material(maps)
     pad(maps)
-    made = {"stone": stone_material()}
+    made = {"stone": stone_material(), "rock": stone_material("M_RoadRock", 0.0)}
     ends = [whole(path) or 1.0e6 for path in PATHS]                                       # physics/Race/RoadWater.cs keeps the same four numbers
     for seed, path in enumerate(PATHS):
         d, long, length = decks(path), span(path), whole(path) or 1.0e6
@@ -289,7 +298,7 @@ def pad(maps):
         log(f"road: skid pad at {at.x / 100.0:.0f}, {at.y / 100.0:.0f}")
 
 
-def stones(material):
+def stones(made):
     table = os.path.join(FOLDER, "placements.json")
     if not os.path.exists(table):
         log("road: no placements.json (run world/road_place.py)")
@@ -302,7 +311,7 @@ def stones(material):
             continue
         mesh = next(iter(ue.meshes("Road", os.path.join(FOLDER, entry["file"]), preserve="area", fallback=0.05).values()))
         # The patches lie a little deeper than they were made: only their upper stones stand out of the strip's own.
-        ue.instances(f"RoadStones-{name}", mesh, ue.transforms(rows, sink=0.014 if name.startswith("gravel") else 0.0), default=material, cull=entry["cull"], shadows=entry["shadow"], folder="World/Road")
+        ue.instances(f"RoadStones-{name}", mesh, ue.transforms(rows, sink=0.014 if name.startswith("gravel") else 0.0), default=made["rock" if name.startswith("rock") else "stone"], cull=entry["cull"], shadows=entry["shadow"], folder="World/Road")
         total += len(rows)
     log(f"road: {total} gravel patches, stones and rocks")
 
@@ -311,4 +320,4 @@ def dress():
     made = materials()
     edges(made)
     strips(made)
-    stones(made["stone"])
+    stones(made)

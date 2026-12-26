@@ -109,6 +109,8 @@ public:
 
 	/** Bent at all (the crash meshes are on screen). */
 	bool Bent() const { return bBent; }
+	/** It has run into something narrow (a trunk, a corner, a post), which draws more of a car with it than its own width. */
+	bool Drawn() const { return Blows.ContainsByPredicate([](const FGlpBlow& Blow) { return Blow.bCrash && (Blow.Struck == EGlpStruck::Trunk || Blow.Struck == EGlpStruck::Corner || Blow.Struck == EGlpStruck::Post); }); }
 	/** The body's box in the car's frame, cm. */
 	FBox3f Body() const { return Box; }
 	/** How the field moves a point of the car: for the lamps' cards. */

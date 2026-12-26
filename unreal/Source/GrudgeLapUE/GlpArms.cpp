@@ -16,10 +16,10 @@ namespace
 	// one o'clock, as until 0.94, it drew its sleeve across the dials and the road's foot.
 	constexpr float MostOver = 46.f * Degree;
 	constexpr float MostDown = 72.f * Degree;
-	// Once so much of the rim has slipped through it the turn is a long one: it lets go and takes hold on the other side of its place, to go with the rim once more, the one from the top well below
-	// it, the one from below only a little above it, or it would come under the other, which is at the top just then. Letting go at the limit itself, a hand was off and on again twice in every bend.
+	// Once so much of the rim has slipped through it the turn is a long one: it lets go and takes hold on the other side of its place, to go with the rim once more, but only some twenty degrees
+	// beyond it either way: farther up, the one from below would come under the other, which is at the top just then. Letting go at the limit itself, a hand was off and on again twice in every bend.
 	constexpr float MostSlip = 45.f * Degree;
-	constexpr float NewHoldBelow = 40.f * Degree;
+	constexpr float NewHoldBelow = 20.f * Degree;
 	constexpr float NewHoldAbove = 18.f * Degree;
 	constexpr float RegripSeconds = 0.26f;
 	// With the wheel this near the middle a hand goes back to its place: along the rim, that many radians a second, or, from a hold it took in a long turn, by letting go.

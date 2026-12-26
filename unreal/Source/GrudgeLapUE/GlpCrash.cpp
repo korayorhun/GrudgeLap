@@ -43,6 +43,7 @@ namespace
 	constexpr int32 SplinterCount = 160;          // of the two together, a fence's
 	constexpr double LowPlant = 22.0;             // cm: shorter than the car's floor is high, nothing needs to be done about it
 	constexpr float TreeTall = 280.f;             // and this one is a tree
+	constexpr float YoungTall = 620.f;            // but a young one, which a photographer has cleared away with the bushes
 	// Soot is black: what a petrol fire's smoke sends back of the light on it, against the white smoke the sheets are lit as.
 	const FLinearColor Soot(0.35f, 0.33f, 0.31f);
 	// The wind the wheels' dust drifts in (AGlpGame::ThrowPuffs), as a speed smoke has taken on: cm/s.
@@ -267,7 +268,7 @@ void FGlpCrash::LoadSheets()
 	Light->SetLightColor(FLinearColor(1.f, 0.33f, 0.02f));      // glowing soot, 2000 K: with a tenth of blue in it a blue bonnet stood lilac before the driver
 	Light->SetAttenuationRadius(2600.f);
 	Light->SetSourceRadius(35.f);
-	Light->SetSpecularScale(0.08f);      // a clear coat would show the lamp's round disc, not a flame
+	Light->SetSpecularScale(0.f);        // even at a twelfth a clear coat showed the lamp's round disc, not a flame: beige blots on a dark bonnet at night
 	Light->SetCastShadows(true);
 	Light->SetVisibility(false);
 	Light->SetUsingAbsoluteLocation(true);
@@ -557,13 +558,21 @@ void FGlpCrash::ClearView()
 		const double Low = Floor(Car.GetLocation()) + 32.0;      // grass before the tyres is as it should be
 		Sights.Add({ { From, FVector2D(Ahead), FVector2D(Back) }, Low, FMath::Max(FMath::PointDistToSegment(FVector(From, 0.0), FVector(FVector2D(Ahead), 0.0), FVector(FVector2D(Back), 0.0)), 1.0) });
 	}
-	int32 Count = 0;
+	int32 Count = 0, Bared = 0;
 	for (FPlant& Plant : Plants)
 	{
-		if (Plant.bPressed || Plant.Index < 0 || Plant.bHolds || Plant.Top > TreeTall || Plant.Spread < 12.f)
+		// Every trunk that would hold a car stays, and a young tree goes like a bush. Of the tall ones only a conifer whose boughs reach down to the ground hides a car: its needles, a row of their own
+		// (leaf_wood.py), go, the struck one's too, whose boughs hung through the windscreen. What the picture then shows of it are dead lower boughs, as most pines in a wood have them. (Broadleaved trees
+		// keep their leaves: few hang so low, and bare in summer they are seen to be.)
+		UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
+		const UStaticMesh* Mesh = Rows ? Rows->GetStaticMesh().Get() : nullptr;
+		const bool bTall = Plant.Top > YoungTall, bMet = Plant.Top > TreeTall && Met(Plant);
+		if (!Mesh || Plant.bPressed || Plant.Index < 0 || Plant.bHolds || Plant.Spread < 12.f || (bMet && !bTall) || (bTall && !(Mesh->GetName().StartsWith(TEXT("conifer_")) && Mesh->GetName().EndsWith(TEXT("_leaf")))))
 		{
 			continue;
 		}
+		const bool bLow = !bTall || (Mesh->GetBounds().Origin.Z - Mesh->GetBounds().BoxExtent.Z) * Plant.Rest.GetScale3D().Z < 80.0;
+		bool bBefore = bMet && bLow;
 		const FVector2D Foot(Plant.Foot);
 		double Free = UE_BIG_NUMBER;      // how tall it may be, cm
 		for (const FSight& Sight : Sights)
@@ -577,15 +586,15 @@ void FGlpCrash::ClearView()
 				Turns[i] = (B - A) ^ (Foot - A);
 			}
 			const bool bWithin = (Turns[0] > 0.0) == (Turns[1] > 0.0) && (Turns[1] > 0.0) == (Turns[2] > 0.0);
-			if (bWithin || Off < 0.8 * Plant.Spread)
+			if (bWithin || Off < (bTall ? 0.6 : 0.8) * Plant.Spread)
 			{
+				bBefore |= bLow;      // behind the car too: its boughs reach over the nose
 				// The line of sight comes down towards the car: over a patch it is lowest at the far edge.
 				const double Out = FVector2D::Distance(From, Foot) + (Plant.bPatch ? 0.7 * Plant.Spread : 0.0);
 				Free = FMath::Min(Free, FMath::Lerp(Eye.Z, Sight.Low, FMath::Min(Out / Sight.Far, 1.0)) - Plant.Foot.Z);
 			}
 		}
-		UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
-		if (!Rows || 0.95 * Plant.Top < Free)
+		if (bTall ? !bBefore : 0.95 * Plant.Top < Free)
 		{
 			continue;
 		}
@@ -595,13 +604,13 @@ void FGlpCrash::ClearView()
 		Plant.bPressed = !Plant.bPatch;
 		Plant.bChanged = true;
 		Rows->UpdateInstanceTransform(Plant.Index, Placed, false, false, true);
-		Count++;
+		(Plant.Top > TreeTall ? Bared : Count)++;
 	}
 	FRecord Then;
 	At(SeesFrom - 0.1, Then);
 	const FVector Looks = Eye - GlpSpace::SimToUnreal(Then.Position), Went = GlpSpace::SimToUnreal(Then.Velocity, 1.0);
-	UE_LOG(LogGlpCrash, Log, TEXT("the replay is seen from %.1f m, %.0f degrees off the way it went, %.1f m over the ground; %d of %d plants are out of its way"), Looks.Size2D() * 0.01,
-		FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Looks.GetSafeNormal2D() | Went.GetSafeNormal2D(), -1.0, 1.0))), (Eye.Z - Floor(Eye)) * 0.01, Count, Plants.Num());
+	UE_LOG(LogGlpCrash, Log, TEXT("the replay is seen from %.1f m, %.0f degrees off the way it went, %.1f m over the ground; %d of %d plants are out of its way, and %d trees or their leaves"), Looks.Size2D() * 0.01,
+		FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Looks.GetSafeNormal2D() | Went.GetSafeNormal2D(), -1.0, 1.0))), (Eye.Z - Floor(Eye)) * 0.01, Count, Plants.Num(), Bared);
 }
 
 /** How much of what stands at a place the plants keep from an eye: 0 nothing, more for a tree's branches, much for a trunk. A bush costs next to nothing, it is taken away (ClearView); a stump stays. */
@@ -634,7 +643,7 @@ double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen, const TArray<F
 		}
 		const FVector2D To = FVector2D(Plant.Foot) - From;
 		const double Share = (To | Way) / Long;
-		const bool bTree = Plant.Top > TreeTall, bPost = Plant.Spread < 12.f;
+		const bool bTree = Plant.Top > (Plant.bHolds ? TreeTall : YoungTall), bPost = Plant.Spread < 12.f;      // a young one costs what a bush costs
 		if (To.Size() < 0.6 * Plant.Wide + 40.0 && Plant.Foot.Z + 0.8 * Plant.Tall > Eye.Z - 50.0)
 		{
 			Sum += bTree || bPost || Plant.bHolds ? 5.0 : 0.2;      // in the bush itself
@@ -2830,7 +2839,19 @@ void FGlpCrash::PushWheels(const FGlpDamage& Bent, FGlpCarView* Car, int32 Lost)
 	for (int32 i = 0; Car && i < 4; i++)
 	{
 		const FVector Hub = Car->WheelHome(i);
-		const FVector3f Push = Bent.Bent() ? Bent.Shift(FVector3f(Hub)) : FVector3f::ZeroVector;
+		FVector3f Push = Bent.Bent() ? Bent.Shift(FVector3f(Hub)) : FVector3f::ZeroVector;
+		double Turned = 0.0, Swings = 0.0;
+		if (i < 2 && Bent.Bent() && Bent.Drawn())
+		{
+			// The arch before a front wheel is pressed against its tyre, and with the tyre go the arm and the track rod: it stands farther askew than its hub has gone back, and splayed, turned about its
+			// rear edge. (About its middle that edge went in through the wall behind it, which then stood before the rim.)
+			Swings = 24.0;
+			if (const FVector3f Arch = Bent.Shift(FVector3f(Hub) - FVector3f(0.f, 32.f, 0.f)); Arch.Y > 2.f && 0.6f * Arch.Y > Push.Y)
+			{
+				Push.Y = 0.6f * Arch.Y;
+				Turned = FMath::Min(0.4 * Arch.Y, 5.0);
+			}
+		}
 		if (i == Lost)
 		{
 			continue;
@@ -2841,8 +2862,9 @@ void FGlpCrash::PushWheels(const FGlpDamage& Bent, FGlpCarView* Car, int32 Lost)
 			continue;
 		}
 		const double Side = Hub.X > 0.0 ? 1.0 : -1.0, Hard = FMath::Min(Push.Size(), 24.f);
-		const FQuat Askew = FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Side * (i == 0 ? 1.25 : 0.8) * Hard)) * FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-Side * 0.42 * Hard));
-		Car->PushWheel(i, FVector(FMath::Clamp(Push.X * 0.6f, -7.f, 7.f), FMath::Clamp(Push.Y * 1.1f, -21.f, 21.f), 0.0), Askew);
+		const double Toe = FMath::DegreesToRadians((i == 0 ? 1.25 : 0.8) * Hard + Turned);
+		const FQuat Askew = FQuat(FVector::ZAxisVector, Side * Toe) * FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-Side * 0.42 * Hard));
+		Car->PushWheel(i, FVector(FMath::Clamp(Push.X * 0.6f, -7.f, 7.f) + Side * Swings * FMath::Sin(Toe), FMath::Clamp(Push.Y * 1.1f, -21.f, 21.f), 0.0), Askew);
 	}
 }
 

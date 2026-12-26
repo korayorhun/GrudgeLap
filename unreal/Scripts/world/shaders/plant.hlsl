@@ -6,8 +6,9 @@
 // (how much darker a crown is where the shadows between its twigs are too fine for the shadow maps: its hollows more, its outer leaves less), Distance (cm from the eye), LeafLight (GlpLook.h: how much of a
 // midday sun's way through the leaves the hour's light finds; under a low sun and a grey sky the leaves stand in each other's way, which no shadow map this fine shows),
 // Deep (grass, weeds, flowers: how much of the shade between the blades is drawn here, from the openness in Vertex.w),
-// Lift (trees that the traced light sees: this share of the stored shade is left to it, or it is counted twice and a crown against the sun is a black hole), Even, Stand, StandRow (the grasses: how far a distant blade takes its stand's hue, and where in the palette that lies).
-// Outputs: base colour; Through (light sent through), Roughness, Occlusion.
+// Lift (trees that the traced light sees: this share of the stored shade is left to it, or it is counted twice and a crown against the sun is a black hole), Even, Stand, StandRow (the grasses: how far a distant blade takes its stand's hue, and where in the palette that lies),
+// Side (1 on a leaf's upper face, -1 on its lower one), Under (broad leaves with a waxed upper face: how much lighter the dull lower one is), Gloss (specular), Leaf (across and along the blade).
+// Outputs: base colour; Through (light sent through), Roughness, Occlusion, Shine (specular).
 float2 m = Position.xy * 0.01;
 float2 plan = (m + 1100.5) / 2201.0;
 float inside = step(max(abs(m.x), abs(m.y)), 1095.0);
@@ -46,6 +47,14 @@ if (Even > 0.0 && metres > 60.0)
     const float3 LIGHT = float3(0.2126, 0.7152, 0.0722);
     tone = lerp(tone, stand * dot(tone, LIGHT) / max(dot(stand, LIGHT), 0.001), away);
 }
+// A crash replay's lens and a car in the bushes stand among the leaves: there a broad leaf has a pale midrib and veins that leave it, or it is a piece of cut paper.
+if (Under > 0.0 && Vertex.z > 0.4 && metres < 12.0)
+{
+    float aside = abs(Leaf.x * 2.0 - 1.0);
+    float vein = frac(7.0 * Leaf.y - 2.0 * aside);
+    float drawn = 0.60 * (1.0 - smoothstep(0.03, 0.11, aside)) + 0.14 * (1.0 - smoothstep(0.05, 0.22, abs(vein - 0.5))) * (1.0 - aside);
+    tone = lerp(tone, dot(tone, float3(0.2126, 0.7152, 0.0722)) * float3(1.95, 1.85, 1.10), drawn * (1.0 - smoothstep(5.0, 12.0, metres)));
+}
 float open = lerp(Vertex.w, 1.0, Lift);
 // No shadow map draws the shade between the blades, from some metres off: without this the meadow under the high sun has nine tenths of the light of the rock behind it, where photographs show six or
 // seven, and nearer by it lies there as pale felt. A path tracer gives this very grass half to two thirds of what its leaves alone would send back, the tips nearly all of it, the feet a quarter.
@@ -67,5 +76,15 @@ tone *= 1.0 - Afar * smoothstep(35.0, 190.0, Distance * 0.01) * lerp(1.7, 0.5, o
 // A leaf sends about as much light through as back; the engine's two-sided model gives 0.45 of that at the usual angles, so it is asked for twice as much.
 // Sheer: the small hairy leaves of sagebrush scatter far more of it on than one leaf of their thickness would.
 Through = tone * float3(1.05, 1.06, lerp(0.55, 0.90, saturate(Sheer - 1.0))) * 2.1 * Vertex.z * Sheer * LeafLight;
-Roughness = lerp(lerp(0.72, 0.52, Vertex.z), 0.34, Wetness * 0.7);
+// Of a crown in the sun one sees dark leaves, white glints on some of them and here and there the pale lower face of one the wind has turned: that, and not one middle green, is its texture.
+// Beyond some sixty metres a leaf is finer than a pixel, and of a hundred the simplified mesh keeps a few, blown up to plates: one that mirrors the sun or shows its pale face is a white speck. There
+// every leaf gets what the crown's leaves have in common: half of the pale face, and a dull shine.
+float afield = Under > 0.0 ? smoothstep(60.0, 200.0, metres) : 0.0;
+float below = lerp(step(Side, 0.0), 0.45, afield) * Under;
+tone = lerp(tone, dot(tone, float3(0.2126, 0.7152, 0.0722)) * float3(1.00, 1.02, 0.86), 0.5 * saturate(below)) * (1.0 + below);
+float waxed = Under > 0.0 ? (Side > 0.0 ? 0.42 : 0.62) : 0.52;
+Roughness = lerp(lerp(0.72, waxed, Vertex.z), 0.34, Wetness * 0.7);
+Shine = Under > 0.0 ? lerp(min(Gloss, 0.2), Gloss * (Side > 0.0 ? 1.0 : 0.4), Vertex.z) : Gloss;
+Shine *= lerp(1.0, 0.3, afield);
+Roughness = lerp(Roughness, 0.66, afield * (1.0 - Wetness));
 return tone * (0.55 + 0.45 * LeafLight);

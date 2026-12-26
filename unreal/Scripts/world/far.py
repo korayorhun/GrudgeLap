@@ -30,33 +30,30 @@ float3 grey = max(float3(dot(Colour, LIGHT), dot(Near, LIGHT), dot(Wide, LIGHT))
 float fine = log2(grey.x / grey.y);
 float broad = log2(grey.y / grey.z);
 float crack = fine > 0.0 ? FINE_LIGHT * fine : fine;
-// The picture was taken from above: on a slope its blots are squeezed into level strokes, and no wood has those. A wood on a slope is upright: crowns 60 m high and a four-hundredth of the
-// distance wide, 25 m at ten kilometres. By the bearing alone: times the distance, the pattern ran along that too, and on slopes seen flat, on every side but due east, it was level strokes again.
-float2 stand = float2(atan2(Position.y, Position.x) * 400.0, Position.z * 0.01 / 60.0);
-float2 cell = floor(stand);
-float2 into = stand - cell;
-into = into * into * (3.0 - 2.0 * into);
-#define TREES(at) frac(sin(dot(at, float2(127.1, 311.7))) * 43758.5453)
-float trees = lerp(lerp(TREES(cell), TREES(cell + float2(1.0, 0.0)), into.x), lerp(TREES(cell + float2(0.0, 1.0)), TREES(cell + float2(1.0, 1.0)), into.x), into.y) - 0.5;
-float detail = UPRIGHT * day * trees * wood + lerp(FINE_ROCK * crack + BROAD_ROCK * (broad > 0.0 ? FINE_LIGHT * broad : broad), FINE_WOOD * crack - BROAD_WOOD * broad, wood);
+float detail = lerp(FINE_ROCK * crack + BROAD_ROCK * (broad > 0.0 ? FINE_LIGHT * broad : broad), FINE_WOOD * crack - BROAD_WOOD * broad, wood);
 // A cleft lies in its own shade at noon, and that shade is finer than the mesh: what sees little of the sky is darker.
 float cleft = pow(min(Vertex.r / 0.5, 1.3), lerp(CLEFT_ROCK, CLEFT_WOOD, wood));
+// Meadow, scree and rock between the trees are told from them by their light: they part a wooded slope into strips and single trees, as in photographs. By day alone, for the numbers of the other
+// hours were found with all of a green slope as dark as its trees.
+float tree = lerp(1.0, 1.0 - smoothstep(TREE_DARK, TREE_LIGHT, grey.x), day);
 // Nothing of this for the snow and for the flats below, which keep their colour.
 float high = smoothstep(30.0, 140.0, Position.z * 0.01);
 float slope = high * (1.0 - snow);
 // The satellite's red of a wood is the dry ground between the trees; the trees seen from the side have less of it.
-float3 seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(float3(ROCK, ROCK, ROCK), lerp(WOOD_HILLS, WOOD, dense) * float3(WOOD_RED, 1.0, 1.0), wood);
+float3 seen = exp2(clamp(detail, -2.2, 0.9)) * cleft * lerp(float3(ROCK, ROCK, ROCK), lerp(lerp(MEADOW_HILLS, MEADOW, dense) * float3(0.92, 1.0, 1.0), lerp(WOOD_HILLS * float3(0.92, 1.0, 1.0), WOOD * float3(WOOD_RED, 1.0, 1.0), dense), tree), wood);
 Occlusion = Vertex.r;
 Roughness = lerp(lerp(0.92, 0.62, snow), 0.55, wet * 0.6);
-// A wood keeps light between its trees; its crowns have no sheen.
-Specular = lerp(0.30, 0.12, max(Vertex.g, wood * slope));
+// A wood keeps light between its trees; its crowns have no sheen. Nor has anything on the hills across the valley: they stand before the noon sun and are seen flat, and there even this little
+// gave back twice the light of their own colour, white and as rough as the crowns' roof: the wooded mountain at the road's end was grey, crumpled hide.
+float crowns = max(Vertex.g, wood * slope);
+Specular = lerp(0.30, 0.12, crowns) * lerp(1.0, dense * (1.0 - crowns), day);
 return Colour * lerp(float3(1.0, 1.0, 1.0), seen, slope) * lerp(1.0, HAZE, high) * lerp(1.0, 0.66, wet);"""
 # How strongly, worked out on the processor against photographs from the valley (Grand Teton at the same size in both): the rock's contrast over one, two, four and eight pixels, its darkest
 # fiftieth, the woods' colour. A pair: at the other hours, on the clear day. By day dress.py's thin air lets so much more contrast through that the rock's broad folds and clefts, raised as they
 # must be at dusk, would make crumpled foil of it. HAZE: at the other hours the fog stands for the air (GlpLook.h), and what the thin air no longer takes from the range is taken here.
 # (0.96) Raised to 1.9 and 3.0 on the clear day, the fine detail was one size of fleck everywhere, at every distance: crumpled foil. The folds carry the form again.
-RANGE_DETAIL = {"GREEN": 5.0, "GREEN_HILLS": 2.0, "FINE_ROCK": (1.9, 0.8), "BROAD_ROCK": (1.0, 0.6), "FINE_WOOD": (2.2, 1.3), "BROAD_WOOD": (0.3, 0.0), "FINE_LIGHT": (0.7, 0.8), "CLEFT_ROCK": (1.2, 1.0),
-                "CLEFT_WOOD": 0.25, "UPRIGHT": 0.7, "ROCK": 0.88, "WOOD": (0.45, 0.28), "WOOD_HILLS": 0.55, "WOOD_RED": (1.0, 0.75), "HAZE": (0.92, 1.0)}
+RANGE_DETAIL = {"GREEN": 5.0, "GREEN_HILLS": 2.0, "FINE_ROCK": (1.9, 0.8), "BROAD_ROCK": (1.0, 0.6), "FINE_WOOD": (2.2, 1.5), "BROAD_WOOD": (0.3, 0.0), "FINE_LIGHT": (0.7, 0.8), "CLEFT_ROCK": (1.2, 1.0),
+                "CLEFT_WOOD": 0.25, "ROCK": 0.88, "WOOD": (0.45, 0.30), "WOOD_HILLS": 0.80, "WOOD_RED": (1.0, 0.75), "MEADOW": 0.45, "MEADOW_HILLS": 0.55, "TREE_DARK": 0.040, "TREE_LIGHT": 0.085, "HAZE": (0.92, 1.0)}
 RANGE_LEVELS = {"Near": 2, "Wide": 5}      # levels of detail above the card's own choice
 
 

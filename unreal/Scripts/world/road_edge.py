@@ -147,18 +147,20 @@ def rilled(made, q, ground, seed):
     up = (fall[:, 1] > 0.0).mean() > 0.5
     way = even(3.7, 1.2, y) if up else even(0.25, 1.9, y)
     foot = even(0.22, 0.75, y) if up else even(4.0, 3.0, y)
-    wander = 0.16 * waves(seed + 2, x / 1.1, y / 0.8) + 0.05 * waves(seed + 3, x / 0.40, y / 0.35)
+    wander = 0.42 * waves(seed + 2, x / 1.3, y / 0.9) + 0.09 * waves(seed + 3, x / 0.45, y / 0.40)
     cut = np.zeros_like(x)
-    for number, (spacing, depth) in enumerate(((0.47, 1.0), (0.23, 0.45))):
+    # Few of them, winding, at uneven distances, and none at all on half of the slope: two sets every 47 and 23 cm, straight from top to bottom, were combed fur (0.96).
+    for number, (spacing, depth) in enumerate(((1.45, 1.0), (0.62, 0.55))):
         # Each line where this noise crosses zero is a rill; the noise over its own slope is the way to that line in metres.
-        line = waves(seed + 10 + number, (x + wander) / spacing, y / 4.5)
+        line = waves(seed + 10 + number, (x + wander) / spacing, y / 1.7)
         aside = np.abs(line) / np.maximum(np.abs(np.gradient(line, s, axis=0)), 0.45 / spacing)
         half = (0.080 + 0.105 * way) * (1.0 if number == 0 else 0.7)
-        cut = np.maximum(cut, depth * (1.0 - even(0.012, half, aside)) * np.clip(0.62 + 0.55 * waves(seed + 20 + number, x / 1.7, y / 3.0), 0.28, 1.0))
+        cut = np.maximum(cut, depth * (1.0 - even(0.012, half, aside)) * np.clip(0.20 + 1.15 * waves(seed + 20 + number, x / 2.6, y / 2.4), 0.0, 1.0))
     cut *= (0.35 + 0.65 * way) * foot * even(0.08, 0.50, y)
     fan = even(0.10, 0.45, y) * even(1.10, 0.55, y) if up else even(2.5, 3.1, y) * even(4.1, 3.5, y)
-    clods = 0.032 * waves(seed + 6, x / 0.19, y / 0.30) * even(-0.3, 0.6, waves(seed + 9, x / 1.4, y / 1.0)) + 0.030 * waves(seed + 7, x / 0.8, y / 0.7)
-    raised = 0.085 * even(0.20, 1.6, y) + 0.035 * fan * even(-0.2, 0.7, waves(seed + 8, x / 0.7, y / 3.0)) + clods * even(0.12, 0.6, y) - 0.135 * cut          # deeper and narrower, their walls stood at 70 degrees, as no loose gravel does
+    # Loose earth is lumps on lumps, as broad as they are long: single clods where a patch of the slope has slipped, and swells of an arm's length.
+    clods = 0.046 * np.maximum(waves(seed + 6, x / 0.24, y / 0.24) + 0.5 * waves(seed + 5, x / 0.13, y / 0.13), -0.25) * even(-0.5, 0.5, waves(seed + 9, x / 1.4, y / 1.2)) + 0.045 * waves(seed + 7, x / 0.75, y / 0.75) + 0.050 * waves(seed + 4, x / 2.1, y / 1.7)
+    raised = 0.085 * even(0.20, 1.6, y) + 0.035 * fan * even(-0.2, 0.7, waves(seed + 8, x / 0.7, y / 3.0)) + clods * even(0.12, 0.6, y) - 0.095 * cut          # deeper and narrower, their walls stood at 70 degrees, as no loose gravel does
     p[..., 1] += w * raised
     # Above the terrain as far as the slope reaches, and at its end under it. On the flat the terrain's lip covers the strip's outer edge; it comes out from under it as the bend steepens.
     p[..., 1] += np.where(y > 0.05, np.maximum(facets + 0.010 - p[..., 1], 0.0) * even(0.1, 0.5, w), 0.0)

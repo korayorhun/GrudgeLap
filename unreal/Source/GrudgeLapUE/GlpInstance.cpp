@@ -17,6 +17,7 @@
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include "Windows/WindowsHWrapper.h"
+#include <ShlObj.h>
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
 
@@ -228,6 +229,25 @@ const FString& GlpInstance::DataDir()
 		return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("GrudgeLap")));
 	}();
 	return Directory;
+}
+
+FString GlpInstance::PicturesDir()
+{
+#if PLATFORM_WINDOWS
+	FString Named;   // a run with a data folder of its own keeps its pictures there too
+	if (Packaged() && !FParse::Value(FCommandLine::Get(), TEXT("GlpData="), Named, false))
+	{
+		PWSTR Path = nullptr;
+		const bool bFound = SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &Path));
+		const FString Pictures = bFound ? FString(Path) : FString();
+		::CoTaskMemFree(Path);
+		if (!Pictures.IsEmpty())
+		{
+			return FPaths::Combine(Pictures, TEXT("GrudgeLap"));
+		}
+	}
+#endif
+	return FPaths::Combine(DataDir(), TEXT("Pictures"));
 }
 
 void GlpInstance::Tidy()

@@ -129,7 +129,7 @@ GPU ran flat out and its driver timed out. Runs with `-RenderOffScreen` (the scr
 For automated checks, `-GlpAudioDump=<file.wav>` records the sound mix and `-GlpMute` keeps the speakers silent;
 `-GlpHold` keeps the simulation from stepping (with `-GlpTitleShots` the shots' clock runs anyway), so two shots differ by
 what the renderer moves alone (the wind, the clouds, the rain). `-GlpLight=day|sunrise|dusk|night|random` fixes the hour
-(and its first photographed sky; `-GlpSky=<n>` picks another: the clear day has four, sunrise and dusk two each)
+(and its first photographed sky; `-GlpSky=<n>` picks another: the clear day has four, sunrise and dusk two each), `-GlpBirds=<n>` seats other birds (an automated run has the same ones every time)
 and `-GlpWeather=0..3` the weather; `-GlpCamera=x,y,z,tx,ty,tz[,fov]` (simulation metres, a vertical field of view) and
 `-GlpOrbit=yaw,pitch,distance` (on the car: 0 from behind, 90 from its right) hold the camera as the Godot version's
 `--camera=` and `--orbit=` do, so the two versions can be shot alike; `-GlpNoMegaLights` keeps the night's lamps on the
@@ -231,7 +231,7 @@ hour's numbers are one table, `GlpLookFor` in `Source/GrudgeLapUE/GlpLook.h`, ap
     ray-tracing scene's coarser stand-in of the car's own nose, every shadow ray was blocked and the road went dark 7 m
     out), and the tail lamps' red on the road behind (3 cd, 12 braking); each drone one beam between its lamps, without
     shadows, as in Godot; the train's lamp (the plain level's coaches have lit windows too, `M_TrainWindow`); the seven farms' sodium yard
-    lamps on the export's poles (`GLP.YardLamp`, 750 cd straight down);
+    lamps on the export's poles, in the photographed country on yard poles and barn gables (`GLP.YardLamp`, 750 cd straight down);
   - every lit lamp shows its glow (`M_LampGlow`, the Godot version's `lamp_glow.gdshader` in real units): a card turned to
     the camera carrying the lamp's luminance, never under a pixel and a half wide, seen from each side as its pattern
     sends the light, held under the half floats' range; the brake lamps' lenses glow at a tail lamp's level while lit and

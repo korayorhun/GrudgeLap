@@ -241,6 +241,17 @@ def outside(key, doc, blob, folder="outside"):
 
 def join(key):
     doc, blob = load(os.path.join(MODELS, f"{key}.glb"))
+    if not os.path.exists(os.path.join(CARS, "parts", f"{key}.glb")):
+        # A car that only drives in the traffic (the saloon) keeps its model's own cabin: it gets the outside's parts alone, and its driver from cars_prepare.py.
+        outside(key, doc, blob)
+        outside(key, doc, blob, "wipers")
+        settle_wheels(key, doc)
+        prune(doc)
+        os.makedirs(CARS, exist_ok=True)
+        save(os.path.join(CARS, f"{key}.glb"), doc, compact(doc, blob))
+        json.dump({}, open(os.path.join(CARS, f"{key}.json"), "w", encoding="utf-8"), indent=1)
+        print(f"{key}: no cabin of its own in parts; the model's stays")
+        return
     said = json.load(open(os.path.join(CARS, "parts", f"{key}.json"), encoding="utf-8"))
     new, new_blob = load(os.path.join(CARS, "parts", f"{key}.glb"))
     tops = [i for scene in new["scenes"] for i in scene["nodes"]]

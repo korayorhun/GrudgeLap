@@ -59,6 +59,7 @@ car.material("C_ClothSide", "cloth_b", (0.150, 0.156, 0.165))
 car.material("C_Insert", "cloth_b", (0.260, 0.258, 0.245))
 car.material("C_Thread", "thread", (0.16, 0.165, 0.175))
 car.material("C_Lining", "lining_cloth", (0.500, 0.495, 0.475))
+car.material("C_Visor", "vinyl", (0.430, 0.425, 0.405), rough=0.96, specular=0.32)
 car.material("C_Carpet", "carpet", (0.050, 0.051, 0.054))
 car.material("C_Boot", "leather_fine", 0.034, rough=1.05)
 car.material("C_RedPrint", "plain", (0.50, 0.035, 0.020), rough=0.6)
@@ -560,10 +561,10 @@ def roof():
         r = loft(rows, [0, 0.008, 0.030, 0.006, 0], 0.012, (0, -0.3, 0.3)).lifted(wave(0.0005, 0.2, 63))
         car.add("Cabin_Roof", panel(r, r.whole(0.001, 0.003), (), 0.0015, 0.004, 0.016, mat="C_Lining"))
         car.add("Cabin_Roof", seal(np.array([q[4] for q in rows]), (-s_ * 0.55, 0, -0.8), 0.0060, 0.008))
-        f = frame((XC + s_ * 0.300, -0.050, 0.7080), (0, -0.20, -0.98), (0, 1, 0))
-        car.add("Cabin_Roof", visor(0.360, 0.150, 0.016, 0.026, 0.0014, "C_Lining").at(f))
         b = loft([[(XC + s_ * q, y, z) for q, y in ((0.668 - k, -0.470), (0.640 - k, -0.480), (0.640 - k, -0.560), (0.668 - k, -0.590))] for z, k in ((-0.33, 0.0), (0.0, 0.0), (0.24, 0.006), (0.45, 0.060), (0.68, 0.135))], [0, 0.014, 0.014, 0], 0.02, (0, -0.3, 0.2)).lifted(wave(0.0006, 0.2, 64))
         car.add("Cabin_Roof", facing(b.sheet(0.02, "C_LightFine"), (-s_, 0, 0)))
+    for s_ in (-1, 1):                                       # the visors, folded up
+        visor_under(car, "Cabin_Roof", XC + s_ * 0.105, XC + s_ * 0.440, -0.140, 0.008, 0.016, seed=35 + s_)
 
 
 def rear_mirror():

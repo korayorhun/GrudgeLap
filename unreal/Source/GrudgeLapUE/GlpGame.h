@@ -188,9 +188,13 @@ public:
 	bool UsesKmh() const { return bKmh; }
 	/** The HUD shows the frame rate under the clock (F6 or the menu; kept with the settings). */
 	bool ShowsFrameRate() const { return bFrameRate; }
+	/** For some seconds after F12, never within the picture itself. */
+	bool PictureTaken() const { const double Since = FPlatformTime::Seconds() - PictureAt; return Since > 0.3 && Since < 5.0; }
 	/** How many pictures the screen got for the last one the game drew (0.92): more than one where the card generates some. */
 	int32 PicturesShown() const { return FrameGen.Shown(); }
 	float DrivingSeconds() const { return DrivingTime; }
+	/** Seconds of this run in which the car was under way. */
+	float RolledSeconds() const { return RolledTime; }
 	float DashOffset() const { return Dash; }
 	bool Attract() const { return bAttract; }
 	const FGlpScores& HighScores() const { return Scores; }
@@ -245,6 +249,7 @@ private:
 	TSharedPtr<class FGlpCrash> Crash;
 	/** What stands beside the road and gives way (GlpRoadside.h). */
 	TSharedPtr<class FGlpRoadside> Roadside;
+	TSharedPtr<class FGlpBirds> Birds;
 	/** The fire's light on the camera's exposure, and what else a crash asks of the picture. After the crash has moved on. */
 	void SyncCrash(float DeltaSeconds, const FGlpShot& Shot);
 	bool bFireExposed = false;
@@ -488,12 +493,14 @@ private:
 	int32 Transmission = GLP_MANUAL_AUTO_CLUTCH;
 	bool bKmh = true;   // metric by default since 0.14 (the Godot version too); U toggles, the choice is kept
 	bool bFrameRate = false;   // the HUD's frame rate counter (0.81, the Godot version's F6); the choice is kept
+	double PictureAt = -100.0;
 	bool bHands = true;   // the driver's arms on the wheel, seen from the seat (0.92); the choice is kept, -GlpHands=0 and =1 set it for a run
 	bool bAttract = false;
 	bool bTraffic = true;
 	bool bSpeedRoute = false;
 	float Time = 0.f;
 	float DrivingTime = 0.f;
+	float RolledTime = 0.f;
 	float Dash = 0.f;
 	FVector GhostLast = FVector::ZeroVector;
 	bool bInsideShown = false;   // the player's car is drawn for the driver's seat (FGlpCarView::SetInside)
@@ -528,6 +535,7 @@ private:
 	float SunLux = -1.f;
 	float SunContact = 0.f;   // the level's contact shadows of the sun, centimetres (ApplyWeather)
 	TStrongObjectPtr<UMaterialInterface> CloudShadows;   // the level's light function on the sun: the clear day's cloud shadows (0.90)
+	int32 CloudsLaid = -1;   // the turn of the skies (SkyTurn) for which their pattern was last laid over the land (0.97)
 	float FogDensity = -1.f;
 	float FogFalloff = 0.2f;
 	FLinearColor FogColour = FLinearColor::White;

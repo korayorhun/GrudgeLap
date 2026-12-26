@@ -71,7 +71,7 @@ float3 bump = float3(0.0, 0.0, 0.0);
 float roughness = 0.95;
 float occlusion = 1.0;
 float high = 0.5;
-[branch] if (near > 0.002 && beside > 2.3)      // nearer to the asphalt the shoulder's soil (below) covers all of it
+[branch] if (near > 0.002 && beside > 2.0)      // nearer to the asphalt the shoulder's soil (below) covers all of it
 {
     float dry = 1.0 - smoothstep(0.30, 0.55, a.r + 0.5 * (fine.b - 0.5));
     float weights[5];
@@ -108,7 +108,7 @@ float high = 0.5;
     float3 tint = lerp(float3(1.0, 1.0, 1.0), far / max(dot(far, float3(0.33, 0.34, 0.33)), 0.01) * 0.98, lerp(0.10, 0.40, smoothstep(15.0, 140.0, metres)));
     float3 soil = c.rgb * patches * tint;
     // The finest of the shoulder's dust reaches further than its stones and warms the soil at the grasses' feet.
-    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(1.42, 0.86, 0.48) * patches, 0.60 * (1.0 - smoothstep(3.6, 5.9, beside + 1.2 * (fine.a - 0.5))));
+    soil = lerp(soil, dot(c.rgb, float3(0.33, 0.34, 0.33)) * float3(1.32, 0.92, 0.56) * patches, 0.45 * (1.0 - smoothstep(3.6, 5.9, beside + 1.2 * (fine.a - 0.5))));
     // Under standing grass and brush little light reaches the soil between the stems.
     float cover = afar.a * (1.0 - saturate(b.b)) * (1.0 - spill) * inside;
     soil *= lerp(1.0, 0.72, cover);
@@ -137,9 +137,12 @@ float3 up = normalize(Up);
     V.Noise = RoadNoise; V.NoiseSampler = RoadNoiseSampler;
     float3 b;
     float2 slope;
-    float q, o, h, edge;
-    V.Outside(m, dx, dy, beside, b, q, slope, o, h, edge);
-    float want = V.Even(5.0, 3.0, beside + 0.45 * edge);
+    float q, o, h;
+    float4 years, tones;
+    float3 turns;
+    V.Abroad(m, dx, dy, beside, years, tones, turns);
+    V.Outside(m, dx, dy, beside, years, tones, turns, b, q, slope, o, h);
+    float want = V.Even(5.0, 3.0, beside + 0.45 * tones.w + 0.9 * turns.z - 0.5);      // the meadow comes in where scatter.py lets it
     float k = V.Even(-0.2, 0.2, (want - 0.5) * 1.8 + 0.5 * (h - high));
     b = pow(max(b, 0.0001), 1.0 + 0.22 * Wetness) * lerp(1.0, 0.82, Wetness);
     colour = lerp(colour, b, k);

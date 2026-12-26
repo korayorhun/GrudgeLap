@@ -482,8 +482,8 @@ def glove(figure, posed, weights, s, sign):
             thread.append(lib.thread_along(on + side * beside + n * (height if width and abs(beside) < width / 2 else 0.0), n, pitch, pitch * 0.68, stitch, 5.0, seed=int(abs(points[0][2]) * 1e5) % 997, mat="C_DriverThread"))
 
     # The halves' seam: from the wrist round the thumb and every finger; the two edges stand up a little, the thread goes through them.
-    # Round the middle, ring and little finger nobody sees it: they lie behind the rim.
-    shown = (q[:, 0] > STRAP + 0.005) & (q[:, 1] > -0.012)
+    # Round every finger, though the last three lie behind the rim while the wheel is straight: in a bend their tips come over it, and without a seam they were three smooth balls.
+    shown = q[:, 0] > STRAP + 0.005
     for run in runs:
         run = np.array(run)
         for part in np.split(run, np.flatnonzero(np.diff(shown[run].astype(int))) + 1):

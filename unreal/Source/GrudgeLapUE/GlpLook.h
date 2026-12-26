@@ -123,6 +123,8 @@ struct FGlpLook
 	float LowestLight = 0.f;
 	/** Times the photographed sky's light on the land, not its picture (0.93): under a moon's film curve the shade of a car was a hole in the road. */
 	float SkyLightGain = 1.f;
+	/** The same by its red, green and blue, on top of what the photograph itself asks for (its dome's tag GLP.SkyFill, 0.97). */
+	FLinearColor SkyFill = FLinearColor::White;
 	FLinearColor Colour = FLinearColor::White;
 	/** Degrees across the light's disc (0.5357 the sun's, 12 a sun behind cloud). */
 	float SourceAngle = 0.5357f;
@@ -203,6 +205,10 @@ inline void GlpTryLook(FGlpLook& Look, const FString& Text)
 		if (Words.Num() == 4 && (Words[0] == TEXT("Colour") || Words[0] == TEXT("AirLight")))
 		{
 			(Words[0] == TEXT("Colour") ? Look.Colour : Look.AirLight) = FLinearColor(Value(1), Value(2), Value(3));
+		}
+		if (Words.Num() == 4 && Words[0] == TEXT("SkyFill"))
+		{
+			Look.SkyFill = FLinearColor(Value(1), Value(2), Value(3));
 		}
 	}
 }
@@ -339,7 +345,8 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.Colour = FLinearColor(0.70f, 0.80f, 1.f);
 			Look.SourceAngle = 0.52f;
 			Look.CloudOffset = -0.11f;   // Godot's 0.30
-			Look.Haze = 3.0e-5f;         // the moonlit air before the range, by the photograph's horizon (the dusk's note)
+			// The moonlit air before the range, by the photograph's horizon (the dusk's note). Half as much left the rock fourteen kilometres off blacker and harsher than by day (0.97).
+			Look.Haze = 6.0e-5f;
 		}
 		Look.EvOffset = -14.f;   // EV100 0: middle grey at 0.125 cd/m2
 		// The moonlit Rayleigh sky read two stops over the Godot version's night photo at full strength, and its aerial

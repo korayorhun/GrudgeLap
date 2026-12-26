@@ -302,11 +302,12 @@ def chain(m, points, link=0.036, r=0.0035):
         tube(m, RUST, ring, r, 5, (0.62, 0.54, 0.49), up=np.cross(t, side), caps=False, tag="chain")
 
 
-def gate_steel(name="gate_steel", seed=1022):
-    """A tubular farm gate, its green paint chalked and scraped, bent where something has leant on it."""
+def gate_steel(name="gate_steel", seed=1022, fallen=False):
+    """A tubular farm gate, its green paint chalked and scraped, bent where something has leant on it. fallen: off its upper hinge, the far end on the ground, and nobody has shut it since."""
     rng = np.random.default_rng(seed)
     m = Mesh(name)
     gateposts(m, rng, seed, (0.46, 0.41, 0.36))
+    first = len(m.blocks)
     x0, x1 = 0.19, 2.79
     bend = lambda x, y: 0.055 * np.exp(-(((x - 1.9) / 0.5) ** 2 + ((y - 0.95) / 0.35) ** 2)) + 0.010 * np.sin(x * 2)
     green = np.array([0.095, 0.150, 0.085])
@@ -329,10 +330,21 @@ def gate_steel(name="gate_steel", seed=1022):
         bar(np.stack([np.full(18, x), np.linspace(lo, hi, 18), np.zeros(18)], 1), 0.0165)
     bare = flaking(seed + 2, 0.13, None, 2.6)
     peel(m, "bar", RUST, bare, rusty(seed, 0.7))
+    if fallen:
+        leaf = Mesh()
+        leaf.blocks, m.blocks = m.blocks[first:], m.blocks[:first]
+        turn, pin = rotation((0, 1, 0), 38.0) @ rotation((1, 0, 0), -11.0) @ rotation((0, 0, 1), -4.6), np.array([x0, 0.42, 0.0])
+        m.merge(leaf.moved(matrix(turn, pin - turn @ pin)))
     for y in (0.42, 1.12):
+        if fallen and y > 1.0:                     # the pin of the hinge that let go, still in its post
+            tube(m, RUST, [(0.06, y - 0.05, 0.01), (0.17, y - 0.07, 0.02), (0.18, y + 0.02, 0.025)], 0.010, 8, (0.55, 0.48, 0.44), tag="iron")
+            continue
         lathe(m, RUST, [(0.030, -0.04), (0.030, 0.04)], 12, (x0, y, 0.005), c=(0.6, 0.52, 0.47), tag="iron")
         tube(m, RUST, [(0.06, y - 0.05, 0.01), (x0, y - 0.05, 0.012), (x0, y + 0.06, 0.012)], 0.010, 8, (0.55, 0.48, 0.44), tag="iron")
-    chain(m, [(x1 - 0.02, 0.96, 0.03), (x1 + 0.05, 0.90, 0.09), (2.93, 0.94, 0.120), (3.045, 0.97, 0.04), (3.04, 0.98, -0.06), (2.93, 0.97, -0.120), (x1 + 0.02, 0.96, -0.04)])
+    if fallen:
+        chain(m, [(2.93, 1.02, 0.112), (2.86, 1.00, 0.10), (2.815, 0.90, 0.03), (2.81, 0.70, 0.02), (2.812, 0.52, 0.02)])
+    else:
+        chain(m, [(x1 - 0.02, 0.96, 0.03), (x1 + 0.05, 0.90, 0.09), (2.93, 0.94, 0.120), (3.045, 0.97, 0.04), (3.04, 0.98, -0.06), (2.93, 0.97, -0.120), (x1 + 0.02, 0.96, -0.04)])
     settle_dust(m, seed, 0.28, 0.10)
     m.bake_ao(cell=0.014, reach=0.25, strength=0.7, floor=0.3)
     write_glb(os.path.join(OUT, name + ".glb"), m)
@@ -609,10 +621,65 @@ def hay_rake(name="hay_rake", seed=1052):
     write_glb(os.path.join(OUT, name + ".glb"), m)
 
 
+def ranch_board(name, seed, title):
+    """The beam over a ranch's drive, its name on a board that hangs from it by chains: letters once painted white. x across the drive, whose middle on the ground is the origin; the face looks towards +z. The posts are
+    ranch_post, 2.9 m to either side (rural_wayside.py)."""
+    from PIL import Image, ImageDraw, ImageFont
+    rng = np.random.default_rng(seed)
+    m = Mesh(name)
+    log(m, [(-3.55, 4.60, 0.0), (-1.2, 4.66, 0.015), (1.3, 4.67, -0.01), (3.48, 4.59, 0.0)], 0.125, 0.108, rng, sides=24, step=0.05, checks=5, knots=1.3, tone=(0.60, 0.59, 0.57), bark=0.06, ends=("saw", "saw"), tag="beam")
+    wide, high, y0 = 2.70, 0.50, 3.92
+    for k in range(2):                              # two planks edge to edge, battens behind
+        plank(m, (-wide / 2, y0 + (k - 0.5) * high / 2, 0), (wide / 2 + rng.uniform(-0.02, 0.02), y0 + (k - 0.5) * high / 2, 0), 0.040, high / 2 - 0.004, rng, tone=(0.52, 0.47, 0.41), step=0.05, warp=0.006, worn=0.006, checks=3, ragged=0.008, streak=0.3, tag="board")
+    for x in (-0.95, 0.95):
+        plank(m, (x, y0 - high / 2 + 0.02, -0.034), (x, y0 + high / 2 - 0.02, -0.034), 0.026, 0.09, rng, tone=(0.50, 0.46, 0.41), step=0.06, tag="board")
+        chain(m, [(x, 4.555, 0.0), (x + 0.004, 4.36, 0.004), (x, y0 + high / 2 - 0.01, 0.0)])
+        for y in (y0 - 0.12, y0 + 0.12):
+            bolt(m, (x, y, 0.021), (0, 0, 1), 0.018, "square", c=(0.7, 0.62, 0.58))
+    # The letters: cells of four millimetres of paint, chipped where the grain has lifted.
+    cell = 0.004
+    font = ImageFont.truetype(os.path.join(os.path.dirname(ROOT), "Steel", "_src", "font", "Overpass[wght].ttf"), 240)
+    font.set_variation_by_axes([760])
+    box_ = font.getbbox(title)
+    tall = font.getbbox("H")
+    room = Image.new("L", (int(font.getlength(title) + 34 * len(title)) + 40, 420), 0)
+    pen, x = ImageDraw.Draw(room), 20.0
+    for letter in title:
+        pen.text((x, 80), letter, font=font, fill=255)
+        x += font.getlength(letter) + 34
+    room = room.crop(room.getbbox())
+    scale = min(0.235 / (tall[3] - tall[1]), (wide - 0.30) / room.width)
+    room = np.asarray(room.resize((round(room.width * scale / cell), round(room.height * scale / cell)), Image.LANCZOS), float) / 255
+    rows, columns = room.shape
+    u, v = np.meshgrid((np.arange(columns + 1) - columns / 2) * cell, (rows / 2 - np.arange(rows + 1)) * cell + y0)
+    p = np.stack([u, v, np.full_like(u, 0.0225)], -1).reshape(-1, 3)
+    centre = np.stack([(u[:-1, :-1] + u[1:, 1:]) / 2, (v[:-1, :-1] + v[1:, 1:]) / 2], -1).reshape(-1, 2)
+    worn = noise(centre, (6.0, 60.0), seed, 3) + 0.7 * noise(centre, (50.0, 90.0), seed + 1, 2)
+    kept = (room.reshape(-1) > 0.5) & (worn < 0.55) & (np.abs(centre[:, 1] - y0) > 0.006)
+    i = np.flatnonzero(kept)
+    corner = i // columns * (columns + 1) + i % columns
+    faces = np.concatenate([np.stack([corner, corner + columns + 1, corner + 1], 1), np.stack([corner + 1, corner + columns + 1, corner + columns + 2], 1)])
+    used, back = np.unique(faces, return_inverse=True)
+    paint = np.array([0.60, 0.585, 0.53]) * (1 + 0.16 * noise(p[used], (4, 30, 1), seed + 2, 2))[:, None]
+    m.add(PAINT, p[used], back.reshape(-1, 3), np.tile([0, 0, 1.0], (len(used), 1)), p[used][:, :2], np.clip(paint, 0, 1), tag="letters")
+    m.bake_ao(cell=0.02, reach=0.25, strength=0.6, floor=0.4)
+    write_glb(os.path.join(OUT, name + ".glb"), m)
+
+
+def ranch_post(name="ranch_post", seed=1063):
+    """A peeled trunk set deep, notched for the beam, stones wedged round its foot."""
+    rng = np.random.default_rng(seed)
+    m = Mesh(name)
+    log(m, [(0, -0.7, 0), (0.01, 1.2, 0.012), (-0.008, 3.0, -0.008), (0, 4.53, 0)], 0.165, 0.128, rng, sides=28, step=0.05, checks=6, knots=1.3, tone=(0.55, 0.50, 0.44), bark=0.10, ends=("none", "saw"), ground=0.0, tag="post")
+    collar(m, rng, 0.0, 0.18, wide=0.30, high=0.05)
+    m.bake_ao(cell=0.02, reach=0.3, strength=0.65, floor=0.35)
+    write_glb(os.path.join(OUT, name + ".glb"), m)
+
+
 THINGS = {
     "mailbox_1": lambda n: mail(n, 1001, 1), "mailbox_2": lambda n: mail(n, 1002, 2), "mailbox_3": lambda n: mail(n, 1005, 3), "mailbox_4": lambda n: mail(n, 1006, 4),
-    "stock_tank": stock_tank, "gate_wood": gate_wood, "gate_steel": gate_steel, "cattle_guard": cattle_guard, "pipe_line": pipe_line, "pipe_stack": pipe_stack, "wheel_line": wheel_line,
-    "post_pile": post_pile, "hay_rake": hay_rake,
+    "stock_tank": stock_tank, "gate_wood": gate_wood, "gate_steel": gate_steel, "gate_steel_fallen": lambda n: gate_steel(n, 1023, True), "cattle_guard": cattle_guard, "pipe_line": pipe_line, "pipe_stack": pipe_stack, "wheel_line": wheel_line,
+    "post_pile": post_pile, "hay_rake": hay_rake, "ranch_board_1": lambda n: ranch_board(n, 1061, "LAZY 33"), "ranch_board_2": lambda n: ranch_board(n, 1062, "TWO CREEK"), "ranch_post": ranch_post,
 }
 
 if __name__ == "__main__":

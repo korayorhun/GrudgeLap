@@ -1,6 +1,6 @@
 """The two fences of the ranch country: Import/World/Rural/fences/*.glb. Usage: python rural_fences.py [name ...]
 
-Buck-and-rail (fence_buck_1..6, _broken, _end) and post-and-wire (fence_wire_1..6, _broken, _end). Every panel is made in the frame
+Buck-and-rail (fence_buck_1..6, _broken, _end) and post-and-wire (fence_wire_1..8, _broken, _end). Every panel is made in the frame
 of the game's own bay (game/src/FenceBuilder.cs, Instanced-8): x along the fence from 0 to 3 m, y up, z across; its support stands
 at x = 0 and its rails or wires end at x = 3 in the very places where the next panel's begin, so that any variant follows any other.
 An _end piece closes a run: placed where the next panel would have stood."""
@@ -407,6 +407,26 @@ def wire_6(m, rng):
     wires(m, rng, (0.04, 0.12, 0.05, 0.03)); caught_grass(m, rng, STRANDS[0], 0.2, 2.8, 40, 0.04); foot_grass(m, rng, 0, 0.06, 70)
 
 
+def wire_7(m, rng):
+    # Pushed over along the line: what it gave way, the wires hang down.
+    wood_post(m, rng, 1.33, (0.074, 0.058), DARK, lean=14, checks=6, crook=0.014, top="broken")
+    wires(m, rng, (0.13, 0.33, 0.19, 0.42)); caught_grass(m, rng, STRANDS[1], 0.7, 2.4, 60, 0.33); foot_grass(m, rng, 0, 0.08, 130, 0.17, 0.38)
+
+
+def wire_8(m, rng):
+    # Rotted off at the ground, it hangs in the wires it once held; a stake driven beside it does its work.
+    part = Mesh()
+    wood_post(part, rng, 1.38, (0.080, 0.062), SILVER, lean=0.0, checks=5, bark=0.12, lumps=0.12)
+    low = np.array([0, 0.92, 0.08])
+    turn = rotation((0, 0, 1), 17.0) @ rotation((1, 0, 0), -5.0)
+    for b in part.blocks:                          # what was in the ground stayed there
+        b["p"][:, 1] = np.maximum(b["p"][:, 1], 0.02 + 0.03 * noise(b["p"][:, [0, 2]], 40.0, 88, 2))
+    m.merge(part.moved(matrix(turn, low - turn @ low + np.array([0, 0.05, 0]))))
+    t_post(m, rng, 1.30, lean=-4, rusty=0.85, tip=False, x=0.16)
+    s = (0.17, 0.10, 0.24, 0.29)
+    wires(m, rng, s); dropper(m, rng, 1.7, s); foot_grass(m, rng, 0, 0.08, 110, 0.16, 0.36)
+
+
 def wire_broken(m, rng):
     wood_post(m, rng, 1.34, (0.074, 0.058), DARK, lean=17, checks=5, top="broken", staples=False)
     # The lowest two still hang from slot to slot; the third droops nearly to the ground; the top one has parted and curled back.
@@ -444,7 +464,7 @@ def wire_end(m, rng):
 
 
 WIRES = {"fence_wire_1": (201, wire_1), "fence_wire_2": (202, wire_2), "fence_wire_3": (203, wire_3), "fence_wire_4": (204, wire_4), "fence_wire_5": (205, wire_5),
-         "fence_wire_6": (206, wire_6), "fence_wire_broken": (207, wire_broken), "fence_wire_end": (208, wire_end)}
+         "fence_wire_6": (206, wire_6), "fence_wire_broken": (207, wire_broken), "fence_wire_end": (208, wire_end), "fence_wire_7": (209, wire_7), "fence_wire_8": (210, wire_8)}
 
 
 def palette():

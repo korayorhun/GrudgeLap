@@ -17,10 +17,15 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rural_walls
 from leaf_wood import read
 from plan import OUTER_HALF, OUTER_STEP, noise, smooth
 
 COTTONWOODS = 6      # models of them (dress.py: woody_cottonwood_[efghij])
+# The sagebrush's files in the order of their names (woody_plants.py): how high each stands, and how many of a hundred bushes it is in a young stand, in a grown one and in an old one. a to f are whole
+# bushes, g and h have a dead side, i sprawls, j stands on bare legs, k is more dead than alive, l dead, m lopsided, n a seedling.
+SAGE = (("a", 0.96, 5, 15, 13), ("b", 1.08, 3, 12, 12), ("c", 0.88, 7, 14, 9), ("d", 0.75, 22, 13, 4), ("e", 0.63, 25, 10, 2), ("f", 0.45, 16, 4, 1), ("g", 0.90, 0, 3, 7),
+        ("h", 0.76, 0, 3, 5), ("i", 0.86, 5, 9, 13), ("j", 1.29, 0, 4, 13), ("k", 0.90, 0, 2, 7), ("l", 0.77, 1, 1, 4), ("m", 0.99, 6, 9, 10), ("n", 0.26, 10, 1, 0))
 
 
 def concrete(steel, names, origin, box, ground, step=0.1):
@@ -422,7 +427,7 @@ def main():
     # spruces rather where it is moist, few of them tall. The plan says where they stand; the rest comes from a generator of its own, last of all, so that nothing else moves.
     firs = np.random.default_rng(9607)
     # The files in the order of their names (dress.py, tree_conifer): kind, height and width in metres. Of the young ones, a is a fir, b and d are pines, c a spruce.
-    models = (("fir", 15.0, 5.2), ("fir", 9.2, 3.6), ("pine", 13.4, 7.0), ("pine", 10.2, 5.4), ("spruce", 17.0, 6.6), ("spruce", 23.8, 6.4), ("spruce", 10.6, 5.0))
+    models = (("fir", 15.0, 5.2), ("fir", 9.2, 3.6), ("pine", 13.4, 7.0), ("pine", 10.2, 5.0), ("pine", 8.0, 4.4), ("pine", 11.6, 5.4), ("spruce", 17.0, 6.6), ("spruce", 23.8, 6.4), ("spruce", 10.6, 5.0))
     q = lists["tree_conifer"].astype(np.float64)
     stand = linear(noise(ground.shape, 26.0, firs, 2), q[:, 0], q[:, 2]) + 1.2 * q[:, 7] + firs.normal(0, 0.25, len(q))
     kind = np.where(stand > np.quantile(stand, 0.76), "spruce", np.where(stand < np.quantile(stand, 0.11), "fir", "pine"))
@@ -430,7 +435,9 @@ def main():
     def grown(kinds, high):
         """The model for a kind and a height in metres, and the scale that gives it this height; never below the 0.74 where the level build changes to the young ones."""
         one = firs.random(len(high))
-        model = np.select([kinds == "fir", kinds == "pine"], [np.where(high > 11.5, 0, 1), np.where((high > 10.5) & (one < 0.42), 2, 3)], np.where((high > 18.0) & (one < 0.6), 5, np.where(high > 12.5, 4, 6)))
+        # Four pines share the heights between them, or one of them is known again in every row.
+        pine = np.select([high > 12.0, high > 9.0], [np.select([one < 0.48, one < 0.84], [2, 5], 3), np.select([one < 0.38, one < 0.72, one < 0.88], [5, 3, 2], 4)], np.select([one < 0.55, one < 0.80], [4, 3], 5))
+        model = np.select([kinds == "fir", kinds == "pine"], [np.where(high > 11.5, 0, 1), pine], np.where((high > 18.0) & (one < 0.6), 7, np.where(high > 12.5, 6, 8)))
         return model, np.clip(high / np.array([m[1] for m in models])[model], 0.74, 1.62)
 
     def rows_of(x, z, model, scale, count):
@@ -459,6 +466,173 @@ def main():
     young = np.where(kind[mother] == "fir", 0, np.where(kind[mother] == "spruce", 2, np.where(firs.random(len(mother)) < 0.5, 1, 3)))
     lists["tree_conifer"] = np.concatenate([old, sisters, rows_of(x, z, young, firs.uniform(0.32, 0.70, len(x)), 4)])
     print(f"scatter: conifers, {len(old)} in their places, {len(sisters)} sisters, {len(x)} young")
+
+    # One grown aspen in twenty has begun to die: half bare (dress.py, woody_aspen_f) or all but bare (_g). Every other keeps the model it had of the five; the suckers' numbers stay.
+    q = lists["tree_aspen"]
+    ill = np.random.default_rng(9701).random(len(q))
+    kinds = np.select([ill < 0.03, ill < 0.05], [5, 6], np.minimum((q[:, 8] * 5).astype(int), 4))
+    lists["tree_aspen"][:, 8] = np.where(q[:, 4] >= 0.72, (kinds + 0.5) / 7.0, q[:, 8])
+
+    # ---- The gravel beside the asphalt. Bare for two and a half metres all round the circuit it was the ribbon of a model railway; on a real road seedlings come up to the lip, in colonies, and the
+    # meadow's edge wanders by metres. Everything from here on draws from generators of its own.
+    edge = np.random.default_rng(9701)
+
+    def rows_at(x, z, scale, sink, variant, source, lean=None):
+        """Rows for plants that lie on the ground's slope, or lean as they are told to."""
+        nx, nz = (-linear(gx, x, z), -linear(gz, x, z)) if lean is None else lean
+        return np.stack([x, linear(ground, x, z) - sink * scale, z, source.uniform(0, 360, len(x)), scale, nx, nz, np.clip(at(p["wet"], x, z), 0, 1), variant], 1).astype(np.float32)
+
+    def join(name, rows):
+        lists[name] = np.concatenate([lists[name], rows]) if name in lists else rows
+
+    def growth(x, z):
+        """Over 1 a colony stands up to the asphalt's lip, under -1 the gravel lies bare farther out than usual: a formula of the place alone, so that the shoulder's picture can follow it."""
+        return np.sin(0.231 * x + 0.118 * z + 1.3) + 0.8 * np.sin(-0.137 * x + 0.262 * z + 4.1) + 0.7 * np.sin(0.071 * x - 0.049 * z + 0.4) + 0.45 * np.sin(0.43 * x + 0.31 * z + 2.2)
+    middle = np.stack([track[:, column["x"]], -track[:, column["z"]]], 1).astype(np.float64)
+    hangs = track[:, column["y"]] - linear(ground, middle[:, 0], middle[:, 1])
+    lying = track[hangs < 0.7].astype(np.float64)
+    asphalt = cKDTree(middle[hangs < 0.7])
+
+    def off_asphalt(x, z):
+        """Metres to the edge of the nearest asphalt that lies on the ground, good to two centimetres; the plan's own distance has cells of a metre."""
+        away, nearest = asphalt.query(np.stack([x, z], 1), k=6)
+        return (away - lying[nearest, column["halfWidth"]]).min(1)
+    # Not on the banked bend, whose slopes are sown above, nor where the road leaves the ground.
+    kerb = track[(hangs < 0.16) & ~np.isin(track[:, column["kind"]].astype(int), [world["kind"].index(k) for k in ("BankedCurve", "Loop", "RampUp", "Gap", "RampDown")])].astype(np.float64)
+
+    def beside(per_metre, low, high):
+        """Places along both edges of the asphalt, so many to a metre of either, low to high metres from it; none in a drive, on a field or in the creek."""
+        f = kerb[np.repeat(np.arange(len(kerb)), edge.poisson(2.0 * per_metre, len(kerb)))]
+        side, far, on = edge.choice((-1.0, 1.0), len(f)), edge.uniform(low, high, len(f)), edge.uniform(-0.5, 0.5, len(f))
+        x, z = (f[:, column[a]] + on * f[:, column["t" + a]] + side * (f[:, column["halfWidth"]] + far) * f[:, column["l" + a]] for a in "xz")
+        x, z = x, -z
+        free = (at(p["bare"], x, z) < 0.35) & (at(farm, x, z) < 0.2) & (at(p["creek"], x, z) > 2.6)
+        return x[free], z[free], off_asphalt(x[free], z[free])
+    groups, sorts = noise(ground.shape, 2.8, edge, 2), noise(ground.shape, 6.0, edge, 2)
+    # Seedlings by the colony, mostly of one kind: plantain, dandelion, sheep sorrel, bluegrass, cheatgrass, dry tufts (dress.py, "seedling"), with how far their leaves reach. They leave the
+    # wheels' lane between the lip and the outer half thinner. No leaf lies on the road.
+    shares, reach = np.cumsum((0.10, 0.12, 0.13, 0.27, 0.23, 0.15)), np.array((0.24, 0.22, 0.18, 0.17, 0.18, 0.25))
+    for per_metre, low, high, least, most in ((32.0, 0.05, 2.8, 0.40, 1.00), (8.0, 0.03, 0.30, 0.24, 0.55)):
+        x, z, away = beside(per_metre, low, high)
+        colony = smooth(-0.10, 1.00, growth(x, z))
+        lane = 0.45 + 0.55 * np.maximum(smooth(0.45, 0.15, away), smooth(0.9, 1.7, away))
+        keep = edge.random(len(x)) < np.maximum(colony * (0.12 + 0.88 * smooth(-0.35, 0.9, linear(groups, x, z))), 0.012) * lane
+        sort = np.minimum((1.0 / (1.0 + np.exp(-1.9 * linear(sorts, x, z) + edge.normal(0, 0.9, len(x)))))[:, None] > shares, True).sum(1).clip(0, 5)
+        scale = edge.uniform(least, most, len(x)) * (0.72 + 0.28 * smooth(0.2, 1.4, away))
+        keep &= away > 0.02 + 0.75 * reach[sort] * scale
+        join("seedling", rows_at(x[keep], z[keep], scale[keep], 0.01, (sort[keep] + 0.5) / 6.0, edge))
+    # Grown tufts among them, and the meadow's closed edge, which comes in to them: patches of the low grass, none nearer than its own half width.
+    x, z, away = beside(9.0, 0.12, 3.4)
+    # Here and there the whole gravel has grown over.
+    keep = edge.random(len(x)) < np.maximum(0.55 * smooth(0.0, 1.5, growth(x, z)) * smooth(-0.3, 0.9, linear(groups, x, z)) * smooth(0.2, 1.6, away), 0.8 * smooth(1.25, 1.9, growth(x, z)))
+    scale = edge.uniform(0.45, 1.0, len(x)) * (0.65 + 0.35 * smooth(0.5, 2.0, away))
+    keep &= away > 0.03 + 0.20 * scale
+    join("verge_clump", rows_at(x[keep], z[keep], scale[keep], 0.01, edge.random(int(keep.sum())), edge))
+    x, z, away = beside(1.5, 1.25, 3.3)
+    keep = edge.random(len(x)) < smooth(-0.15, 0.25, away - (3.10 - 1.85 * smooth(0.0, 1.35, growth(x, z)) - 0.25 * linear(groups, x, z)))
+    keep &= away > 1.20
+    x, z = x[keep], z[keep]
+    lush = at(damp, x, z) > 0.47
+    size = np.clip(at(p["tall"], x, z), 0.42, 1.15) * edge.uniform(0.85, 1.15, len(x)) * 0.62
+    for name, m in (("grass_tall", lush), ("grass_dry", ~lush), ("strip_along_tall", lush), ("strip_along_dry", ~lush)):
+        join(name, rows_at(x[m], z[m], size[m], 0.01, edge.random(int(m.sum())), edge))
+    came = len(x)
+    gone = 0
+    for name in ("grass_tall", "grass_dry", "grass_between", "strip_along_tall", "strip_along_dry", "thatch", "verge_clump"):
+        q = lists[name].astype(np.float64)
+        close = np.flatnonzero(linear(road, q[:, 0], q[:, 2]) < 6.0)
+        x, z = q[close, 0], q[close, 2]
+        limit = 2.6 + 2.0 * smooth(-0.6, -1.7, growth(x, z)) + 0.35 * linear(groups, x, z)
+        bare = (growth(x, z) < -0.6) & (off_asphalt(x, z) < limit) & (off_asphalt(x, z) > -0.5) & (edge.random(len(close)) < 0.92)
+        lists[name] = np.delete(lists[name], close[bare], 0)
+        gone += int(bare.sum())
+    print(f"scatter: on the gravel {len(lists['seedling'])} seedlings, {came} patches of grass came in, {gone} plants went back")
+
+    # ---- The sagebrush's age. One stand is all young and low, the next grown, a third old: sprawling, on bare legs, half dead, with dead ones among them.
+    years = np.random.default_rng(9702)
+    high = np.array([s[1] for s in SAGE])
+    shares = np.cumsum(np.array([s[2:] for s in SAGE], np.float64) / np.sum([s[2:] for s in SAGE], 0), 0).T
+    stands, spots = noise(ground.shape, 40.0, years, 2), noise(ground.shape, 8.0, years, 2)
+
+    def aged_at(x, z):
+        """0 in a young stand, 1 in an old one."""
+        return smooth(-1.15, 1.15, linear(stands, x, z) + 0.5 * linear(spots, x, z) + years.normal(0, 0.45, len(x)))
+
+    def bushes(x, z, size, age, lean=None, only=None):
+        """Rows of sagebrush of these sizes in stands of this age."""
+        t = age[:, None]
+        chance = np.where(t < 0.5, shares[0] + (shares[1] - shares[0]) * 2.0 * t, shares[1] + (shares[2] - shares[1]) * (2.0 * t - 1.0))
+        model = np.minimum((years.random(len(x))[:, None] > chance).sum(1), len(SAGE) - 1) if only is None else np.full(len(x), only)
+        size = np.where(model == 13, years.uniform(0.6, 1.3, len(x)), np.minimum(size, 1.32 / high[model]))
+        return rows_at(x, z, size, 0.03, (model + 0.5) / len(SAGE), years, lean)
+
+    def may_stand(x, z):
+        return (linear(road, x, z) > 3.6) & (at(p["sage"], x, z) > 0.03) & (at(p["bare"], x, z) < 0.5) & (at(farm, x, z) < 0.2) & (at(p["creek"], x, z) > 2.6)
+    q = lists["sage"].astype(np.float64)
+    age, size = aged_at(q[:, 0], q[:, 2]), q[:, 4]
+    size = size * (0.74 + 0.48 * age)
+    away = linear(road, q[:, 0], q[:, 2])
+    lists["sage"] = bushes(q[:, 0], q[:, 2], size, age)
+    # No bush stands on clean ground like a ball: a lone one has its young, or its dead, beside it.
+    apart = cKDTree(q[:, [0, 2]]).query(q[:, [0, 2]], k=2)[0][:, 1]
+    mother = np.flatnonzero((apart > 0.75 + 0.60 * size) & (away < 130.0))
+    mother = np.repeat(mother, years.choice((1, 2, 3), len(mother), p=(0.35, 0.40, 0.25)))
+    small = size[mother] * years.uniform(0.35, 0.95, len(mother))
+    way, step = years.uniform(0, 2 * np.pi, len(mother)), years.uniform(0.32, 0.62, len(mother)) * (size[mother] + small)
+    x, z = q[mother, 0] + step * np.cos(way), q[mother, 2] + step * np.sin(way)
+    room = may_stand(x, z)
+    company = bushes(x[room], z[room], small[room], np.clip(age[mother][room] + years.normal(0, 0.25, int(room.sum())), 0, 1))
+    # Seedlings in the lanes; dead ones that lie where they fell.
+    mother = np.flatnonzero((away < 60.0) & (years.random(len(q)) < 0.10 + 0.12 * (1.0 - age)))
+    way, step = years.uniform(0, 2 * np.pi, len(mother)), years.uniform(0.9, 3.2, len(mother))
+    x, z = q[mother, 0] + step * np.cos(way), q[mother, 2] + step * np.sin(way)
+    room = may_stand(x, z)
+    young = bushes(x[room], z[room], np.ones(int(room.sum())), np.zeros(int(room.sum())), only=13)
+    mother = np.flatnonzero((away < 90.0) & (years.random(len(q)) < 0.004 + 0.030 * age))
+    way, step = years.uniform(0, 2 * np.pi, len(mother)), years.uniform(0.4, 1.0, len(mother))
+    x, z = q[mother, 0] + step * np.cos(way), q[mother, 2] + step * np.sin(way)
+    room = may_stand(x, z)
+    x, z, way = x[room], z[room], way[room]
+    tilt = years.uniform(0.7, 1.6, len(x))
+    fallen = bushes(x, z, years.uniform(0.40, 0.85, len(x)), np.ones(len(x)), (tilt * np.cos(way), tilt * np.sin(way)), only=11)
+    lists["sage"] = np.concatenate([lists["sage"], company, young, fallen])
+    # In a bush's shelter the snow lies longer and no cow grazes: bunchgrass stands round its foot (dress.py, "tuft"), and last year's straw is caught there.
+    foot = lists["sage"].astype(np.float64)
+    foot = foot[(linear(road, foot[:, 0], foot[:, 2]) < 34.0) & (foot[:, 8] * len(SAGE) < 13.0)]
+    foot = np.repeat(foot, years.poisson(1.0, len(foot)), 0)
+    way, step = years.uniform(0, 2 * np.pi, len(foot)), years.uniform(0.38, 0.80, len(foot)) * foot[:, 4]
+    x, z = foot[:, 0] + step * np.cos(way), foot[:, 2] + step * np.sin(way)
+    room = (linear(road, x, z) > 2.2) & (at(p["bare"], x, z) < 0.6) & (at(farm, x, z) < 0.2) & (at(p["creek"], x, z) > 2.6)
+    x, z = x[room], z[room]
+    straw = years.random(len(x)) < 0.10
+    join("tuft", rows_at(x[~straw], z[~straw], years.uniform(0.55, 1.25, int((~straw).sum())), 0.01, years.random(int((~straw).sum())), years))
+    join("thatch", rows_at(x[straw], z[straw], years.uniform(0.35, 0.80, int(straw.sum())), 0.0, years.random(int(straw.sum())), years))
+    print(f"scatter: sage, {len(company)} beside lone bushes, {len(young)} seedlings in the lanes, {len(fallen)} dead ones lie, {len(lists['tuft'])} tufts at their feet")
+
+    # ---- The back of the banked bend: one sees it from half a kilometre away, where nothing that is sown by the road is drawn any more, and it lay there as a dune of bare soil. Grass and bushes of
+    # its own, drawn at any distance (dress.py, "sage_bank", "grass_bank").
+    back = np.random.default_rng(9703)
+    steep = banked[lean > 0.12]
+    outer = -np.sign(steep[:, column["nx"]] * steep[:, column["lx"]] + steep[:, column["nz"]] * steep[:, column["lz"]])
+    for name, per_metre, near, far in (("grass_bank", 2.6, 4.6, 23.0), ("sage_bank", 10.5, 4.8, 24.0)):
+        i = np.repeat(np.arange(len(steep)), back.poisson(per_metre, len(steep)))
+        f, d, on = steep[i], back.uniform(near, far, len(i)), back.random(len(i))
+        x, z = (f[:, column[a]] + on * f[:, column["t" + a]] + outer[i] * (f[:, column["halfWidth"]] + d) * f[:, column["l" + a]] for a in "xz")
+        z = -z
+        free = (off_asphalt(x, z) > near - 0.2) & (at(farm, x, z) < 0.2) & (at(p["creek"], x, z) > 2.6)
+        if name == "sage_bank":        # in groups, and only where the plan has sown none
+            free &= back.random(len(x)) < smooth(-0.9, 0.7, linear(spots, x, z)) * smooth(0.45, 0.10, at(p["sage"], x, z))
+            x, z = x[free], z[free]
+            join(name, rows_at(x, z, back.uniform(0.55, 1.20, len(x)), 0.05, back.random(len(x)), back))
+        else:
+            x, z = x[free], z[free]
+            join(name, rows_at(x, z, back.uniform(0.60, 0.95, len(x)), 0.03, back.random(len(x)), back))
+    print(f"scatter: on the back of the banked bend {len(lists['grass_bank'])} patches of grass, {len(lists['sage_bank'])} bushes")
+
+    # Nothing grows on the road or hangs far over it: the plan's cells of a metre had let some seventy tufts onto the asphalt.
+    for name, reach_out in (("verge_clump", 0.20), ("thatch", 1.00), ("sage", 0.50), ("rabbitbrush", 0.50), ("tuft", 0.20)):
+        q = lists[name].astype(np.float64)
+        lists[name] = lists[name][off_asphalt(q[:, 0], q[:, 2]) > 0.02 + reach_out * q[:, 4]]
 
     # What stands where road_edge.py has raised the gravel over the terrain (the bend's slopes, the strips' ends) stands on the gravel.
     raised = os.path.join(home, "Road", "shaped.npz")
@@ -492,6 +666,10 @@ def main():
                 lists[name] = np.delete(rows, near[inside], 0)
                 gone += int(inside.sum())
     print(f"scatter: {gone} taken away where buildings stand")
+    # Along the walls stand the weeds that nobody cuts.
+    along = rural_walls.rows(json.load(open(built))["places"] if os.path.exists(built) else ())
+    along[:, 1] = linear(ground, along[:, 0], along[:, 2])
+    lists["weeds"] = np.concatenate([lists["weeds"], along.astype(lists["weeds"].dtype)])
 
     record = os.path.join(out, "scatter.json")
     for old in json.load(open(record))["counts"] if os.path.exists(record) else ():

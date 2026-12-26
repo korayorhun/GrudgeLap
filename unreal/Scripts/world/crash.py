@@ -127,8 +127,9 @@ t = w.x * Hurt.SampleGrad(HurtSampler, a, ddx(a), ddy(a)) + w.y * Hurt.SampleGra
 float out_ = 1.0 - Lined;
 float crease = Took.r * out_, contact = Took.g * out_, soot = saturate(Took.b * 1.15 - 0.12 * t.g) * out_, strain = saturate(TookA) * out_;
 float scuffed = smoothstep(0.0, 0.25, contact * 1.35 - t.r);
-float chipped = smoothstep(0.0, 0.05, max(contact * 1.05, crease * 0.92) - 0.34 - 0.60 * t.g);
-float bare = smoothstep(0.0, 0.05, max(contact * 1.08, crease * 0.80) - 0.40 - 0.66 * t.r);
+// Along a fold the paint holds, but for a chip here and there: with more of it every ridge carried a dashed white line.
+float chipped = smoothstep(0.0, 0.05, max(contact * 1.05, crease * 0.55) - 0.34 - 0.60 * t.g);
+float bare = smoothstep(0.0, 0.05, max(contact * 1.08, crease * 0.48) - 0.40 - 0.66 * t.r);
 float2 bend = (t.ba * 2.0 - 1.004) * (0.42 * strain + 0.12 * contact);
 Slope = w.x * float3(0.0, bend.x, -bend.y) + w.y * float3(bend.x, 0.0, -bend.y) + w.z * float3(bend.y, bend.x, 0.0);
 float3 colour = lerp(Colour, Colour * 0.82 + 0.05, scuffed * 0.7);
@@ -140,6 +141,12 @@ Specular = lerp(Shine, 0.4, max(chipped, bare));
 float left = (1.0 - chipped) * (1.0 - bare);
 Coat = CoatWas * left * (1.0 - 0.75 * scuffed);
 CoatRoughness = CoatRough + 0.35 * scuffed * left;
+// Soil and torn grass on what went through the meadow with the nose down: low on it, in splashes.
+float soil = smoothstep(0.08, 0.40, contact) * smoothstep(0.42, 0.66, 1.0 - t.g) * (0.15 + 0.75 * smoothstep(15.0, -25.0, Local.z));
+colour = lerp(colour, float3(0.100, 0.077, 0.051) * (0.75 + 0.6 * t.r), soil);
+Metallic *= 1.0 - soil;
+Roughness = lerp(Roughness, 0.93, soil);
+Coat *= 1.0 - soil;
 // The belly is black underseal with a little of the road's dirt on it, darker than the tyres. A car on its roof shows it, and the paint's own dust, laid on from the side, drew planks there.
 float under = smoothstep(0.40, 0.72, -n.z) * out_;
 colour = lerp(colour, lerp(float3(0.029, 0.028, 0.027), float3(0.082, 0.072, 0.058), t.g * t.g), under);
@@ -165,7 +172,7 @@ float4 t = Texture2DSampleGrad(Web, WebSampler, at, dx, dy);
 float crushed = t.b;
 // Red falls to nothing 2.5 mm beside a crack: near by a line of a millimetre is drawn from it, over the pixel's own width; where a pixel is wider than that, what the picture has on the average.
 float pixel = max(850.0 * (length(dx) + length(dy)), 0.05), off_mm = (1.0 - t.r) * 2.5;
-float crack = lerp(min(saturate((0.15 + 0.5 * pixel - off_mm) / pixel), 1.0 / pixel), t.r * 0.40, smoothstep(2.5, 5.0, pixel));
+float crack = lerp(min(saturate((0.15 + 0.5 * pixel - off_mm) / pixel), 1.0 / pixel), t.r * 1.6, smoothstep(2.5, 5.0, pixel));
 // The way it runs, from twice its angle in the pane, whose upper edge lies back; and how much light this stretch throws.
 float2 twice = t.ga * 2.0 - 1.004;
 crack *= saturate(length(twice) * 1.6);
@@ -174,6 +181,30 @@ float3 along = float3(sqrt(level), (twice.y < 0.0 ? 1.0 : -1.0) * sqrt(1.0 - lev
 float across = dot(along, normalize(normalize(Eye) + normalize(Towards)));
 float glint = pow(saturate(1.0 - across * across), 5.0);
 crack *= lerp(0.35, 1.0, saturate(0.6 * level * level + glint));      // cords of one width and one white: most of a crack is a faint line
+// On a photograph from outside the pane round the star is white with a crackle; the driver, half a metre behind it, looks through between the cracks, and the picture is drawn for him. So from the distance of
+// a replay (a pixel over 2.5 mm) cells are laid round the star that grow as they lie farther from it, their edges white lines.
+float afar = smoothstep(2.5, 5.0, pixel);
+if (afar > 0.0)
+{
+	float2 from = (at - 0.5) * 1700.0;
+	float away = max(length(from), 12.0), turn = atan2(from.y, from.x);
+	float2 cell = float2(log(away * 0.001) * 6.0, (turn / 6.2831853 + 0.5) * 38.0), home = floor(cell), within = cell - home;
+	float first = 9.0, second = 9.0;
+	[unroll] for (int i = -1; i <= 1; i++)
+	{
+		[unroll] for (int k = -1; k <= 1; k++)
+		{
+			float2 its = float2(home.x + i, home.y + k - 38.0 * floor((home.y + k) / 38.0));
+			float2 lies = 0.1 + 0.8 * frac(sin(dot(its, float2(127.1, 311.7)) + float2(74.7, 149.4)) * 43758.5453);
+			float apart = length(float2(i, k) + lies - within);
+			second = min(second, max(first, apart));
+			first = min(first, apart);
+		}
+	}
+	float edge_mm = (second - first) * away / 12.0;
+	float ragged = away * (1.0 + 0.35 * sin(3.0 * turn + 1.0) + 0.20 * sin(7.0 * turn));
+	crack += afar * 1.5 * saturate((0.9 + 0.5 * pixel - edge_mm) / pixel) * min(1.0, 1.8 / pixel) * (1.0 - smoothstep(190.0, 560.0, ragged));
+}
 // Not on the pane's rim, which stands across it: there every ray ended in a white tooth on the dashboard.
 float3 face = cross(ddx(Local), ddy(Local));
 float flat_on = smoothstep(0.35, 0.60, abs(dot(face, float3(0.0, -0.51, 0.86))) / max(length(face), 1e-9));

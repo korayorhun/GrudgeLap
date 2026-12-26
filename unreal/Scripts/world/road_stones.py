@@ -5,7 +5,10 @@ Writes into Import/World/Road, one mesh a file, metres, y up, the origin on the 
   gravel_<1-5>.glb            1 x 1 m, 200 to 600 stones of 4 to 40 mm, thinning out towards the rim, up to 60 000 triangles
   rock_<1-6>.glb              rocks of 10 to 35 cm at scale 1: three of dark scoria, three grey-brown field stones (scans of Poly Haven, made small)
   T_Road_Rock_Color.png, T_Road_Rock_Normal.png    their skin, 0.25 x 0.25 m: sRGB, a neutral albedo of 0.40; OpenGL normals
-Material W_Road_Stone: base colour = skin colour x COLOR_0 (linear); UV0 in metres / 0.25. The patches' stones sit 5 to 40 % deep in the ground."""
+Material W_Road_Stone: base colour = skin colour x COLOR_0; UV0 in metres / 0.25. The patches' stones sit 5 to 40 % deep in the ground.
+The engine raises a mesh's colours to the power of 2.2 (build_scene.linear_vertex_colour), though the importer hands them over as they stand in the file. The stones' and patches' are
+written with the root of that, so that a tone here is the albedo in the picture; without it a foot darkened to 0.42 arrives as 0.15, and against the light every stone is a black crumb.
+The rocks were matched by eye through that power and keep it."""
 import json
 import os
 import struct
@@ -17,9 +20,10 @@ import glb
 from road_lib import *
 
 SKIN, SKIN_TONE = 0.25, 0.40        # the skin's tile in metres and its mean albedo, by which the vertex colours are divided
-# Tones of single stones, linear albedo: rust, burnt orange, brown, wine, near black, ochre (cinder pits' photographs, dark end) and a rare pale one.
-TONES = [(0.26, np.array((0.190, 0.066, 0.026))), (0.24, np.array((0.150, 0.056, 0.026))), (0.18, np.array((0.098, 0.047, 0.029))), (0.10, np.array((0.100, 0.038, 0.030))),
-         (0.13, np.array((0.036, 0.027, 0.024))), (0.07, np.array((0.200, 0.105, 0.045))), (0.02, np.array((0.24, 0.185, 0.130)))]
+# Tones of single stones, linear albedo: the paint from rust over burnt orange to brown, worn ochre, one in thirty near black, and those that have lost it: grey-brown rock, some of it pale
+# (road_shaders.py Weathered has the same tones for the stones of the strip).
+TONES = [(0.27, np.array((0.168, 0.053, 0.013))), (0.26, np.array((0.142, 0.050, 0.014))), (0.19, np.array((0.100, 0.046, 0.018))), (0.11, np.array((0.160, 0.076, 0.026))),
+         (0.04, np.array((0.045, 0.034, 0.028))), (0.10, np.array((0.112, 0.092, 0.067))), (0.03, np.array((0.175, 0.148, 0.110)))]
 
 
 # ---- shapes ----------------------------------------------------------------------------------------------
@@ -143,17 +147,16 @@ def tone(rng):
     return TONES[k][1] * math.exp(rng.normal(0, 0.20)) * np.exp(rng.normal(0, 0.05, 3))
 
 
-def paint(rng, p, n, colour, ground, height, dusty=0.35):
-    """Albedo at the vertices: the stone's own, dust on its top, darker towards the ground it is stuck in, mottled."""
+def paint(rng, p, n, colour, ground, height, dusty=0.35, dust=(0.195, 0.128, 0.066), foot=0.72, rise=0.40):
+    """Albedo at the vertices: the stone's own, dust on its top, darker (foot) towards the ground it is stuck in, mottled."""
     up = np.clip(n[:, 2], 0, 1)
     share = np.clip((p[:, 2] - ground) / max(height, 1e-5), 0, 1)
     noise = Lumps(rng)
     mottle = np.exp(0.16 * noise.rough(p / max(height, 1e-4) * 1.4 + rng.uniform(0, 30, 3), 3))
     c = colour[None, :] * mottle[:, None]
     grey = c.mean(1, keepdims=True)
-    dust = np.array((0.235, 0.135, 0.078)) * (0.8 + 1.2 * grey)
     lies = (dusty * up ** 2 * np.clip(0.75 + 0.35 * noise(p / max(height, 1e-4) * 3.0), 0, 1))[:, None]
-    return (c * (1 - lies) + dust * lies) * (0.42 + 0.58 * smoothstep(0.0, 0.55, share))[:, None]
+    return (c * (1 - lies) + np.array(dust) * (0.8 + 1.2 * grey) * lies) * (foot + (1 - foot) * smoothstep(0.0, rise, share))[:, None]
 
 
 def gltf(p):
@@ -161,12 +164,12 @@ def gltf(p):
     return np.stack([p[:, 0], p[:, 2], -p[:, 1]], 1)
 
 
-def write(name, parts, note=""):
+def write(name, parts, note="", power=2.2):
     w = glb.Writer()
     joined, base = {k: [] for k in ("position", "normal", "uv0", "colour", "index")}, 0
     for p, n, uv, c, t in parts:
         joined["position"].append(gltf(p)); joined["normal"].append(gltf(n)); joined["uv0"].append(uv)
-        joined["colour"].append(np.concatenate([np.clip(c / SKIN_TONE, 0, 1), np.ones((len(c), 1))], 1)); joined["index"].append(t + base)
+        joined["colour"].append(np.concatenate([np.clip(c / SKIN_TONE, 0, 1) ** (1 / power), np.ones((len(c), 1))], 1)); joined["index"].append(t + base)
         base += len(p)
     part = {k: np.concatenate(v) for k, v in joined.items()}
     w.mesh(name, [{**part, "material": "W_Road_Stone"}])
@@ -179,6 +182,7 @@ def write(name, parts, note=""):
 # ---- what is made ----------------------------------------------------------------------------------------
 
 def single():
+    tones = [TONES[k][1] for k in (0, 1, 2, 3, 5, 1)]                                       # one of the six has lost its paint
     for i, letter in enumerate("abcdef"):
         for size, metres, level in (("s", 0.012, 2), ("m", 0.026, 3), ("l", 0.045, 3)):
             rng = np.random.default_rng(700 + i)
@@ -187,7 +191,7 @@ def single():
             height = p[:, 2].max() - p[:, 2].min()
             p[:, 2] -= p[:, 2].min() + 0.22 * height                                     # a fifth of it in the ground
             p, n, t = creased(p, t)
-            write(f"stone_{letter}_{size}", [(p, n, box_uv(p, n), paint(rng, p, n, tone(rng), 0.0, 0.78 * height), t)])
+            write(f"stone_{letter}_{size}", [(p, n, box_uv(p, n), paint(rng, p, n, tones[i], 0.0, 0.78 * height), t)])
 
 
 def patches():
@@ -273,7 +277,7 @@ def rocks():
         p[:, 2] -= p[:, 2].min() + 0.24 * height
         p, n, t = creased(p, t, 40.0)
         made += 1
-        write(f"rock_{made}", [(p, n, box_uv(p, n), paint(rng, p, n, (np.array((0.105, 0.046, 0.028)), np.array((0.060, 0.036, 0.029)), np.array((0.125, 0.052, 0.027)))[k], 0.0, 0.76 * height, 0.45), t)])
+        write(f"rock_{made}", [(p, n, box_uv(p, n), paint(rng, p, n, (np.array((0.105, 0.046, 0.028)), np.array((0.060, 0.036, 0.029)), np.array((0.125, 0.052, 0.027)))[k], 0.0, 0.76 * height, 0.45, (0.235, 0.135, 0.078), 0.42, 0.55), t)], power=1.0)
     for name, metres, tint in (("rock_07", 0.16, (1.0, 0.94, 0.86)), ("rock_09", 0.24, (1.0, 0.93, 0.84)), ("boulder_01", 0.34, (1.0, 0.95, 0.88))):
         node, p, t, colour = max(scan_mesh(name), key=lambda m: len(m[1]))
         p, t, colour = weld(p, t, colour)
@@ -288,7 +292,7 @@ def rocks():
         from scipy.spatial import cKDTree
         colour = colour[cKDTree(p).query(q)[1]]
         made += 1
-        write(f"rock_{made}", [(q, n, box_uv(q, n), colour, t2)], f"from {name}/{node}")
+        write(f"rock_{made}", [(q, n, box_uv(q, n), colour, t2)], f"from {name}/{node}", 1.0)
 
 
 def skin():

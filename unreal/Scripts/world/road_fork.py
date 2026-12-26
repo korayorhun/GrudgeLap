@@ -24,13 +24,13 @@ BLEND = 6.0                       # the seam's reach: H is a branch's own where 
 NOSE = (1.2, 2.6)                 # gap, metres: the pavement is whole up to the first and back at its own edge from the second on
 PLAIN = 3.0                       # gap from which the edge crumbles into gravel again
 APART = (3.0, 5.0, 9.0)           # gap: up to the first the gravel meets the other branch's at the seam, from the second on its outer edge lies on the ground, at the last it is the export's again
-RIM = 5.17                        # the maps show the broken rim from here on out; beside the seam they are mirrored here instead
+RIM = 4.42                        # the maps show the lanes' mat up to here, outside it the old shoulder and its broken rim; beside the seam they are mirrored here instead
 CELLS = 32                        # across a branch near the junction: two to one of the export's, so that the last row meets its neighbour's
 REACH = 75.0                      # metres from the shared end that are looked at
 JOINT = 2.0                       # metres over which a joint's step is taken up on either side
 DROP = 0.07                       # the gravel's outer edge under the road
 CLEAR = 0.03                      # metres the pavement keeps over the ground
-LINE, LIFT = (5.10, 5.25), 0.012  # the white line's place and its height over the asphalt
+LINE, LIFT = (4.10, 4.25), 0.012  # the white line's place and its height over the asphalt (road_shaders.py PAINT_HLSL, road_maps.py LINE)
 
 
 def unit(v):
@@ -197,12 +197,15 @@ class Junction:
         out = np.where(COLUMNS > 0.0, COLUMNS * (width / STRIP)[:, None], COLUMNS[None])
         x, row, d = (-side * (HALF + out)).reshape(-1), np.repeat(rows, n), out.reshape(-1)
         q = self.plan(side, x, row)
-        y = (s.worn(x, row.astype(float)) + self.lift(side, q, x, row.astype(float)) - DROP * np.maximum(d, 0.0) / STRIP).reshape(-1, n)
+        plain = (s.worn(x, row.astype(float)) - DROP * np.maximum(d, 0.0) / STRIP).reshape(-1, n)
+        y = plain + self.lift(side, q, x, row.astype(float)).reshape(-1, n)
         if self.ground is not None:
             ground = self.ground(q).reshape(-1, n)
             down = y[:, 1:2] + (ground[:, -1:] + 0.01 - y[:, 1:2]) * np.clip(out / width[:, None], 0.0, 1.0)
             y = y + (down - y) * smooth((gap - APART[0]) / (APART[1] - APART[0]))[:, None]
             y = np.maximum(y, ground + 0.5 * CLEAR * (out < width[:, None]))
+        # The next strip begins at the export's heights: whatever the last rows still differ from them stands open as a slit one looks through.
+        y = plain + (y - plain) * smooth((APART[2] - 0.5 - gap) / 2.0)[:, None]
         y = y.reshape(-1) - UNDER * ((d < 0.0) | (d < np.repeat(paved, n) + 0.12 * np.repeat(paved > 0.0, n)))
         points = np.stack([q[:, 0], y, q[:, 1]], 1)
         # What is no longer a plane has its own normals; the last rows lean over to the export's.

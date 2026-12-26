@@ -31,6 +31,8 @@ struct FGlpLampState
 	bool bPlayer = false;
 	/** The beams' linear colour by the car's era: halogen, xenon, LED. */
 	FLinearColor BeamColour = FLinearColor::White;
+	/** The hour's exposure, EV100: how far the camera is opened up decides whether it sees a lens's red or burns it out (FGlpCarView::ApplyTail, 0.97). */
+	float Ev = 14.f;
 };
 
 /**

@@ -25,7 +25,7 @@ SIZE = 48.0
 DEEP = 1.5
 unit = wc.unit
 # measured: how far a tree's own shoots are lighter or darker than its species' *_far row (palette place)
-FAR_TONE = {"lodgepole_a": -0.23, "lodgepole_b": -0.21, "lodgepole_c": -0.05, "lodgepole_d": 0.20, "lodgepole_e": 0.22, "spruce_a": 0.005, "spruce_b": 0.085, "spruce_c": -0.04, "fir_a": 0.06, "fir_b": -0.07, "aspen_a": -0.05, "aspen_c": 0.05}
+FAR_TONE = {"lodgepole_a": -0.23, "lodgepole_b": -0.21, "lodgepole_c": -0.05, "lodgepole_d": 0.20, "lodgepole_e": 0.22, "lodgepole_f": 0.16, "lodgepole_g": 0.20, "spruce_a": 0.005, "spruce_b": 0.085, "spruce_c": -0.04, "fir_a": 0.06, "fir_b": -0.07, "aspen_a": -0.05, "aspen_c": 0.05}
 FAR_ROWS = [round(row_v(k + "_far"), 4) for k in ("lodgepole", "spruce", "fir", "aspen")]
 
 
@@ -382,9 +382,10 @@ def far_aspen(name):
 
 # --------------------------------------------------------------------------------------------------------------------------- patches
 
-LIBRARY = {"pine": ("lodgepole_a", "lodgepole_b", "lodgepole_c"), "openpine": ("lodgepole_d", "lodgepole_e"), "spruce": ("spruce_a", "spruce_b", "spruce_c"), "fir": ("fir_a", "fir_b"),
+LIBRARY = {"pine": ("lodgepole_a", "lodgepole_b", "lodgepole_c"), "openpine": ("lodgepole_d", "lodgepole_e", "lodgepole_f", "lodgepole_g"), "spruce": ("spruce_a", "spruce_b", "spruce_c"), "fir": ("fir_a", "fir_b"),
            "young": ("young_c", "young_d"), "dead": ("dead_a", "dead_b"), "aspen": ("aspen_a", "aspen_b", "aspen_c", "aspen_d", "aspen_e")}
-HEIGHT = {"pine": (15.0, 2.4), "openpine": (12.0, 2.0), "spruce": (14.5, 3.6), "fir": (13.0, 2.8), "dead": (11.0, 2.0), "aspen": (11.5, 1.8)}      # of the main trees: mean, deviation
+HEIGHT = {"pine": (14.2, 3.6), "openpine": (11.2, 3.2), "spruce": (14.6, 4.6), "fir": (12.6, 3.8), "dead": (11.0, 2.8), "aspen": (11.2, 2.4)}      # of the main trees: mean, deviation
+TOWERING = 0.12      # share of the main conifers that stand a quarter to a half out of the rest, or the wood's skyline is a hedge's
 # main trees, their least distance, how they gather, share of every kind; small: number of the trees that stand under and between them, and their kinds
 UNDER = dict(spruce=0.34, fir=0.30, openpine=0.18, young=0.18)
 PATCHES = {
@@ -485,6 +486,8 @@ def patch(name, library):
         else:                                                # heights drawn from the kind's own spread, so that no patch is taller than another
             m, sd = HEIGHT[kind]
             want = m + sd * float(np.clip(rng.normal(0, 1), -1.7, 1.9))
+            if n > 20 and kind in ("pine", "spruce", "fir") and rng.random() < TOWERING:      # not in the open patches: ten trees, and the tall one would be seen every 48 metres
+                want = min(max(want, m) * rng.uniform(1.20, 1.45), 26.0)
         hs = want / full.top
         s = hs * float(np.clip(rng.normal(1.08 if not under else 1.20, 0.09), 0.85, 1.42)) * (spec.get("wide", 1.0) if kind == "aspen" else 1.0)      # in a closed wood the aspens' crowns meet
         far = names_far(which + "_s") if under or s < 0.60 else full

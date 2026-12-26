@@ -4850,6 +4850,79 @@ are not shown had all been forced into the card's memory with the one that is, b
 took whole patches of meadow away and the very stump the car had struck; a plant it takes away keeps its place in its row, or the engine sorts tens of thousands of them anew in the frame of the cut. Two of the day's skies drifted away from the sun whose
 glow they carry. The far woods' upright crowns were upright only to the east.
 
+### Leaves in the light, wind in the boughs, birds on the wire, and a seventh round against photographs (0.97.0)
+
+**The seventh round.** Fourteen frames of 0.96.0 went among fourteen photographs again, and again all were told rightly. What gave the frames away, by weight: the orange verge (one saturated sheet, as vivid under a grey sky as in the sun, with a clean edge); the trees
+(flakes for leaves and needles, the far forest one light-green band); sage and grass out of a few repeated plants, all fresh and of one age; mountains that look kneaded; things only a game has. What the photographs had: disorder, wear, dead wood, life. Seven critics
+walked whole laps, a judge ranked what they found.
+
+**Why every crown was downy.** Since 0.90 the crowns were soft balls with a rim like fur, and three rounds had looked for the reason in the leaves' meshes. It was the wind. Each leaf swung twelve centimetres by a phase of its own, so neighbouring leaves crossed one another
+in every frame, and the upscaler, which gathers a leaf over some eight frames, averaged them into down. In still air the same crowns stood crisp. The swing belongs to the place now: whole boughs go together, slowly for tall trees (0.4 Hz) and quicker for shrubs, and a
+leaf's own tremble is a tenth of what it was; grass and flowers keep a third of their own. Contrast at one pixel in a grove 0.290 before, 0.337 now, 0.365 in still air; pine 0.197 to 0.218, verge grass 0.333 to 0.368 (`shaders/plant_wind.hlsl`, `sway()` in dress.py).
+
+**What a leaf does with light.** Measured on photographs of aspens in the sun: median 0.014 to 0.039 of white, the darkest twentieth under 0.004, red to green 0.79 to 0.86. The game's stood at 0.05 to 0.11, 0.010 to 0.020 and 0.70: two to three times too light and too
+green. A leaf has a waxed upper face that mirrors the sky in glints and a dull, paler underside; both faces were one matt sheet here. `plant.hlsl` tells them apart by the side one looks at (`Under`, `Gloss`), and the rows of dress.PLANTS say how much, how light and how much
+sun a leaf lets through. In a grove by day the median went from 0.029 to 0.019 and the contrast from 0.60 to 0.71 at a quarter pixel.
+
+**Birds.** Nothing lived above the ground. Swallows and blackbirds sit in rows on the power line now, ravens on its poles and in ones to threes beside the road, and before a car that comes on they go up, one after the other, away from it and round together; by the next lap they sit
+there again, on another day elsewhere. Now and then a raven or two cross the road ahead, and two hawks circle in the rising air off the road. They are small, five to twenty pixels, so what is modelled is the outline: the plan of the wings, the spread primaries, the tail,
+the way a swallow sits (`birds_make.py`, meshes out of nothing but numbers). The wings are beaten by the material from three numbers a bird (`shaders/bird.hlsl`), the way they fly is `GlpBirds.cpp`. The simulation does not know of them. An automated run has the same birds
+every time, for its pictures are laid beside another run's; `-GlpBirds=<n>` seats others.
+
+**A picture that tells its place.** F12 puts the picture into the player's own Pictures folder, says so, and its name holds the version, the car, the view, the light, the sky and the camera in the form a stills run takes: a place somebody sends a picture of can be stood at
+again.
+
+**Small things on the glass.** The speed under the chase view no longer runs into its scale above 99 km/h; the type's dark edge is strong enough for white cloud; the keys' legend goes when the car has rolled for six seconds; the title's shade on a tall window lies behind the
+type and not over the whole sky; spray is born behind the tyre, so a wet tyre is dark again; and a fire's lamp no longer stands in a bonnet's clear coat as beige blots.
+
+**A stale model.** 0.96 was built from three old car models: the clean copy the releases are made in had the Golf, the BRZ and the Testarossa of November, of the same size to the byte as the right ones, and nothing in git knows these files. The Golf's door mirror was torn into
+shards by it. Before a release every input is now compared by content between the two copies.
+
+**The lanes' real width.** A car filled 38 % of its lane, on photographs of US 89 it fills 51 to 55: the white line stood on the asphalt's very rim, because the paint had followed the simulation's 5.5 m. It stands at 4.10 m now, and outside it lies what such a road has there, an
+older paved shoulder with its own joint, cracks, stains and a rim eaten away, dusted with the gravel's grey-brown. The simulation's surface is as wide as before; the wheels find the old shoulder as firm as the lane. The bright threads round a worn line were derivatives taken over
+the strip's last pixel; the side of the road comes from the mesh now. At the fork and the merge four slits, 5 to 13 cm wide, stood open between two strips of gravel whose last rows had taken over the other strip's normals but not its heights.
+
+**Asphalt, near and far.** Far off the road was scaly, 3.6 to 4.1 % of contrast in every step from one pixel to sixteen where photographs have 1.2 to 2.7: the stones were drawn out three times along the road at every distance. They are drawn out by the angle one looks at, and what
+is finer than a pixel fades. Close by, on the move, the upscaler averages away what is one pixel wide; the shader takes the camera's own way over the picture and strengthens the grain by it.
+
+**Wet from the seat.** One even sheet became a film of water in reaches, a stride or two wide and tens of metres long, with open stone between them that mirrors less and lies darker: the lightest to the darkest twentieth across the lane 1.25 before, 1.6 to 1.9 now (from outside up to
+4.3), photographs 2.0 to 3.7. Dry asphalt is untouched by it.
+
+**The shoulder's years.** The first give-away of the blind test was the owner's own wish, the burnt orange verge, as one sheet at one strength. It stays burnt orange and gets a history (`Years()` in road_shaders.py, read by the strip and by the country beside it, so that both agree):
+wheels have ground the stones beside the asphalt to a paler, closed surface; paint has come off some stones, each by a lot of its own; the ground holds water in one place and lies washed out in the next; soil comes through. All of it wanders in patches of two to eight metres, for at speed
+nothing smaller is left. The loose stones had a sixth of the light they were given: their vertex colours were decoded twice on the way into the engine. A stone that lies loose mirrors less than a flat floor of them and has the ground's dust on its top: without that the single ones stood on the paint like coal.
+
+**Shade that is not ink.** One clear day in four had shades of navy ink, a fiftieth to a thirtieth of the sunlit road's light and seven to eight times as blue as red. The engine works the shade out from its own cloudless blue, not from the photograph. Each photographed sky says now what its light on the
+land needs on top (`FILL` in dress.py, the dome's tag `GLP.SkyFill`); the picture of the sky and the sunlit land stay as they are. A grade of the picture's shadows was tried and laid aside: it lifts tyres, seams and black trim first and makes them milky.
+
+**A cloud's shadow is seen at its border.** The fields of cloud shadows were a kilometre wide and full only 900 m away, where flat land is a line two pixels high: in three laps nobody could point at one. Clouds of some hundred metres, deep from 60 m on, give sun and shade together within 350 m of the
+driver in 51 % of a lap's moments (21 before) and four borders a lap to cross. sky_shadows.py looks for the places from which a game begins well: the car in the sun, shade in sight. Every game takes another.
+
+**Lamps by the camera's hour.** A lens's units are the screen's, so a tail lamp at midnight was as bright as at noon, and red paint in the picture. It rises with the exposure now, by less than the stops and with a ceiling: the bulb's place burns out, the glass round it stays red (brightest twelfth of the lens
+0.31 of white before, 0.76 now, photographs 0.84). The clear night has twice the air before the range, whose rock had stood there blacker and harsher than by day.
+
+**A screen higher than it is wide.** From the seat its picture ended just before the inner mirror and spent its other side on the door. In such a window the driver looks a little towards the car's middle, five degrees at 8:9, none at 16:9.
+
+**Trees as they stand there.** Seven pines instead of five, four of them dealt out by height, for one with a second top had been 825 of the 1735 grown conifers; their needles are the dark olive of lodgepole now (median 0.155 of white before, 0.080 now, photographs 0.063 to 0.094). In the joined game the same trees went to 0.02 against the sun, black where photographs keep their olive: needles let more light through now, and the darkening from afar, which was made for the old light-green trees, is halved. Aspens hang in masses that overlap,
+with white limbs in the gaps instead of flat pads, and one in twenty is half bare or dying. Cottonwoods have slim hanging leaves with a stalk and a midrib, and dead grey tops here and there. The far groves were strewn with white specks a pixel wide: a leaf that is swollen to keep its crown's area mirrors the sun like a
+plate, so shine and pale undersides fall off between 60 and 200 m. All of it costs nothing: 2,816 million triangles as placed before, 2,688 now.
+
+**Old sagebrush and young, and a verge that grows in.** Fourteen bushes instead of six: seedlings, sprawling ones, some on bare legs, half dead, dead, lopsided, in stands of unequal age, 305,000 of them. Dead wood was black-brown lumps; it is silver grey now, as light as the living bush. The gravel beside the asphalt was a ribbon of one width all
+round the circuit: 47,000 seedlings stand on it in colonies and the meadow's edge goes in and out by metres, by a formula of the place which the shoulder's shader knows too, so that soil lies under the plants and closed stones where it is bare. Not a blade is rooted in the asphalt. The barley has wheel ruts, thin patches and a ragged rim.
+
+**The wooded hills.** The mountain at the road's end looked like crumpled hide. Two causes: the woods took their light from the roof of their crowns, every crown turned another way, and against the noon sun even a small specular gave back twice the light of the wood's own colour, white. A wood takes its light from the slope it stands on now, and
+the far land by day has no gloss. The satellite's picture was taken from above, where a tree is a round blot; from the valley the blot is a level dash. `range_colour.py trees` stands every tree up: each texel takes the colour of what a sight from the circuit's middle meets on its way to it. The range's northern end is drawn on a grid of 16 m instead of 128.
+
+**Life beside the road.** The poles are one network now: wires run on (93 spans, 62 before) to an end with a transformer and a guy, cables go to barns, houses and the gantry's lamps, and the yard lamps hang on service poles. Five of the game's own cars are parked, in a paint and with a dust of their own, solid by a ring of unseen posts. Fences lean,
+wires hang slack, two gates are off their hinge, weeds stand along the walls, and of the 37 cattle eleven stand broadside to the road, where seventeen did. The direction signs are made as a highway department makes them, and a few more stand along the second half of the lap. A struck one lies down with its own post and leaves the others standing. The loop's floor is grey zinc from below and not a navy sheet: in its own shade it had the sky's blue and nothing else.
+
+**From the seat.** The sun visors were pressed into the lining; they are parts of their own now, with an arm, a hem and a gap (`cabin_lib.py`). A dial's figures changed shape from frame to frame, a 200 read 280 and 300: the engine reads every texture 0.7 sizes sharper than the upscaler's input has pixels, so the drawn faces are read softer by more than half of that, but only where a pixel is as wide as a stroke. In the same half second of the same drive a dial laid over its next picture leaves 10.1 % of its contrast, where 0.96 left 14.9: a third calmer, not still.
+Gloved fingers were closed out of the spread hand and lay a finger's width apart; they are drawn beside the middle one first. The outer mirrors show a small part of the mirror's picture enlarged and read it softer, or its pixels stood there as blocks. A wiper lies a hair inside the pane as it is modelled and cut holes into the sun's veil; it is left out of the marks.
+
+**A blow takes the whole front.** A trunk alone left the corners of the nose as they were, and lamps, bumper and wings looked new after a hard hit. Behind the bumper lies a beam that ties them together: it is drawn round the trunk like a bow, so its ends go back and in, wings and lamps with them, the bumper's skin hangs at one end, and a front wheel stands
+askew when its arch is pressed against it (`FGlpBlow`, Beam). Along the folds the paint holds, where it had been a dashed white line; the windscreen's star is white with a crackle for whoever stands outside. Young trees no longer stand between the replay's camera and the wreck, and at dusk that camera opens up by as much as a stop where the wreck lies in the shade of the wood.
+The white saloon, the first car one meets, has a driver and a plate.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

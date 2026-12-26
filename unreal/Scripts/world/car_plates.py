@@ -50,6 +50,7 @@ CARS = {
     "five": dict(kind="eu", text="GRAVEL", ground=WHITE, ink=BLACK, rear=dict(at=(0.0, 0.130)), front=dict(at=(0.0, -0.178)), drop=[{"material": "^Number$"}]),
     "turbohatch": dict(kind="eu", text="BIG AIR", ground=WHITE, ink=BLACK, rear=dict(at=(0.0, -0.146)), front=dict(at=(0.0, -0.182)), drop=[{"node": "^License"}]),
     "estate": dict(kind="eu", text="SUNDAY", ground=CREAM, ink=BLACK, rear=dict(at=(-0.073, -0.083), size=0.96, over=(-0.115, -0.045)), front=dict(at=(0.0, -0.296), hung=True)),
+    "saloon": dict(kind="eu", text="UNCLE 76", ground=CREAM, ink=BLACK, rear=dict(at=(-0.004, 0.022), size=0.94), front=dict(at=(-0.008, -0.2075), size=0.94, lean=0.0, over=(-0.245, -0.170)), drop=[{"material": "^Chrome$", "box": [[-0.26, -0.28, -1.775], [0.25, -0.13, -1.755]]}]),
     "fleet": dict(kind="eu", text="NIGHT 8", ground=WHITE, ink=BLUE, rear=dict(at=(0.0, 0.120)), front=dict(at=(0.0, -0.270))),
     "458": dict(kind="eu", text="9000 RPM", ground=WHITE, ink=BLUE, rear=dict(at=(0.0, -0.088)), front=dict(at=(0.0, -0.182)), drop=[{"node": "^NumberPlate"}]),
     "clio": dict(kind="eu", text="HOT LAP", ground=WHITE, ink=BLACK, rear=dict(at=(0.012, 0.110)), front=dict(at=(0.012, -0.222), lean=5.0), drop=[{"material": "^Plaque$"}]),

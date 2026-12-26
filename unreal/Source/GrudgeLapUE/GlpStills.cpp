@@ -1,10 +1,41 @@
 #include "GlpStills.h"
 
+#include "Components/MeshComponent.h"
+#include "EngineUtils.h"
 #include "GlpLook.h"
 #include "GlpSpace.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogGlpStills, Log, All);
+
+#if WITH_EDITOR
+namespace
+{
+	// For trials of a look (exec=glp.Material:Plants-tree_aspen*:Gloss:0.3): one parameter of the materials on every actor whose label matches, for this start of the game only.
+	FAutoConsoleCommandWithWorldAndArgs MaterialTrial(TEXT("glp.Material"), TEXT("<label, with wildcards> <parameter> <value>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Words, UWorld* World)
+		{
+			if (Words.Num() != 3 || !World)
+			{
+				return;
+			}
+			int32 Meshes = 0;
+			for (TActorIterator<AActor> Actor(World); Actor; ++Actor)
+			{
+				if (Actor->GetActorLabel().MatchesWildcard(Words[0]))
+				{
+					Actor->ForEachComponent<UMeshComponent>(false, [&Words, &Meshes](UMeshComponent* Mesh)
+					{
+						Mesh->SetScalarParameterValueOnMaterials(*Words[1], FCString::Atof(*Words[2]));
+						++Meshes;
+					});
+				}
+			}
+			UE_LOG(LogGlpStills, Log, TEXT("glp.Material: %s = %s on %d mesh(es) of %s"), *Words[1], *Words[2], Meshes, *Words[0]);
+		}));
+}
+#endif
 
 TArray<FGlpStill> GlpStills::Load(const FString& File)
 {

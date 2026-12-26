@@ -145,7 +145,8 @@ void UGlpInstruments::Paint(const FGlpPainter& P, bool bOver) const
 	if (bOver)
 	{
 		// Over the picture the speed itself stands where the eye looks for it, as large as the gear (0.92; until then the distance driven stood there).
-		P.Text(FString::FromInt(FMath::RoundToInt(Speed)), SpeedCentre.X - 90.f, SpeedCentre.Y + 112.f, EAlign::Centre, 180.f, 80.f, FLinearColor::White, true);
+		// No larger than this: three figures must stay clear of the scale's first and last number.
+		P.Text(FString::FromInt(FMath::RoundToInt(Speed)), SpeedCentre.X - 90.f, SpeedCentre.Y + 107.f, EAlign::Centre, 180.f, 62.f, FLinearColor::White, true);
 		P.Text(Unit, SpeedCentre.X - 60.f, SpeedCentre.Y + 138.f, EAlign::Centre, 120.f, 20.f, FGlpPainter::Srgb(0.8f, 0.8f, 0.8f), true);
 	}
 	else
