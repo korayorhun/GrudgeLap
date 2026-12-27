@@ -214,16 +214,24 @@ def players_car(material, name, x, y):
 PROPERTY = {"base": unreal.MaterialProperty.MP_BASE_COLOR, "normal": unreal.MaterialProperty.MP_NORMAL, "roughness": unreal.MaterialProperty.MP_ROUGHNESS, "occlusion": unreal.MaterialProperty.MP_AMBIENT_OCCLUSION,
             "specular": unreal.MaterialProperty.MP_SPECULAR, "metallic": unreal.MaterialProperty.MP_METALLIC, "subsurface": unreal.MaterialProperty.MP_SUBSURFACE_COLOR, "offset": unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET,
             "emissive": unreal.MaterialProperty.MP_EMISSIVE_COLOR, "mask": unreal.MaterialProperty.MP_OPACITY_MASK, "opacity": unreal.MaterialProperty.MP_OPACITY}
+PIN = {"base": "BaseColor", "normal": "Normal", "roughness": "Roughness", "occlusion": "AmbientOcclusion", "specular": "Specular", "metallic": "Metallic", "subsurface": "SubsurfaceColor", "offset": "WorldPositionOffset",
+       "emissive": "EmissiveColor", "mask": "OpacityMask", "opacity": "Opacity", "displacement": "Displacement"}
 
 
 def finish(material, usages=("nanite", "instances"), **outputs):
     """Connects the outputs (name -> expression, (expression, pin) or a number), sets the usages, compiles, saves."""
+    # The editor's Python does not know the material's input for displacement by name: a material that has one hands everything over through one node, whose pins have names.
+    whole = scene.node(material, unreal.MaterialExpressionMakeMaterialAttributes, 200, 0) if "displacement" in outputs else None
+    if whole:
+        material.set_editor_property("use_material_attributes", True)
     for name, source in outputs.items():
         if isinstance(source, (int, float)):
             source = scene.node(material, unreal.MaterialExpressionConstant, -100, 900, r=float(source))
         source, pin = source if isinstance(source, tuple) else (source, "")
-        if not mel.connect_material_property(source, pin, PROPERTY[name]):
+        if not (mel.connect_material_expressions(source, pin, whole, PIN[name]) if whole else mel.connect_material_property(source, pin, PROPERTY[name])):
             raise RuntimeError(f"{material.get_name()}: {name} was not connected")
+    if whole and not mel.connect_material_property(whole, "", unreal.MaterialProperty.MP_MATERIAL_ATTRIBUTES):
+        raise RuntimeError(f"{material.get_name()}: its attributes were not connected")
     if "nanite" in usages:
         mel.set_material_usage(material, unreal.MaterialUsage.MATUSAGE_NANITE)
     if "instances" in usages:
@@ -272,7 +280,8 @@ TRIM = {} if os.environ.get("GLP_NO_TRIM") else {"Buildings": 1.5, "Rural": 3.0,
 NORMALS = {"Road": 14}
 
 
-def nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim=0.0, normals=0):
+def nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim=0.0, normals=0, save=True):
+    """A mesh's settings, with which its build starts; saving waits for that build. For many meshes: all their settings first (save=False), then save them (nanite_all)."""
     # A copy: the property itself is a reference into the mesh, and a mesh given back its own settings is not built again (until something loads it anew).
     settings = mesh.get_editor_property("nanite_settings").copy()
     settings.enabled = nanite
@@ -291,7 +300,16 @@ def nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim=0.0, normal
         settings.fallback_percent_triangles = fallback
     mesh.modify()
     mesh.set_editor_property("nanite_settings", settings)
-    eal.save_loaded_asset(mesh, False)
+    if save:
+        eal.save_loaded_asset(mesh, False)
+
+
+def nanite_all(meshes, *settings):
+    """The same settings for many meshes, whose builds run side by side: a third of the time of one after the other (0.98: the range's 238 tiles took over half an hour)."""
+    for mesh in meshes:
+        nanite_settings(mesh, *settings, save=False)
+    for mesh in meshes:
+        eal.save_loaded_asset(mesh, False)
 
 
 def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=True, distance_field=0.0, trim=None):
@@ -320,8 +338,7 @@ def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=Tr
             log(f"{path} has changed since its import; world/stale.py clears it before the next run")
         found = imported()
         if entry["recipe"] != recipe:
-            for mesh in found:
-                nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim, normals)
+            nanite_all(found, nanite, preserve, fallback, lerp_uvs, trim, normals)
             entry["recipe"] = recipe
             stale.save(record)
             log(f"{folder}: {len(found)} mesh(es) rebuilt in {time.time() - t0:.0f} s")
@@ -356,8 +373,7 @@ def meshes(package, path, nanite=True, preserve=None, fallback=None, lerp_uvs=Tr
     if not found:
         raise RuntimeError(f"no mesh came out of {path}")
     t1 = time.time()
-    for mesh in found:
-        nanite_settings(mesh, nanite, preserve, fallback, lerp_uvs, trim, normals)
+    nanite_all(found, nanite, preserve, fallback, lerp_uvs, trim, normals)
     record = stale.load()
     record[folder] = {"source": path, "stamp": stamp(path), "recipe": recipe}
     stale.save(record)

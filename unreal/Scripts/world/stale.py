@@ -14,7 +14,7 @@ UNREAL = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 RECORD = os.path.join(UNREAL, "Import", "World", "imported.json")
 CONTENT = os.path.join(UNREAL, "Content", "World")
 
-PACKAGES = {"ground": ["Ground"], "plants": ["Cover", "Woody", "Conifer"], "rural": ["Rural"], "steel": ["Steel"], "road": ["Road"], "buildings": ["Buildings"], "range": ["Range"], "look": [], "sky": ["Sky"], "cars": ["Cars"], "heavy": [], "paint": [], "parked": [], "crash": ["Crash"], "birds": ["Birds"]}
+PACKAGES = {"ground": ["Ground"], "plants": ["Cover", "Woody", "Conifer"], "rural": ["Rural"], "steel": ["Steel"], "road": ["Road"], "buildings": ["Buildings"], "range": ["Range"], "look": [], "sky": ["Sky"], "cars": ["Cars"], "heavy": [], "paint": [], "parked": [], "crash": ["Crash"], "birds": ["Birds"], "animals": ["Animals"]}
 LATER = {}     # as dress.py's: only when asked for by name
 
 

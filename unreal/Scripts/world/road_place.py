@@ -1,6 +1,8 @@
-"""Where the shoulder's real stones lie: gravel patches along the strip, single stones on the asphalt's rim, rocks on the outer verge.
+"""Where the shoulder's single stones lie: on the asphalt's rim, on the strip, on the banks, and rocks on the outer verge. (The gravel itself is the strip's own relief since 0.98, road_shaders.py Gravel;
+until then patches of modelled stones lay on its flat print.)
 Usage: python road_place.py
-Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz, Terrain/heights.npz, Road/shaped.npz (road_edge.py) and Road/T_Road_Noise.png; writes into Import/World/Road:
+Reads Import/track.glb, Import/World/Data (world.json, frames.f32), Plan/plan.npz, Terrain/heights.npz, Road/shaped.npz and level.npz (road_edge.py) and the road's maps (road_relief.py); writes into
+Import/World/Road:
   place_<mesh>.f32     rows of 9 floats as scatter.py's: x east, height, z south, yaw (degrees), scale, normal x, normal z, tint 0..1, variant 0..1; metres
   placements.json      for every mesh its .glb, its table, how far it is drawn (metres) and whether it throws the sun's shadow
 Nothing lies on bridges, ramps and the loop, nor on another road's asphalt where two part. What stands higher than a hand keeps eight metres from the asphalt:
@@ -10,27 +12,29 @@ import os
 
 from road_lib import *
 from road_fork import Track
+from road_edge import hollow
+from road_relief import Relief
 
 WORLD = os.path.dirname(OUT)
 EARTH = {"Straight", "Curve", "Hill", "Dip", "BankedCurve", "Spline"}
 STRIP, DROP = 2.6, 0.07
+PATHS = ("Common", "Speed", "Stunt", "Final")
 
 
-def closed(x, z, d):
-    """How closed the stones lie at a place of the shoulder, 0 to 1: road_shaders.py's Years (gravel) and Abroad in numbers, so that the modelled stones lie where the strip's picture has stones
-    and not on the soil between them. x east, z south, d metres from the asphalt."""
-    tile = read_rgb(os.path.join(OUT, "T_Road_Noise.png")).astype(np.float64) / 255.0
-    from scipy import ndimage as ndi
-
-    def noise(u, v, k):
-        return ndi.map_coordinates(tile[..., k], [v * len(tile) - 0.5, u * len(tile) - 0.5], order=1, mode="grid-wrap")
-
-    far = [noise(x / 47.0, z / 47.0, k) for k in (0, 1)]
-    near, mid = noise(x / 6.3, z / 6.3, 0), noise((0.8 * x - 0.6 * z) / 21.0 + 0.35 * far[0], (0.6 * x + 0.8 * z) / 21.0 + 0.35 * far[1], 1)
-    waves = np.sin(0.231 * x + 0.118 * z + 1.3) + 0.8 * np.sin(-0.137 * x + 0.262 * z + 4.1) + 0.7 * np.sin(0.071 * x - 0.049 * z + 0.4) + 0.45 * np.sin(0.43 * x + 0.31 * z + 2.2)
-    away = d + 1.4 * smoothstep(-0.10, 1.00, waves) - 0.5
-    gravel = 1.00 - 0.30 * smoothstep(0.7, 2.3, away) - 0.62 * smoothstep(1.9, 4.2, away) + 0.16 * (4.0 * near - 2.0) + 0.32 * (4.0 * mid - 2.0) + 0.14 * (4.0 * far[1] - 2.0)
-    return smoothstep(0.32, 0.66, gravel)
+def laid(paths, sides, s, d):
+    """The height of the strip's mesh at metres along a path and out from the asphalt, from road_edge.py's level stretches; nan where there is none."""
+    level = np.load(os.path.join(OUT, "level.npz"))
+    columns, begins = int(level["columns"]), np.concatenate([[0], level["ends"][:-1]])
+    out = np.full(len(s), np.nan)
+    for name, side, a, b in zip(level["names"], level["sides"], begins, level["ends"]):
+        place, height = level["place"][a:b].reshape(-1, columns, 2).astype(np.float64), level["height"][a:b].reshape(-1, columns).astype(np.float64)
+        along = place[:, 0, 1]
+        for i in np.flatnonzero((paths == PATHS.index(str(name))) & (sides == side) & (s >= along[0]) & (s <= along[-1])):
+            k = min(np.searchsorted(along, s[i], side="right") - 1, len(along) - 2)
+            t = (s[i] - along[k]) / (along[k + 1] - along[k])
+            if d[i] <= min(place[k, -1, 0], place[k + 1, -1, 0]):
+                out[i] = np.interp(d[i], place[k, :, 0], height[k]) * (1.0 - t) + np.interp(d[i], place[k + 1, :, 0], height[k + 1]) * t
+    return out
 
 
 def main():
@@ -82,7 +86,9 @@ def main():
         free = look(road, x, z) > np.where(d < 0, own_way - 0.25, np.minimum(clear, own_way - 0.02) if clear < 1.0 else clear)
         keep = inside & free
         size = np.broadcast_to(scale, x.shape)
-        rows = np.stack([x, y - np.broadcast_to(sink, x.shape), z, dice.uniform(0, 360, len(x)), size, normal[:, 0] / normal[:, 1], normal[:, 2] / normal[:, 1], dice.random(len(x)), dice.random(len(x))], 1)[keep].astype(np.float32)
+        # The last four columns do not go to the engine: path, metres along it, out from the asphalt, side.
+        rows = np.stack([x, y - np.broadcast_to(sink, x.shape), z, dice.uniform(0, 360, len(x)), size, normal[:, 0] / normal[:, 1], normal[:, 2] / normal[:, 1], dice.random(len(x)), dice.random(len(x)),
+                         f[:, 0], f[:, 13] + on, d, side], 1)[keep]
         add(meshes, rows)
 
     def add(meshes, rows):
@@ -90,51 +96,27 @@ def main():
         for k, name in enumerate(meshes):
             tables[name] = np.concatenate([tables[name], rows[pick == k]]) if name in tables else rows[pick == k]
 
-    patches = [f"gravel_{k}" for k in range(1, 6)]
-    # the loose middle of the strip, then fewer and deeper ones next to the asphalt, where tyres have pressed them in, and at the soil's edge
-    where = spots(0.95, lambda n: np.clip(rng.normal(1.18, 0.30, n), 0.62, 1.9))
-    put(patches, where, rng.uniform(0.85, 1.25, len(where[0])), rng.uniform(0.0, 0.004, len(where[0])))
-    where = spots(0.35, lambda n: rng.uniform(0.18, 0.55, n))
-    put(patches, where, rng.uniform(0.55, 0.85, len(where[0])), rng.uniform(0.003, 0.007, len(where[0])))
-    where = spots(0.30, lambda n: rng.uniform(1.7, 2.35, n))
-    put(patches, where, rng.uniform(0.8, 1.3, len(where[0])), rng.uniform(0.004, 0.012, len(where[0])))
-    # single stones: flung onto the asphalt's rim, and the odd big one on the strip
-    small = [f"stone_{a}_s" for a in "abcdef"]
+    # Sizes run without a gap from grit to a small fist, many small and few large ones: smaller ones than these are the strip's relief.
+    small, middling, big = ([f"stone_{a}_{size}" for a in "abcdef"] for size in "sml")
+    grown = lambda n, low, high, power=2.4: low * (1.0 - rng.random(n) * (1.0 - (low / high) ** (power - 1.0))) ** (-1.0 / (power - 1.0))
+    # flung onto the asphalt's rim
     where = spots(3.0, lambda n: -np.minimum(rng.exponential(0.13, n) + 0.02, 0.9))
-    put(small, where, rng.uniform(0.45, 1.25, len(where[0])))
-    where = spots(0.35, lambda n: -np.minimum(rng.exponential(0.10, n) + 0.05, 0.5))
-    put([f"stone_{a}_m" for a in "abcdef"], where, rng.uniform(0.6, 1.0, len(where[0])))
-    where = spots(0.22, lambda n: np.clip(rng.normal(1.35, 0.5, n), 0.2, 2.6))
-    put([f"stone_{a}_l" for a in "abcdef"], where, rng.uniform(0.7, 1.6, len(where[0])), 0.002)
+    put(small, where, grown(len(where[0]), 0.45, 1.7))
+    where = spots(0.25, lambda n: -np.minimum(rng.exponential(0.10, n) + 0.05, 0.5))
+    put(middling, where, grown(len(where[0]), 0.55, 1.2))
+    # against the broken edge, thickest right beside it, and all over the strip
+    where = spots(1.8, lambda n: np.minimum(rng.exponential(0.24, n) - 0.03, 0.9))
+    put(middling, where, grown(len(where[0]), 0.60, 1.9))
+    where = spots(1.1, lambda n: rng.uniform(0.3, 3.2, n))
+    put(middling, where, grown(len(where[0]), 0.90, 2.0))
+    where = spots(0.40, lambda n: rng.uniform(0.1, 3.3, n))
+    put(big, where, grown(len(where[0]), 0.80, 1.7))
     # rocks: fist-sized ones (a wheel rolls over them) from the strip's end on, big ones only out of the car's way
     where = spots(0.05, lambda n: rng.gamma(2.0, 0.9, n) + 2.6)
     where = [a[where[3] < 8.0] for a in where]
     put([f"rock_{k}" for k in (1, 2, 4, 5)], where, 0.105 / np.array((0.12, 0.20, 0.16, 0.24)).mean() * rng.uniform(0.55, 1.05, len(where[0])), on_strip=False)
     where = spots(0.05, lambda n: rng.uniform(8.3, 15.0, n))
     put([f"rock_{k}" for k in range(1, 7)], where, rng.uniform(0.7, 1.25, len(where[0])), on_strip=False, clear=8.0)
-    # over the line where the strip dips into the soil, which showed the terrain's one-metre triangles
-    where = spots(0.60, lambda n: rng.uniform(2.0, 3.0, n))
-    put(patches, where, rng.uniform(0.6, 1.1, len(where[0])), rng.uniform(0.004, 0.012, len(where[0])), on_strip=False)
-    # Pebbles of one to four centimetres along the asphalt's broken edge, thickest right beside it and none on the lanes, and grit between them. road_materials.py lays every patch 14 mm
-    # deeper than it was made; here most of that is taken back, or only their few biggest stones would show. What is added comes after all that is there: the random numbers before it stay.
-    where = spots(4.0, lambda n: np.minimum(rng.exponential(0.24, n) - 0.03, 0.8))
-    put([f"stone_{a}_m" for a in "abcdef"], where, rng.uniform(0.45, 1.35, len(where[0])), 0.001)
-    where = spots(1.0, lambda n: np.minimum(rng.exponential(0.30, n), 0.8))
-    put([f"stone_{a}_l" for a in "abcdef"], where, rng.uniform(0.55, 0.95, len(where[0])), 0.002)
-    where = spots(0.8, lambda n: rng.uniform(0.30, 0.80, n))
-    put(patches, where, rng.uniform(0.75, 1.15, len(where[0])), rng.uniform(-0.012, -0.009, len(where[0])))
-
-    # Seen from the car the strip's picture of stones is squeezed flat, chips of bark; what stands up out of it makes it gravel. As much again along the middle, half of it lying higher than the
-    # patches above, with numbers of its own; and of all the patches those go that would lie on bare soil.
-    dice = np.random.default_rng(9704)
-    where = spots(1.15, lambda n: np.clip(dice.normal(1.15, 0.42, n), 0.50, 2.2), dice=dice)
-    put(patches, where, dice.uniform(0.80, 1.25, len(where[0])), dice.uniform(-0.008, 0.002, len(where[0])), dice=dice)
-    where = spots(0.45, lambda n: dice.uniform(0.10, 0.55, n), dice=dice)
-    put(patches, where, dice.uniform(0.55, 0.90, len(where[0])), dice.uniform(-0.006, 0.002, len(where[0])), dice=dice)
-    for name in patches:
-        rows = tables[name]
-        x, z = rows[:, 0].astype(np.float64), rows[:, 2].astype(np.float64)
-        tables[name] = rows[dice.random(len(rows)) < closed(x, z, look(road, x, z))]
 
     # The banked bend's slopes stand before the driver like a cut bank: gravel in their rills, stones that have come to rest on them, more of them at the foot, which on the bend's outer side is
     # the asphalt's edge. No rock here is larger than a fist, for a wheel can reach all of it and the simulation knows none of them. All of this has numbers of its own.
@@ -144,15 +126,12 @@ def main():
     # The side whose outward way (r times the side) goes down with the normal's lean is the bend's inner one.
     down = np.sign((frames[:, 7] * frames[:, 10] + frames[:, 9] * frames[:, 12]))
     inner, outer = ([steep * (down * side == way) for side in (-1.0, 1.0)] for way in (1.0, -1.0))
-    both, rocks, big = [steep, steep], [f"rock_{k}" for k in (1, 2, 4, 5)], [f"stone_{a}_l" for a in "abcdef"]
+    both, rocks = [steep, steep], [f"rock_{k}" for k in (1, 2, 4, 5)]
 
     def slope(meshes, per_metre, share, distance, low, high, sink=0.0):
         where = spots(per_metre, distance, share=share, dice=own)
         put(meshes, where, own.uniform(low, high, len(where[0])), sink, on_strip=False, dice=own)
-    slope(patches, 1.2, both, lambda n: np.clip(own.normal(1.7, 0.6, n), 0.6, 2.9), 0.7, 1.1, 0.004)
-    slope(patches, 0.8, inner, lambda n: np.clip(own.normal(3.2, 0.45, n), 2.3, 4.4), 0.7, 1.1, 0.006)
-    slope(patches, 0.5, outer, lambda n: own.uniform(2.4, 4.0, n), 0.7, 1.1, 0.006)
-    slope(big, 2.2, both, lambda n: own.uniform(0.5, 3.6, n), 0.8, 1.9, 0.003)
+    slope(big, 4.5, both, lambda n: own.uniform(0.4, 3.9, n), 0.7, 2.3, 0.003)
     slope(big, 2.4, inner, lambda n: np.clip(own.normal(3.1, 0.4, n), 2.0, 4.4), 0.9, 2.1, 0.004)
     slope(big, 2.0, outer, lambda n: 0.10 + np.minimum(own.exponential(0.20, n), 0.8), 0.6, 1.3, 0.002)
     slope(rocks, 0.26, both, lambda n: own.uniform(1.0, 3.6, n), 0.30, 0.55, 0.010)
@@ -169,49 +148,54 @@ def main():
         start = points[mine[1]]                                                                  # at the asphalt's edge
         ahead, aside = ((points[mine[k]] - points[mine[0]]) * (1, 0, 1) for k in (columns, columns - 1))
         ahead, aside = ahead / np.linalg.norm(ahead), aside / np.linalg.norm(aside)
-        for meshes, count, reach, low, high in ((patches, 5, 1.3, 0.55, 0.95), (big, 34, 3.4, 0.6, 1.5), (small[:3] + [f"stone_{a}_m" for a in "abcdef"], 60, 2.6, 0.7, 1.4), (rocks, 3, 3.0, 0.35, 0.6)):
+        for meshes, count, reach, low, high in ((big, 34, 3.4, 0.6, 1.5), (small[:3] + middling, 60, 2.6, 0.7, 1.4), (rocks, 3, 3.0, 0.35, 0.6)):
             far, wide = reach * own.random(count) ** 1.6 + 0.1, own.uniform(0.45, STRIP + 0.3, count)
             q = start + ahead * far[:, None] + aside * wide[:, None]
             soil = look(drawn, q[:, 0], q[:, 2])
-            add(meshes, np.stack([q[:, 0], soil, q[:, 2], own.uniform(0, 360, count), own.uniform(low, high, count), 0.0 * far, 0.0 * far, own.random(count), own.random(count)], 1).astype(np.float32))
+            add(meshes, np.stack([q[:, 0], soil, q[:, 2], own.uniform(0, 360, count), own.uniform(low, high, count), 0.0 * far, 0.0 * far, own.random(count), own.random(count), 0.0 * far - 1.0, 0.0 * far, 0.0 * far, 0.0 * far], 1))
 
-    # What lies on ground that road_edge.py has shaped lies on its rills and fans: small things on the very spot, a patch a metre wide on the mean of what is under it and a little
-    # into it, so that its stones show in the hollows and not as a sheet over them.
+    # Everything within reach of the strip lies on its relief: on the mesh of road_edge.py, its rills and fans too, raised by what the engine raises it at that very spot, and a tenth of its size deep in it.
     from scipy.spatial import cKDTree
     firm = np.flatnonzero((place[:, 0] * STRIP > 0.06) & (points[:, 1] > look(drawn, points[:, 0], points[:, 2]) - 0.02))
     points, normals = points[firm], normals[firm]
-    tree = cKDTree(points[:, [0, 2]])
+    tree, relief = cKDTree(points[:, [0, 2]]), Relief()
+    size_of = {"s": 0.012, "m": 0.026, "l": 0.045}
     seated = 0
     for name, rows in tables.items():
-        gap, nearest = tree.query(rows[:, [0, 2]].astype(np.float64), distance_upper_bound=0.13)
+        path, along, d, side = rows[:, 9].astype(int), rows[:, 10], rows[:, 11], rows[:, 12]
+        mesh = np.where(d <= 0.0, rows[:, 1], np.where(path >= 0, laid(path, side, along, d) + hollow(d), np.nan))      # the engine raises the strip from the wheels' height, not from its mesh
+        lean = rows[:, 5:7].copy()
+        gap, nearest = tree.query(rows[:, [0, 2]], distance_upper_bound=0.13)
         for i in np.flatnonzero(np.isfinite(gap)):
             at, up = points[nearest[i]], normals[nearest[i]]
-            if name.startswith("gravel"):
-                under = tree.query_ball_point(rows[i, [0, 2]].astype(np.float64), 0.32 * float(rows[i, 4]))
-                up = normals[under].mean(0) if under else up
-                rest = points[under] - rows[i, [0, 1, 2]] if under else at[None] - rows[i, [0, 1, 2]]
-                height = np.quantile(rest[:, 1] + (rest[:, 0] * up[0] + rest[:, 2] * up[2]) / up[1], 0.40)
-                rows[i, 1] += height
-            else:
-                rows[i, 1] = at[1] - ((rows[i, 0] - at[0]) * up[0] + (rows[i, 2] - at[2]) * up[2]) / up[1] - 0.004
-            rows[i, 5], rows[i, 6] = up[0] / up[1], up[2] / up[1]
-            seated += 1
-    print(f"  {seated} set on the shaped ground of road_edge.py")
+            mesh[i], lean[i] = at[1] - ((rows[i, 0] - at[0]) * up[0] + (rows[i, 2] - at[2]) * up[2]) / up[1] + hollow(d[i]), (up[0] / up[1], up[2] / up[1])
+        on = np.flatnonzero(np.isfinite(mesh) & (path >= 0) & (d > -1.0) & (d < 3.6))
+        if len(on):
+            size = size_of.get(name[-1], 0.16) * rows[on, 4]
+            raised = []
+            for a in np.arange(5) * 2 * math.pi / 5:                                     # five places under it
+                out, on_ = d[on] + 0.25 * size * math.cos(a), along[on] + 0.25 * size * math.sin(a)
+                where = path[on], on_, out, side[on], rows[on, 0], rows[on, 2]
+                raised.append(np.where(out < 0.0, np.maximum(relief.gravel(*where), relief.rim(path[on], on_, side[on] * (5.5 + out))), relief.gravel(*where)))
+            rows[on, 1] = mesh[on] + 0.001 * np.mean(raised, 0) - 0.10 * size
+            rows[on, 5:7] = lean[on]
+            seated += len(on)
+    print(f"  {seated} set on the shoulder's relief")
 
-    how = {"gravel": (70, True), "stone_s": (22, False), "stone_m": (40, True), "stone_l": (60, True), "rock": (220, True)}
+    how = {"stone_s": (22, False), "stone_m": (40, True), "stone_l": (60, True), "rock": (220, True)}
     entries, triangles = {}, 0
     # Between two branches the gravel lies where road_fork.py puts it.
     junctions = Track(os.path.join(os.path.dirname(WORLD), "track.glb"), os.path.join(WORLD, "Terrain", "heights.npz")).junctions
     for name, rows in sorted(tables.items()):
         for j in junctions:
-            y = j.seat(rows[:, [0, 2]].astype(np.float64))
+            y = j.seat(rows[:, [0, 2]])
             rows[:, 1] = np.where(np.isfinite(y), y - 0.003, rows[:, 1])
             rows = rows[y != -np.inf]
-        rows.tofile(os.path.join(OUT, f"place_{name}.f32"))
+        rows[:, :9].astype(np.float32).tofile(os.path.join(OUT, f"place_{name}.f32"))
         cull, shadow = how[name.split("_")[0] if not name.startswith("stone") else "stone_" + name[-1]]
         entries[name] = {"file": f"{name}.glb", "rows": f"place_{name}.f32", "count": len(rows), "cull": cull, "shadow": shadow}
     json.dump({"rows": "x east, height, z south, yaw, scale, normal x, normal z, tint, variant (metres, degrees)", "meshes": entries}, open(os.path.join(OUT, "placements.json"), "w"), indent=1)
-    print(f"  {metres_of_road} m of road on earth; " + ", ".join(f"{sum(len(r) for n, r in tables.items() if n.startswith(k))} {k}" for k in ("gravel", "stone", "rock")))
+    print(f"  {metres_of_road} m of road on earth; " + ", ".join(f"{sum(len(r) for n, r in tables.items() if n.startswith(k))} {k}" for k in ("stone", "rock")))
 
 
 if __name__ == "__main__":

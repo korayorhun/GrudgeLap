@@ -129,6 +129,14 @@ public sealed class TerrainField
     public float RollingAmplitude { get; init; } = 2.2f;
     /// <summary>Height of the hills that ring the circuit beyond the outermost road, metres.</summary>
     public float HillAmplitude { get; init; } = 40f;
+    /// <summary>
+    /// The ring is open towards the mountains (0.98): the plain runs to their foot, as it does in the valley. Until 0.97 invented hills
+    /// under a closed wood stood there and hid between a third and a half of the range. The opening is a sector seen from the circuit's
+    /// middle: its direction (the range fills 107 degrees, its highest peak stands eleven degrees from the middle of them), the cosines
+    /// of the angles within which the ring is gone (54 degrees) and from which it stands whole (71), and the share of its height that
+    /// stays as swells, because a plain as flat as a table shows nothing of its depth.
+    /// </summary>
+    private const float OpenX = 0.899f, OpenZ = -0.438f, OpenWithin = 0.588f, OpenUntil = 0.326f, OpenSwell = 0.1f;
 
     /// <summary>
     /// Flattens the ground under a building (0.13): a disc of <paramref name="radius"/> at <paramref name="centre"/>'s
@@ -483,7 +491,7 @@ public sealed class TerrainField
     /// The ground with no roads: a broad swell and three octaves of rolling value noise around the circuit (the swell
     /// since 0.13, when the plain was given the relief of real farmland: long rises of a few metres over a few hundred,
     /// smaller undulations on them), and beyond the outermost road a ring of hills that rises over half a kilometre
-    /// and fades again before the far plane.
+    /// and fades again before the far plane, open towards the mountains (<see cref="Openness"/>).
     /// </summary>
     public float Base(float x, float z)
     {
@@ -508,13 +516,37 @@ public sealed class TerrainField
             var squared = along * along + across * across;
             if (squared < 25f) rolling += rise.Height * MathF.Exp(-0.5f * squared);
         }
-        var outside = MathF.Max(MathF.Max(_minX - 140f - x, x - _maxX - 140f), MathF.Max(_minZ - 140f - z, z - _maxZ - 140f));
-        if (outside <= 0f || HillAmplitude <= 0f) return rolling;
+        return Outside(x, z) <= 0f ? rolling : rolling + (Ring(x, z) - Cleared(x, z));
+    }
+
+    /// <summary>Metres beyond the ground that belongs to the roads: their box and 140 m round it.</summary>
+    private float Outside(float x, float z) =>
+        MathF.Max(MathF.Max(_minX - 140f - x, x - _maxX - 140f), MathF.Max(_minZ - 140f - z, z - _maxZ - 140f));
+
+    /// <summary>Height of the ring of hills at a point were it closed, metres.</summary>
+    private float Ring(float x, float z)
+    {
+        var outside = Outside(x, z);
+        if (outside <= 0f || HillAmplitude <= 0f) return 0f;
         var ramp = MathUtil.SmoothStep(outside / 550f);
         var fade = 1f - MathUtil.SmoothStep((outside - 1500f) / 700f);
         var h = ValueNoise(x / 520f, z / 520f, _seed + 31) * 0.6f + ValueNoise(x / 180f, z / 180f, _seed + 37) * 0.25f + 0.55f;
-        return rolling + MathF.Max(h, 0f) * HillAmplitude * ramp * fade;
+        return MathF.Max(h, 0f) * HillAmplitude * ramp * fade;
     }
+
+    /// <summary>
+    /// How far the ring is open at a point: 1 over the plain towards the mountains, 0 where the hills stand. It begins ten metres out,
+    /// past the last hedge of the farms, so that nothing the simulation knows changes its height.
+    /// </summary>
+    public float Openness(float x, float z)
+    {
+        var (dx, dz) = (x - _centre.X, z - _centre.Z);
+        var cosine = (dx * OpenX + dz * OpenZ) / MathF.Max(MathF.Sqrt(dx * dx + dz * dz), 1f);
+        return MathUtil.SmoothStep((cosine - OpenUntil) / (OpenWithin - OpenUntil)) * MathUtil.SmoothStep((Outside(x, z) - 10f) / 50f);
+    }
+
+    /// <summary>Metres of hill the opening takes away at a point: with them the ground is the closed ring's again.</summary>
+    public float Cleared(float x, float z) => Ring(x, z) * (1f - OpenSwell) * Openness(x, z);
 
     private static (int, int) CellOf(float x, float z) => ((int)MathF.Floor(x / CellSize), (int)MathF.Floor(z / CellSize));
 

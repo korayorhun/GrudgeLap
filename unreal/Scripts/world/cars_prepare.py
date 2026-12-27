@@ -17,16 +17,19 @@ sys.path.insert(0, os.path.dirname(HERE))
 from prepare_car_model import find_node, load, merge, save
 IMPORT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import")
 DRIVER = os.path.join(IMPORT, "Cars", "driver", "driver_{}.glb")
+CIVIL = os.path.join(IMPORT, "Cars", "driver", "civil_{}.glb")
 
 
-def seat_driver(path, figure):
-    """The figure at the wheel (driver.py) in a node of its own beside the body: Outside, the level's name for what only shows from outside the car. build_scene.rig_car tags it
-    GLP.Exterior (the traffic's copies keep it) and GLP.OutsideOnly (from the driver's seat only its shadow is drawn). It comes in after prepare_model_car.py, whose searches for
-    the mirrors' glass and the holes in the floor would take it for a part of the car."""
+def seat_driver(path, *figures):
+    """The figures at the wheel (driver.py's racing driver, civil_driver.py's man in everyday clothes for the traffic) in a node of their own beside the body: Outside, the level's name for what only shows
+    from outside the car. build_scene.rig_car tags it GLP.Exterior (the traffic's copies keep it) and GLP.OutsideOnly (from the driver's seat only its shadow is drawn). They come in after
+    prepare_model_car.py, whose searches for the mirrors' glass and the holes in the floor would take them for a part of the car."""
     doc, blob = load(path)
-    made, data = load(figure)
-    meshes, first = merge(doc, blob, made, data)["meshes"], len(doc["nodes"])
-    doc["nodes"] += [{"name": f"Mdl_{n['name']}", "mesh": meshes + n["mesh"]} for n in made["nodes"]]
+    first = len(doc["nodes"])
+    for figure in figures:
+        made, data = load(figure)
+        meshes = merge(doc, blob, made, data)["meshes"]
+        doc["nodes"] += [{"name": f"Mdl_{n['name']}", "mesh": meshes + n["mesh"]} for n in made["nodes"]]
     doc["nodes"].append({"name": "Outside", "children": list(range(first, len(doc["nodes"])))})
     doc["nodes"][find_node(doc, "PlayerCar")]["children"].append(len(doc["nodes"]) - 1)
     save(path, doc, blob)
@@ -40,7 +43,8 @@ def main():
     beside = lambda path: os.path.splitext(path)[0] + ".json"
     makers = [os.path.join(os.path.dirname(HERE), f"{name}.py") for name in ("prepare_model_car", "prepare_car_model", "car_mirrors", "car_blockers", "car_panes", "car_bands")]
     figure = lambda path: DRIVER.format(os.path.splitext(os.path.basename(path))[0])
-    changed = lambda path: max(os.path.getmtime(p) for p in (path, beside(path), figure(path), *makers) if os.path.exists(p))
+    civil = lambda path: CIVIL.format(os.path.splitext(os.path.basename(path))[0])
+    changed = lambda path: max(os.path.getmtime(p) for p in (path, beside(path), figure(path), civil(path), *makers) if os.path.exists(p))
     keys = sys.argv[1:] or [k for k, p in models.items() if not os.path.exists(target(k)) or os.path.getmtime(target(k)) < changed(p)]
     for key in keys:
         if key not in models:
@@ -54,7 +58,7 @@ def main():
             doc["asset"].setdefault("extras", {})["glp"] = json.load(open(beside(models[key]), encoding="utf-8"))
             save(target(key), doc, blob)
         if os.path.exists(DRIVER.format(key)) and not os.environ.get("GLP_NO_DRIVER"):
-            seat_driver(target(key), DRIVER.format(key))
+            seat_driver(target(key), *(p for p in (DRIVER.format(key), CIVIL.format(key)) if os.path.exists(p)))
 
 
 if __name__ == "__main__":

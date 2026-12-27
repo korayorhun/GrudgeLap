@@ -35,6 +35,7 @@ struct FGlpBlow
 	uint32 Seed = 1;
 	double Time = 0.0;                            // on the recorder's clock (FGlpCrash)
 	bool bCrash = false;
+	uint8 Boughs = 0;                             // the side windows that a struck tree's boughs have come in through: 1 the left one, 2 the right one
 };
 
 /**

@@ -17,9 +17,14 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial import cKDTree
 
+import rural_bays
+import rural_ground
+import rural_left
 import rural_lines
 import rural_parked
+import rural_trodden
 import rural_wayside
+import steel_barricades
 
 BAY = 3.0
 CROSSING, LINE = 1640.0, (-344.5, 174.0)   # OriginalInspiredTrack.CrossingDistance on the Speed route; Train.LineFrom and LineTo
@@ -296,7 +301,8 @@ def main():
         rows[:, 8] = (deal + 0.5) / kinds
         tables[kind] = [tuple(r) for r in rows]
         print(f"{kind}: {len(rows)} bays, {int((deal == kinds - 1).sum())} down" + (f", {int((deal == 6).sum() + (deal == 7).sum())} slack" if kinds == 9 else ""))
-    for name, rows in tables.items():
+    # The lines, their slopes and their leaning are these; which bay stands where, and how long it is, rural_bays.py says. What follows keeps to the places above, so that nothing else moves with a new deal.
+    for name, rows in {**tables, **rural_bays.lay(tables, height)}.items():
         write(name, rows)
     print(f"{len(runs)} runs in {len(lines)} lines, {sum(len(v) for v in tables.values())} pieces, {skipped} bays left out at roads and rails")
 
@@ -435,10 +441,16 @@ def main():
             q = np.array([fx, fz]) + along * (field["size"][0] * 0.31 + 0.25 * math.sin(i * 1.7)) + side * (i - (count - 1) / 2.0) * 12.2
             if layer(road, *q) > 13.0:
                 thing("wheel_line", *q, math.degrees(yaw) + 90.0)
+    write("left_solid", rural_left.lay(thing, small, height) + rural_left.yards(rural_trodden.buildings(source), bales, height))
+    small.update(rural_ground.lay(source))
+    for file in os.listdir(out):                           # built.py sets every such table it finds: that of a thing renamed or taken away must go
+        if file.startswith("small_") and file.endswith(".f32") and file[6:-4] not in small:
+            os.remove(os.path.join(out, file))
     for name, rows in small.items():
         write("small_" + name, rows)
 
     counts.update(rural_wayside.lay(source, out, height))
+    counts.update(steel_barricades.lay(source, out, height))
     json.dump(rural_parked.rows(height), open(os.path.join(out, "parked.json"), "w"), indent=1)
     path = os.path.join(out, "placed.json")
     json.dump(counts, open(path, "w"), indent=1)

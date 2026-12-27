@@ -41,6 +41,27 @@ USpotLightComponent* GlpLamps::Spot(AActor* Owner, USceneComponent* Parent, cons
 	return Light;
 }
 
+UPointLightComponent* GlpLamps::Bulb(AActor* Owner, USceneComponent* Parent, const FVector& Relative, float Candela, const FLinearColor& Colour, float RadiusCm)
+{
+	if (!Owner || !Parent)
+	{
+		return nullptr;
+	}
+	UPointLightComponent* Light = NewObject<UPointLightComponent>(Owner);
+	Light->SetMobility(EComponentMobility::Movable);
+	Light->SetupAttachment(Parent);
+	Light->SetRelativeLocation(Relative);
+	Light->SetIntensityUnits(ELightUnits::Candelas);
+	Light->SetIntensity(Candela);
+	Light->SetLightColor(Colour);
+	Light->SetSourceRadius(3.f);
+	Light->SetAttenuationRadius(RadiusCm);
+	Light->SetCastShadows(true);
+	Light->bAllowMegaLights = true;
+	Light->RegisterComponent();
+	return Light;
+}
+
 UStaticMeshComponent* GlpLamps::Glow(AActor* Owner, USceneComponent* Parent, const FTransform& Relative, const FGlpLampAssets& Assets,
 	const FLinearColor& Colour, float Luminance, float RadiusCm, EGlow Kind)
 {

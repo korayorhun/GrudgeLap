@@ -271,25 +271,25 @@ def yarrow(palette, seed, stems_=5, height=(0.30, 0.50), tone=0.15, radius=0.035
     p, d = stems.at(i, s)
     feather(m, p, np.tile(ring(r, per), n) + r.uniform(0, 6.28, n)[i], r.uniform(0.45, 0.9, len(i)), r.uniform(0.0, 0.6, len(i)), r.uniform(0.045, 0.08, len(i)) * (1.15 - 0.6 * s), r.uniform(0.012, 0.018, len(i)), 24, "yarrow_leaf", np.clip(r.normal(0.4, 0.1, len(i)), 0, 1))
     # the plate: branches to one level, small clusters on each
-    b = 13
+    b = 15
     i = np.repeat(np.arange(n), b)
-    plate = r.uniform(0.022, 0.036, n)
+    plate = r.uniform(0.024, 0.042, n)
     a = np.tile(np.arange(b) * 2.39996, n)
     q = np.sqrt((np.tile(np.arange(b), n) + 0.35) / b)
     top, axis = stems.at(np.arange(n), np.ones(n))
     e, f = frame(unit(axis + UP * 0.6))
     flat = unit(axis + UP * 0.6)
-    end = top[i] + (e[i] * np.cos(a)[:, None] + f[i] * np.sin(a)[:, None]) * (q * plate[i])[:, None] + flat[i] * (0.009 * (1 - q ** 2) + r.normal(0, 0.0016, len(i)))[:, None]
+    end = top[i] + (e[i] * np.cos(a)[:, None] + f[i] * np.sin(a)[:, None]) * (q * plate[i] * r.uniform(0.82, 1.12, len(i)))[:, None] + flat[i] * (0.011 * (1 - q ** 2) + r.normal(0, 0.0042, len(i)))[:, None]
     from_, _ = stems.at(i, 1 - (0.05 + 0.05 * q))
     m.ribbon(np.stack([from_, (from_ + end) / 2 + flat[i] * -0.004, end], 1), np.array([[0.0011, 0.0010, 0.0008]]), unit(np.cross(end - from_, r.normal(size=end.shape))), "yarrow_leaf", 0.5, stems.phase[i], thin=0.2, tip=False, kind="stem")
-    k = 11
+    k = 10
     j = np.repeat(np.arange(len(i)), k)
     a = np.tile(np.arange(k) * 2.39996, len(i)) + r.uniform(0, 6.28, len(i))[j]
-    q = np.sqrt((np.tile(np.arange(k), len(i)) + 0.4) / k) * 0.0098
-    head = end[j] + (e[i][j] * np.cos(a)[:, None] + f[i][j] * np.sin(a)[:, None]) * q[:, None] + flat[i][j] * (0.0035 + r.normal(0, 0.0010, len(j)))[:, None]
+    q = np.sqrt((np.tile(np.arange(k), len(i)) + 0.4) / k) * 0.0082 * r.uniform(0.75, 1.15, len(i))[j]
+    head = end[j] + (e[i][j] * np.cos(a)[:, None] + f[i][j] * np.sin(a)[:, None]) * q[:, None] + flat[i][j] * (0.0035 + 0.0040 * (1 - (q / 0.0085) ** 2) + r.normal(0, 0.0010, len(j)))[:, None]
     face = unit(flat[i][j] + r.normal(0, 0.22, head.shape))
     phase = stems.phase[i][j]
-    u = np.clip(tone + r.normal(0, 0.12, len(j)), 0, 1)
+    u = np.clip(tone + r.normal(0, 0.20, len(i))[j] + 0.30 * (q / 0.0085) ** 2 + r.normal(0, 0.12, len(j)), 0, 1)      # the clusters' outer flowers lie in the shade of the inner ones
     e3, f3 = frame(face)
     petals = 5
     z = np.repeat(np.arange(len(j)), petals)
@@ -371,17 +371,22 @@ def geranium(palette, seed, stems_=7, height=(0.32, 0.54), flowers=0.8, radius=0
     e, f = frame(face)
     out = e[z] * np.cos(b)[:, None] + f[z] * np.sin(b)[:, None]
     side = np.cross(face[z], out)
-    s = np.array([0.0, 0.22, 0.52, 0.80, 0.96])
-    prof = np.array([0.16, 0.50, 0.90, 1.0, 0.62])
-    long, wide = r.uniform(0.0155, 0.0195, len(z)), r.uniform(0.0135, 0.0165, len(z))
-    open_up = r.uniform(0.15, 0.75, len(open_))[z]
+    # Petals like a spoon with a narrow foot, a gap between one and the next and a notch in the end, in a cup that opens by age: five round ones in one plane were a disc of pink paper (0.97).
+    s = np.array([0.0, 0.18, 0.42, 0.68, 0.88, 1.0])
+    prof = np.array([0.14, 0.34, 0.74, 1.0, 0.92, 0.50])
+    long, wide = r.uniform(0.0160, 0.0205, len(z)), r.uniform(0.0112, 0.0150, len(z))
+    open_up = np.clip(r.uniform(0.10, 1.05, len(open_))[z] + r.normal(0, 0.13, len(z)), 0.0, 1.25)
     mid = top[open_][z][:, None] + out[:, None] * (s[None, :, None] * (long * np.cos(open_up))[:, None, None]) + face[z][:, None] * ((s[None] ** 1.2 * np.sin(open_up)[:, None] - 0.22 * s[None] ** 3) * long[:, None])[..., None]
     a5 = np.linspace(-1, 1, 5)
-    grid = mid[:, :, None] + side[:, None, None] * (a5[None, None, :, None] * (wide[:, None] * prof[None])[..., None, None] / 2) + face[z][:, None, None] * ((np.abs(a5) ** 2 * 0.16)[None, None, :, None] * (wide[:, None] * prof[None])[..., None, None])
-    tone = np.clip(r.normal(0.32, 0.12, len(open_)), 0, 1)[z]
-    m.sheet(grid, "geranium_petal", np.clip(tone[:, None] + np.array([0.45, 0.22, 0.05, 0.0, 0.0])[None], 0, 1), phase[open_][z], thin=0.9, tip=False, kind="flower")
+    grid = mid[:, :, None] + side[:, None, None] * (a5[None, None, :, None] * (wide[:, None] * prof[None])[..., None, None] / 2) + face[z][:, None, None] * ((np.abs(a5) ** 2 * r.uniform(0.02, 0.34, len(z))[:, None])[:, None, :, None] * (wide[:, None] * prof[None])[..., None, None])
+    grid = grid - out[:, None, None] * ((np.abs(a5) < 0.2)[None, None, :, None] * (np.array([0, 0, 0, 0.0, 0.05, 0.16])[None, :, None, None] * long[:, None, None, None]))      # the notch
+    grid = grid + face[z][:, None, None] * (r.normal(0, 0.045, (len(z), 6, 5)) * np.array([0, 0.2, 0.6, 1, 1.2, 1.4])[None, :, None] * long[:, None, None])[..., None]                # no petal is flat
+    tone = np.clip(r.normal(0.40, 0.17, len(open_))[z] + r.normal(0, 0.10, len(z)), 0.05, 0.95)
+    # Dark round the stamens, veined, pale towards the rim: what gives the flower its depth at two metres, where the shadow maps see nothing of it.
+    veins = np.array([0.10, -0.12, 0.05, -0.12, 0.10])[None, None] * np.array([0.6, 1.0, 1.0, 0.7, 0.4, 0.2])[None, :, None]
+    m.sheet(grid, "geranium_petal", np.clip(tone[:, None, None] + np.array([-0.55, -0.42, -0.14, 0.06, 0.18, 0.22])[None, :, None] + veins, 0, 1), phase[open_][z], thin=0.75, tip=False, kind="flower")
     z = np.repeat(np.arange(len(open_)), 10)                                             # stamens and sepals
-    flakes(m, top[open_][z], unit(face[z] + r.normal(0, 0.35, (len(z), 3))), 0.0085, 0.0009, "geranium_petal", 0.05, phase[open_][z], thin=0.4, kind="flower")
+    flakes(m, top[open_][z], unit(face[z] + r.normal(0, 0.30, (len(z), 3))), 0.0095, 0.0014, "geranium_petal", 0.0, phase[open_][z], thin=0.2, kind="flower")
     z = np.repeat(np.arange(len(open_)), 5)
     b = np.tile(np.arange(5) / 5 * 6.283 + 0.6, len(open_))
     flakes(m, top[open_][z], unit(e[z] * np.cos(b)[:, None] + f[z] * np.sin(b)[:, None] - face[z] * 0.2), 0.010, 0.0042, "geranium_leaf", 0.7, phase[open_][z], thin=0.5, kind="leaf")
@@ -452,9 +457,15 @@ def tuft(m, n, radius, long, width, row, tone, first=(0.05, 0.7), amount=(0.2, 1
 def cheatgrass(palette, seed, culms=18, tone=0.35, height=(0.17, 0.36), radius=0.035, wind=None):
     """Cheatgrass: thin stems bowed over by one-sided, long-bristled heads that turn wine red, then straw."""
     m = Mesh(palette, seed)
+    cheat_plant(m, culms, tone, height, radius, wind)
+    return m.finish()
+
+
+def cheat_plant(m, culms=18, tone=0.35, height=(0.17, 0.36), radius=0.035, wind=None, at=(0.0, 0.0)):
     r, n = m.rng, culms
     a = r.uniform(0, 6.28) if wind is None else wind
     root, b, q = foot(r, n, radius)
+    root[:, :2] += at
     lee = a + r.normal(0, 0.55, n)
     stems = Stems(m, root, lee, r.uniform(0.0, 0.40, n), r.uniform(0.9, 1.9, n), r.uniform(*height, n), power=3.0, lean=np.stack([np.cos(b), np.sin(b)], 1) * (0.25 * q)[:, None])
     long = r.uniform(0.055, 0.105, n)
@@ -480,11 +491,10 @@ def cheatgrass(palette, seed, culms=18, tone=0.35, height=(0.17, 0.36), radius=0
     from_ = end[z] + way[z] * (size[z] * r.uniform(0.3, 0.8, len(z)))[:, None]
     m.ribbon(np.stack([from_, from_ + w * r.uniform(0.012, 0.019, len(z))[:, None]], 1), np.array([[0.00042, 0.0]]), unit(np.cross(w, r.normal(size=w.shape))), "cheat_head", np.clip(tone_[z] + 0.15, 0, 1), phase[z], thin=0.7, fold=0.6, kind="awn")
     stems.draw(np.full(n, 0.0006), "cheat", np.clip(u * 0.9 + 0.05, 0, 1), segments=5, thin=0.3)
-    tuft(m, culms * 5, radius * 1.1, (0.04, 0.11), (0.0018, 0.0032), "cheat", np.clip(tone + 0.02, 0, 0.9), first=(0.1, 1.0), brown=0.5, dry=0.35)
+    tuft(m, culms * 5, radius * 1.1, (0.04, 0.11), (0.0018, 0.0032), "cheat", np.clip(tone + 0.02, 0, 0.9), first=(0.1, 1.0), brown=0.5, dry=0.35, at=at)
     i = np.repeat(j, 2)
     p, d = stems.at(i, np.tile(np.array([0.25, 0.5]), n))
     blades(m, p, r.uniform(0, 6.28, len(i)), r.uniform(0.4, 0.9, len(i)), r.uniform(0.3, 1.4, len(i)), r.uniform(0.04, 0.085, len(i)), r.uniform(0.0018, 0.0028, len(i)), "cheat", np.clip(r.normal(tone + 0.05, 0.12, len(i)), 0, 1), segments=3, broken=0, brown=0.5)
-    return m.finish()
 
 
 def foxtail(palette, seed, culms=16, tone=0.35, height=(0.24, 0.46), radius=0.045, green=0.3):
@@ -730,6 +740,88 @@ def dry_stalks(palette, seed, mains=5, height=(0.28, 0.56), radius=0.05):
     return m.finish()
 
 
+def mullein(palette, seed, height=1.35, arms=0, live=0.0):
+    """Last year's stalk of common mullein by roads and yards: a grey-brown rod up to a man's chest or chin, its upper half rough with burst capsules, shrivelled leaves hanging at the foot, sometimes arms like a
+    candlestick. live: the share of the leaves at the foot that are this year's, grey-green and woolly."""
+    m = Mesh(palette, seed)
+    r = m.rng
+    K = 12
+    t = np.linspace(0, 1, K)
+    yaw = r.uniform(0, 6.28)
+    way = np.array([np.cos(yaw), np.sin(yaw), 0.0])
+    bow = np.cumsum(r.normal(0, 0.006, (K, 3)), 0) * height * np.array([1, 1, 0.0])
+    main = np.array([0, 0, -0.01]) + UP * (t * height)[:, None] + way * (height * (0.05 * t + 0.09 * r.uniform(0.2, 1.0) * t ** 2.4))[:, None] + bow
+    tone = r.uniform(0.35, 0.8)
+    phase = r.random(1)
+    rods = [(main, 0.0085 * height / 1.3, 0.44)]
+    for a in range(arms):
+        s = r.uniform(0.40, 0.60)
+        root = np.array([np.interp(s, t, main[:, c]) for c in range(3)])
+        az = yaw + a * 2.4 + r.normal(0, 0.4)
+        out = np.array([np.cos(az), np.sin(az), 0.0])
+        long = height * r.uniform(0.28, 0.46)
+        rods.append((root + out * (0.16 * height * (1 - np.exp(-3.0 * t)))[:, None] * r.uniform(0.6, 1.1) + UP * (long * t ** 1.15)[:, None], 0.0055 * height / 1.3, 0.22))
+    for path, thick, bare in rods:
+        shape = np.interp(t, [0, 0.06, bare, bare + 0.06, 0.85, 1.0], [1.15, 1.0, 0.80, 1.15, 0.70, 0.0])
+        m.tube(path[None], (thick * shape)[None], "dry_stalk", np.clip(tone + 0.18 * np.sin(t * 9 + seed), 0, 1)[None], phase, thin=0.0, sides=6, kind="stem")
+        length = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+        n = int(330 * length * (1 - bare))
+        s = np.sort(np.clip(bare + (1 - bare) * r.random(n) ** 0.92, 0, 0.995))
+        at = np.stack([np.interp(s, t, path[:, c]) for c in range(3)], 1)
+        axis = unit(np.stack([np.interp(np.clip(s + 0.03, 0, 1), t, path[:, c]) - np.interp(np.clip(s - 0.03, 0, 1), t, path[:, c]) for c in range(3)], 1))
+        e, f = frame(axis)
+        a = np.arange(n) * 2.39996 + r.normal(0, 0.3, n)
+        out = e * np.cos(a)[:, None] + f * np.sin(a)[:, None]
+        gone = r.random(n) < 0.12 + 0.20 * np.sin(s * 21 + seed) ** 2                      # birds and frost have broken some away
+        size = r.uniform(0.0085, 0.0125, n) * np.interp(s, [bare, bare + 0.1, 0.9, 1], [0.8, 1, 0.8, 0.5])
+        ok = ~gone
+        m.spindle((at + out * (thick * 0.75))[ok], unit(out + axis * 0.55 + r.normal(0, 0.12, out.shape))[ok], axis[ok], size[ok], size[ok] * 0.62, size[ok] * 0.62, "dry_stalk", np.clip(tone + r.normal(0.10, 0.16, n), 0, 1)[ok], phase, thin=0.0, sides=4, at=(0.45,), full=(1.0,), u_tip=np.clip(tone + r.normal(0.35, 0.2, n), 0, 1)[ok])
+    # Shrivelled leaves on the lower stem, hanging, and the dead rosette.
+    n = 9
+    s = r.uniform(0.03, 0.42, n)
+    at = np.stack([np.interp(s, t, main[:, c]) for c in range(3)], 1)
+    broad(m, at, r.uniform(0, 6.28, n), r.uniform(1.6, 2.5, n), r.uniform(0.3, 1.0, n), r.uniform(0.08, 0.17, n), r.uniform(0.018, 0.035, n), "dry_stalk", r.uniform(0.0, 0.7, n), ([0, 0.2, 0.6, 1], [0.4, 0.9, 1.0, 0.0]), K=6, wide=3, crease=0.45, ruffle=0.14, twist=1.6, thin=0.3)
+    n = 12
+    green = r.random(n) < live
+    for mine, row, u, wide, first in ((~green, "dry_stalk", r.uniform(0.15, 0.9, n), 0.30, (1.25, 1.62)), (green, "balsam_leaf", r.uniform(0.0, 0.45, n), 0.36, (0.55, 1.15))):
+        k = int(mine.sum())
+        broad(m, np.zeros((k, 3)) + np.array([0, 0, 0.012]), r.uniform(0, 6.28, k), r.uniform(*first, k), r.uniform(0.1, 0.7, k), r.uniform(0.12, 0.27, k), r.uniform(0.12, 0.27, k) * wide, row, u[mine], ([0, 0.12, 0.45, 0.8, 1], [0.35, 0.62, 1.0, 0.72, 0.0]), K=7, wide=5, crease=0.22, ruffle=0.10, thin=0.4)
+    return m.finish()
+
+
+def dock(palette, seed, stems_=3, height=(0.50, 0.82), tone=0.72, leaves=7):
+    """Curly dock gone to seed: rust-brown candles of small winged fruits, long wavy leaves at the foot, half of them red or dead."""
+    m = Mesh(palette, seed)
+    r = m.rng
+    az = ring(r, stems_)
+    at = foot(r, stems_, 0.025)[0]
+    st = Stems(m, at, az, r.uniform(0.02, 0.22, stems_), r.uniform(0.0, 0.30, stems_), r.uniform(*height, stems_), power=1.6)
+    u = np.clip(r.normal(tone, 0.07, stems_), 0, 1)
+    st.draw(np.full(stems_, 0.0030), "dead_foot", np.clip(u + 0.1, 0, 1), sides=5, segments=5, u_top=np.clip(u - 0.1, 0, 1))
+    per = 15
+    i = np.repeat(np.arange(stems_), per)
+    s = np.clip(np.tile(np.linspace(0.40, 0.97, per), stems_) + r.normal(0, 0.02, len(i)), 0.35, 0.98)
+    base, axis = st.at(i, s)
+    e, f = frame(axis)
+    a = np.arange(len(i)) * 2.4 + r.normal(0, 0.4, len(i))
+    out = e * np.cos(a)[:, None] + f * np.sin(a)[:, None]
+    long = st.length[i] * np.interp(s, [0.4, 0.55, 1.0], [0.16, 0.22, 0.05]) * r.uniform(0.7, 1.2, len(i))
+    lift = unit(axis + out * r.uniform(0.25, 0.55, len(i))[:, None])
+    k = 74
+    j = np.repeat(np.arange(len(i)), k)
+    q = r.random(len(j))
+    at = base[j] + lift[j] * (q * long[j])[:, None]
+    e2, f2 = frame(lift)
+    b = r.uniform(0, 6.28, len(j))
+    side = e2[j] * np.cos(b)[:, None] + f2[j] * np.sin(b)[:, None]
+    lump = 0.0035 + 0.0045 * np.abs(np.sin(q * 16 + j))                                  # they sit in whorls, with gaps
+    flakes(m, at + side * lump[:, None] * 0.6, unit(side - axis[j] * 0.5), r.uniform(0.0060, 0.0095, len(j)), r.uniform(0.0055, 0.0085, len(j)), "dead_foot", np.clip(u[i][j] + r.normal(0, 0.10, len(j)), 0.40, 1), st.phase[i][j], thin=0.4)
+    n = leaves
+    dead = r.random(n)
+    broad(m, foot(r, n, 0.02)[0], r.uniform(0, 6.28, n), r.uniform(0.35, 1.25, n), r.uniform(0.3, 1.1, n), r.uniform(0.13, 0.25, n), r.uniform(0.026, 0.048, n), "geranium_leaf", np.clip(dead * 1.1, 0, 1), ([0, 0.15, 0.5, 0.85, 1], [0.35, 0.8, 1.0, 0.55, 0.0]), K=8, wide=5, crease=0.20, ruffle=0.13, thin=0.8, brown=0.4)
+    return m.finish()
+
+
 def verge_wheat(palette, seed, culms=16, height=(0.36, 0.58), radius=0.055, tone=0.25, ripe=0.25, crested=0.6, row="wheat"):
     """Wheatgrass sown on road cuts: a loose blue-green tuft, stiff stems, flat comb-like or slender spikes."""
     m = Mesh(palette, seed)
@@ -756,8 +848,14 @@ def verge_wheat(palette, seed, culms=16, height=(0.36, 0.58), radius=0.055, tone
 def sorrel(palette, seed, stems_=26, height=(0.13, 0.30), radius=0.075, tone=0.55):
     """Sheep sorrel: the red fringe along the park road's asphalt; thin stems strung with tiny red flowers over small green leaves."""
     m = Mesh(palette, seed)
+    sorrel_plant(m, stems_, height, radius, tone)
+    return m.finish()
+
+
+def sorrel_plant(m, stems_=26, height=(0.13, 0.30), radius=0.075, tone=0.55, at=(0.0, 0.0), arms=11, beads=24, leaves=60, grass=30):
     r, n = m.rng, stems_
     root, b, q = foot(r, n, radius)
+    root[:, :2] += at
     stems = Stems(m, root, r.uniform(0, 6.28, n), r.uniform(0.0, 0.40, n), r.uniform(-0.25, 0.3, n), r.uniform(*height, n), power=1.5)
     u = np.clip(r.normal(tone, 0.10, n), 0.3, 1)
     stems.draw(np.full(n, 0.0007), "sorrel", np.clip(u - 0.12, 0, 1), segments=4, thin=0.3)
@@ -766,21 +864,21 @@ def sorrel(palette, seed, stems_=26, height=(0.13, 0.30), radius=0.075, tone=0.5
     p, d = stems.at(i, np.tile(np.linspace(0.48, 0.82, per), n))
     arm = Stems(m, p, r.uniform(0, 6.28, len(i)), r.uniform(0.35, 0.7, len(i)), r.uniform(-0.4, 0.0, len(i)), r.uniform(0.02, 0.06, len(i)))
     arm.draw(np.full(len(i), 0.0005), "sorrel", u[i], segments=2, thin=0.3)
-    k = 11
+    k = arms
     j = np.repeat(np.arange(len(i)), k)
     p1, d1 = arm.at(j, np.tile((np.arange(k) + 0.5) / k, len(i)))
-    k2 = 24
+    k2 = beads
     j2 = np.repeat(np.arange(n), k2)
     p2, d2 = stems.at(j2, 0.45 + 0.55 * np.tile((np.arange(k2) + 0.5) / k2, n))
     p, d = np.concatenate([p1, p2]), np.concatenate([d1, d2])
     v = np.concatenate([u[i][j], u[j2]])
     flakes(m, p + r.normal(0, 0.0012, p.shape), turned(d, r.uniform(0.7, 1.7, len(p)), r.uniform(0, 6.28, len(p))), r.uniform(0.0026, 0.0042, len(p)), 0.0024, "sorrel", np.clip(v + r.normal(0, 0.08, len(p)), 0.3, 1), np.concatenate([arm.phase[j], stems.phase[j2]]), thin=0.7, kind="flower")
-    c = 60
+    c = leaves
     base, a, q = foot(r, c, radius * 1.15)
+    base[:, :2] += at
     broad(m, base, a, r.uniform(0.2, 1.1, c), r.uniform(0.0, 0.7, c), r.uniform(0.028, 0.060, c), r.uniform(0.006, 0.011, c), "sorrel", np.clip(r.normal(0.06, 0.06, c) + 0.3 * (r.random(c) < 0.15), 0, 1), ([0, 0.45, 0.50, 0.6, 0.8, 1], [0.14, 0.14, 1.0, 0.7, 0.75, 0.0]),
           at=[0, 0.44, 0.50, 0.62, 0.82, 1], sweep=([0, 0.45, 0.5, 0.6, 1], [0, 0, 0.09, 0, 0]), thin=0.85, crease=0.15)
-    tuft(m, 30, radius, (0.05, 0.12), (0.0014, 0.0024), "bluegrass", 0.3, brown=0.5, dry=0.3)
-    return m.finish()
+    tuft(m, grass, radius, (0.05, 0.12), (0.0014, 0.0024), "bluegrass", 0.3, brown=0.5, dry=0.3, at=at)
 
 
 def low_tuft(palette, seed, n=150, radius=0.06, long=(0.06, 0.15), row="bluegrass", tone=0.22, culms=5, dry=0.15, width=(0.0018, 0.0032), head="bluegrass", ripe=0.35):
@@ -796,9 +894,91 @@ def low_tuft(palette, seed, n=150, radius=0.06, long=(0.06, 0.15), row="bluegras
     return m.finish()
 
 
+def culms_at(m, at, count, radius, height, head, ripe, row="culm", tone=0.3, wind=None, nod=(0.05, 0.5)):
+    """Some flowering stems of one grass from one foot."""
+    r = m.rng
+    root, b, q = foot(r, count, radius)
+    root[:, :2] += at
+    way = b if wind is None else wind + r.normal(0, 0.6, count)
+    stems = Stems(m, root, way, r.uniform(0.02, 0.30, count), r.uniform(*nod, count), r.uniform(*height, count), power=2.4)
+    share = heads(m, head, stems, np.arange(count), np.clip(r.normal(ripe, 0.18, count), 0, 1), np.full(count, 0.75), way)
+    stems.draw(np.full(count, 0.0008), row, np.clip(r.normal(tone, 0.08, count), 0, 1), segments=3)
+    return stems, share
+
+
+def fringe(palette, seed, long=0.62, deep=0.34, sorrel_=2, cheat=1, grass=8, wheat=0, rosettes=0, size=1.0, dead=130, green="bluegrass", tone=0.22, red=0.55, dry=0.18):
+    """A piece of the closed fringe that stands on the asphalt's rim: x runs along the road, the rim is at y 0 and every leaf stays on this side of it. Photographs of the highway near Moose show it a hand to a foot
+    and a half wide: sheep sorrel in red wisps, low grass, cheatgrass, rusty dead leaves at the foot; behind it lies the bare gravel."""
+    m = Mesh(palette, seed)
+    r = m.rng
+    wind = r.uniform(0, 6.28)
+
+    def spots(n):
+        """n feet along the piece, each in a stretch of its own, most of them near the rim."""
+        x = (np.arange(n) + r.uniform(0.1, 0.9, n)) / max(n, 1) * long - long / 2
+        return np.stack([x[r.permutation(n)], 0.045 + (deep - 0.045) * r.beta(1.1, 1.7, n)], 1)
+    for x, y in spots(grass):
+        s = size * np.exp(r.normal(0, 0.28))
+        row, u = (green, tone) if r.random() < 0.72 else ("fescue", 0.35) if r.random() < 0.6 else ("bunch", 0.45)
+        tuft(m, int(r.integers(20, 46)), r.uniform(0.014, 0.036), (0.05 * s, 0.17 * s), (0.0016, 0.0032), row, u, first=(0.05, 0.9), amount=(0.2, 1.4), brown=0.35, dry=dry, segments=4 if s > 0.95 else 3, at=(x, y))
+        if r.random() < 0.62:
+            culms_at(m, (x, y), int(r.integers(2, 6)), 0.018, (0.13 * s, 0.29 * s), r.choice(["bluegrass", "bluegrass", "fescue", "june"]), 0.55)
+    for x, y in spots(sorrel_):
+        sorrel_plant(m, int(r.integers(9, 17)), (0.11 * size, 0.29 * size), r.uniform(0.035, 0.065), red, at=(x, y), arms=7, beads=17, leaves=26, grass=12)
+    for x, y in spots(cheat):
+        cheat_plant(m, int(r.integers(5, 10)), float(np.clip(r.normal(0.55, 0.15), 0.2, 0.9)), (0.12 * size, 0.27 * size), 0.024, wind + r.normal(0, 0.5), at=(x, y))
+    for x, y in spots(wheat):
+        gravel_wheat(m, (x, y), int(r.integers(2, 5)), (0.28 * size, 0.46 * size))
+    for x, y in spots(rosettes):
+        n = int(r.integers(6, 10))
+        base = np.stack([x + r.normal(0, 0.005, n), y + r.normal(0, 0.005, n), np.full(n, 0.002)], 1)
+        broad(m, base, ring(r, n), r.uniform(0.75, 1.35, n), r.uniform(0.1, 0.6, n), r.uniform(0.05, 0.10, n), r.uniform(0.014, 0.026, n), "plantain", np.clip(r.normal(0.28, 0.1, n), 0, 1), ([0, 0.2, 0.55, 0.8, 1], [0.2, 0.45, 1.0, 0.7, 0.0]), K=6, wide=5, crease=0.12, ruffle=0.03, thin=0.75, brown=0.2)
+    k = dead
+    root = np.concatenate([spots(k), r.uniform(0.0, 0.012, (k, 1))], 1)
+    blades(m, root, r.uniform(0, 6.28, k), r.uniform(0.9, 1.6, k), r.uniform(-0.1, 0.5, k), r.uniform(0.04, 0.13, k), r.uniform(0.0014, 0.0030, k), "dead_foot", np.clip(r.beta(1.4, 1.5, k), 0, 1), segments=3, broken=0.0, brown=0.0, twist=1.1, floor=r.uniform(0.002, 0.014, k), thin=0.5, kind="straw")
+    behind_rim(m)
+    return m.finish(strength=1.1)
+
+
+def behind_rim(m, rim=0.012):
+    """No leaf over the asphalt: what reaches across the rim is bent back along it."""
+    for part in m.parts.values():
+        for p in part["position"]:
+            p[:, 1] = np.where(p[:, 1] < rim, rim + 0.12 * (p[:, 1] - rim), p[:, 1])
+
+
+def gravel_wheat(m, at, culms, height, tone=0.30, dead=9):
+    """Some stems of wheatgrass out of one crack in the gravel: stiff, thin, blue-green, a few leaves that stand off them, rusty dead ones round the foot."""
+    r, n = m.rng, culms
+    root, b, q = foot(r, n, 0.016)
+    root[:, :2] += at
+    stems = Stems(m, root, b, r.uniform(0.02, 0.24, n), r.uniform(-0.05, 0.30, n), r.uniform(*height, n), power=1.8)
+    flower = np.flatnonzero(r.random(n) < 0.7)
+    share = 1 - r.uniform(0.09, 0.15, len(flower)) / stems.length[flower]
+    spike(m, stems, flower, share, "wheat_head", np.clip(r.normal(0.35, 0.22, len(flower)), 0, 1), 12, (0.0140, 0.0034, 0.0020))
+    stems.draw(np.full(n, 0.0011), "glaucous", np.clip(r.normal(tone, 0.08, n), 0, 1), segments=4, thin=0.15, u_top=np.clip(r.normal(tone + 0.12, 0.12, n), 0, 1))
+    i = np.repeat(np.arange(n), 3)
+    p, d = stems.at(i, np.tile(np.array([0.06, 0.24, 0.46]), n) + r.normal(0, 0.03, 3 * n))
+    blades(m, p, r.uniform(0, 6.28, len(i)), r.uniform(0.20, 0.75, len(i)), r.uniform(0.0, 1.0, len(i)), r.uniform(0.08, 0.19, len(i)), r.uniform(0.0026, 0.0046, len(i)), "glaucous", np.clip(r.normal(tone, 0.08, len(i)), 0, 1), segments=4, broken=0.08, brown=0.35)
+    k = dead * n
+    root, a, q = foot(r, k, 0.030)
+    root[:, :2] += at
+    blades(m, root, a, 0.35 + 1.0 * q, r.uniform(0.0, 0.9, k), r.uniform(0.04, 0.13, k), r.uniform(0.0016, 0.0032, k), "dead_foot", np.clip(r.normal(0.3, 0.25, k), 0, 1), segments=3, broken=0, thin=0.55, brown=0.0, twist=1.1, kind="straw")
+
+
+def gravel_stems(palette, seed, feet=1, culms=(3, 7), height=(0.36, 0.62), gap=0.10):
+    """Wheatgrass that comes through the gravel singly, behind the fringe and between the seedlings."""
+    m = Mesh(palette, seed)
+    r = m.rng
+    for k in range(feet):
+        at = (0.0, 0.0) if k == 0 else tuple(r.normal(0, gap, 2))
+        gravel_wheat(m, at, int(r.integers(*culms)), height, tone=r.uniform(0.18, 0.42))
+    return m.finish(strength=1.1)
+
+
 # ---------------------------------------------------------------------------------------------------------------- litter
-def stones(m, n, window, size=(0.008, 0.032), sink=0.42):
-    """River pebbles, half sunk: rounded, flattened, none alike."""
+def stones(m, n, window, size=(0.008, 0.032), sink=0.42, row="pebble", rough=1.0):
+    """River pebbles, half sunk: rounded, flattened, none alike. With another row and rough above 1: clods of soil."""
     r = m.rng
     long = np.exp(r.uniform(np.log(size[0]), np.log(size[1]), n))
     x, y = place(r, window, n)
@@ -810,7 +990,7 @@ def stones(m, n, window, size=(0.008, 0.032), sink=0.42):
     w = np.arange(sides) / sides * 2 * np.pi
     d = np.concatenate([[[0, 0, 1.0]], np.stack([np.sin(v)[:, None] * np.cos(w)[None], np.sin(v)[:, None] * np.sin(w)[None], np.repeat(np.cos(v)[:, None], sides, 1)], -1).reshape(-1, 3), [[0, 0, -1.0]]])
     axes = unit(r.normal(size=(n, 5, 3)))
-    bump = 1 + (0.09 * np.sin(np.einsum("nki,vi->nkv", axes, d) * r.uniform(1.8, 4.2, (n, 5, 1)) + r.uniform(0, 6.28, (n, 5, 1)))).sum(1) * 0.8
+    bump = 1 + (0.09 * np.sin(np.einsum("nki,vi->nkv", axes, d) * r.uniform(1.8, 4.2, (n, 5, 1)) + r.uniform(0, 6.28, (n, 5, 1)))).sum(1) * 0.8 * rough
     p = d[None] * bump[..., None] * np.stack([a, b, c], 1)[:, None]
     cy, sy, ct, st = np.cos(yaw)[:, None], np.sin(yaw)[:, None], np.cos(tilt)[:, None], np.sin(tilt)[:, None]
     px, pz = p[..., 0] * ct + p[..., 2] * st, -p[..., 0] * st + p[..., 2] * ct
@@ -835,7 +1015,7 @@ def stones(m, n, window, size=(0.008, 0.032), sink=0.42):
     uv = np.broadcast_to(np.stack([np.arctan2(d[:, 1], d[:, 0]) / 6.283 + 0.5, np.arccos(np.clip(d[:, 2], -1, 1)) / np.pi], -1), (n, len(d), 2))
     tone = r.random(n)
     U = np.clip(tone[:, None] + r.normal(0, 0.035, P.shape[:2]), 0, 1)
-    m._emit("plant", P, unit(N), uv, U, "pebble", r.random(n), np.zeros(P.shape[:2]), cells[None] + (np.arange(n) * len(d))[:, None, None], "stone")
+    m._emit("plant", P, unit(N), uv, U, row, r.random(n), np.zeros(P.shape[:2]), cells[None] + (np.arange(n) * len(d))[:, None, None], "stone")
 
 
 def place(r, window, n):
@@ -884,6 +1064,36 @@ def fallen(m, n, window, kinds=("aspen", "willow", "forb")):
         size = r.uniform(*long, k)
         base = np.stack([x, y, r.uniform(0.002, 0.012, k)], 1)
         broad(m, base, r.uniform(0, 6.28, k), r.uniform(1.15, 1.62, k), r.normal(0.0, 0.75, k), size, size * wide * r.uniform(0.8, 1.15, k), "litter", np.clip(r.beta(1.3, 1.6, k), 0, 1), prof, K=6, wide=5, crease=r.uniform(-0.05, 0.5), ruffle=0.07, twist=0.9, thin=0.35, roll=r.normal(0, 0.35, k), floor=0.0015, kind="litter")
+
+
+def stalk_bits(m, n, window, long=(0.03, 0.17)):
+    """Broken pieces of last year's stalks, lying: grey, brown, straw; crooked at a node."""
+    r = m.rng
+    x, y = place(r, window, n)
+    size, yaw = r.uniform(*long, n), r.uniform(0, 6.28, n)
+    d, s = heading(yaw), across(yaw)
+    t = np.array([0.0, 0.45, 0.55, 1.0])[None, :, None]
+    kink = np.stack([np.zeros(n), np.zeros(n), r.normal(0, 0.05, n), r.normal(0, 0.22, n)], 1)[..., None]
+    path = np.stack([x, y, r.uniform(0.002, 0.010, n)], 1)[:, None] + d[:, None] * ((t - 0.5) * size[:, None, None]) + s[:, None] * kink * size[:, None, None]
+    path[..., 2] += np.abs(r.normal(0, 0.05, (n, 1))) * size[:, None] * t[..., 0]
+    m.tube(path, r.uniform(0.0008, 0.0024, n)[:, None] * np.array([[0.9, 1.0, 1.05, 0.8]]), "dry_stalk", np.clip(r.beta(1.2, 1.2, n), 0, 1), r.random(n), thin=0.0, sides=4, kind="twig")
+
+
+def droppings(m, n, window):
+    """An old cow pat: a low, cracked, grey-brown disc, with some of it broken off."""
+    r = m.rng
+    for _ in range(n):
+        x, y = place(r, window, 1)
+        rings, sides = 5, 22
+        size = r.uniform(0.09, 0.15)
+        a = np.arange(sides) / sides * 2 * np.pi
+        edge = size * (1 + 0.10 * np.sin(2 * a + r.uniform(0, 6)) + 0.06 * np.sin(5 * a + r.uniform(0, 6)))
+        q = np.linspace(0, 1, rings)[:, None]
+        high = np.interp(q[:, 0], [0, 0.3, 0.75, 0.92, 1.0], [0.016, 0.021, 0.024, 0.016, 0.0])[:, None] * (1 + 0.22 * r.normal(0, 1, (rings, sides)))
+        P = np.stack([x + q * edge * np.cos(a), y + q * edge * np.sin(a), np.broadcast_to(high, (rings, sides))], -1)
+        grid = np.concatenate([P, P[:, :1]], 1)[None]
+        u = np.clip(0.80 + 0.16 * r.normal(0, 1, (1, rings, sides + 1)), 0, 1)
+        m.sheet(grid, "dry_stalk", u, r.random(1), thin=0.0, tip=False, kind="stone")
 
 
 def litter(palette, seed, grass=1500, leaves=70, sticks=16, pebbles=14, forbs=()):

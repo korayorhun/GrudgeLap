@@ -4,6 +4,7 @@
 
 class AActor;
 class UMaterialInterface;
+class UPointLightComponent;
 class USceneComponent;
 class USpotLightComponent;
 class UStaticMesh;
@@ -45,6 +46,9 @@ namespace GlpLamps
 	 */
 	USpotLightComponent* Spot(AActor* Owner, USceneComponent* Parent, const FTransform& Relative, float Candela, const FLinearColor& Colour,
 		float InnerDegrees, float OuterDegrees, float RadiusCm, bool bShadows, UTextureLightProfile* Profile, bool bTranslucency = true);
+
+	/** A bare bulb that shines all round, in candelas: a lamp in a room, whose walls keep its light in, so its shadows are never left out. */
+	UPointLightComponent* Bulb(AActor* Owner, USceneComponent* Parent, const FVector& Relative, float Candela, const FLinearColor& Colour, float RadiusCm);
 
 	/**
 	 * A glow card at a lamp facing along the frame's X (Relative to Parent): a disc of RadiusCm at Luminance cd/m2 in a

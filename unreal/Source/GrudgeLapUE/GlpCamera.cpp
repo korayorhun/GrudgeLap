@@ -89,11 +89,15 @@ FGlpShot FGlpCameraRig::Follow(const FTransform& Car, const FVector& Velocity, f
 	// Carried along with nine tenths of the car's speed first (three quarters until 0.92), as the film view's eye is: left to the spring alone it hung back a sixth of a second of travel, 5 m more at
 	// 118 km/h and 9 m at 200, and the faster one drove, the smaller the car was (0.91). The tenth that is left still lets it pull away a little.
 	ChaseEye = bChaseSet ? FMath::Lerp(ChaseEye + Velocity * (0.9 * DeltaSeconds), Target, FMath::Clamp(DeltaSeconds * 6.f, 0.f, 1.f)) : Target;
+	const bool bWasSet = bChaseSet;
 	bChaseSet = true;
-	const FVector Focus = Local(FVector3f(ChaseSway, 0.7f - CgHeight, -2.f));
-	// The road's roughness comes through to a camera that is carried after a car: a centimetre at speed, as smooth noise of some eight swings a second, more on grass.
+	// The aim follows on a spring too, a shorter one (0.98): welded to the car, that stood in the middle of the picture without stirring by a pixel, as if it had been pasted there.
+	const FVector Aim = Local(FVector3f(ChaseSway, 0.7f - CgHeight, -2.f));
+	ChaseLook = bWasSet ? FMath::Lerp(ChaseLook + Velocity * DeltaSeconds, Aim, FMath::Clamp(DeltaSeconds * 9.f, 0.f, 1.f)) : Aim;
+	const FVector Focus = FMath::Lerp(Aim, ChaseLook, Level);
+	// The road's roughness comes through to a camera that is carried after a car: half a centimetre at speed (until 0.98 it was a millimetre), as smooth noise of some eight swings a second, more on grass.
 	VibrationTime += DeltaSeconds;
-	const float Tremble = (0.9f * SpeedFactor + 3.5f * Roughness * FMath::Clamp(SpeedMps / 15.f, 0.f, 1.f)) * Level;   // cm
+	const float Tremble = (2.8f * SpeedFactor + 3.5f * Roughness * FMath::Clamp(SpeedMps / 15.f, 0.f, 1.f)) * Level;   // cm
 	const FVector Shaken = Car.TransformVector(FVector(FMath::PerlinNoise1D(VibrationTime * 8.f), 0.0, 1.4 * FMath::PerlinNoise1D(VibrationTime * 8.f + 57.f)) * Tremble);
 	// A knock jolts the chase eye too, two and a half times as far. Over a crest the eye stays 0.9 m over the ground
 	// (CameraRig's rule), where it used to dip into the hill behind the car.
@@ -101,7 +105,10 @@ FGlpShot FGlpCameraRig::Follow(const FTransform& Car, const FVector& Velocity, f
 	// The car's own up is the view's up once the road tilts past 50 degrees (the loop).
 	const FVector ViewUp = CarUp.Z < 0.64 ? CarUp : FVector::UpVector;
 	Shot.Location = Chase;
-	Shot.Rotation = FRotationMatrix::MakeFromXZ(Focus - Chase, ViewUp).ToQuat();
+	// And its lens is never quite still: a pixel's tremble at speed, and a slow drift of the hand or the arm that holds it.
+	const float Unrest = SpeedFactor * Level;
+	const FRotator Drift(0.30f * Unrest * FMath::PerlinNoise1D(VibrationTime * 6.f + 19.f), 0.45f * Unrest * FMath::PerlinNoise1D(VibrationTime * 1.7f + 83.f), 0.35f * Unrest * FMath::PerlinNoise1D(VibrationTime * 1.1f + 131.f));
+	Shot.Rotation = FRotationMatrix::MakeFromXZ(Focus - Chase, ViewUp).ToQuat() * Drift.Quaternion();
 	Shot.HorizontalFov = GlpSpace::HorizontalFov(54.f + 10.f * Open * Level);
 	return Shot;
 }
@@ -163,7 +170,11 @@ FGlpShot FGlpCameraRig::FollowFilm(const FTransform& Car, const FVector& Velocit
 	FGlpShot Shot;
 	// A knock shakes this camera too, by the chase camera's measure.
 	Shot.Location = OverGround(FilmEye + Car.TransformVector(GlpSpace::GodotLocalToUnreal(JoltOffset.X * 2.5, JoltOffset.Y * 2.5, JoltOffset.Z * 2.5)), 150.0);
-	Shot.Rotation = FRotationMatrix::MakeFromXZ(FilmLook - Shot.Location, FVector::UpVector).ToQuat();
+	// The car that carries this camera has a road under it too: a pixel or two through the long lens, slower than the chase camera's.
+	VibrationTime += DeltaSeconds;
+	const float Unrest = FMath::Min(SpeedMps / 25.f, 1.f);
+	const FRotator Drift(0.08f * Unrest * FMath::PerlinNoise1D(VibrationTime * 6.f + 19.f), 0.15f * Unrest * FMath::PerlinNoise1D(VibrationTime * 1.7f + 83.f), 0.12f * Unrest * FMath::PerlinNoise1D(VibrationTime * 1.1f + 131.f));
+	Shot.Rotation = FRotationMatrix::MakeFromXZ(FilmLook - Shot.Location, FVector::UpVector).ToQuat() * Drift.Quaternion();
 	Shot.HorizontalFov = GlpSpace::HorizontalFov(30.f + 2.f * FMath::Clamp(SpeedMps / 60.f, 0.f, 1.f));
 	return Shot;
 }

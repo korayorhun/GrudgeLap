@@ -12,6 +12,7 @@ enum class EGlpMenuLine : uint8
 	Car,
 	Paint,
 	Camera,
+	Lens,
 	Graphics,
 	Resolution,
 	Upscaling,
@@ -54,8 +55,8 @@ struct FGlpMenu
 	static constexpr float Width = 680.f;
 	static constexpr float Margin = 40.f;       // from the panel's edge to a line's box
 	static constexpr float LineTop = 90.f;      // from the panel's top to the first line's box
-	static constexpr float LinePitch = 38.f;    // eighteen lines on a canvas 900 high
-	static constexpr float LineHeight = 34.f;
+	static constexpr float LinePitch = 36.f;    // nineteen lines on a canvas 900 high
+	static constexpr float LineHeight = 33.f;
 	static constexpr float Foot = 104.f;        // under the last line: the note and the keys
 
 	float Height() const { return LineTop + Lines.Num() * LinePitch + Foot; }

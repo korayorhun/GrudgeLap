@@ -300,7 +300,9 @@ private:
 		FTransform Rest;                           // its own, in the rows' frame
 		FVector Foot = FVector::ZeroVector;        // world, cm
 		float Tall = 0.f, Wide = 0.f;              // cm; half its width
-		float Top = 0.f, Spread = 0.f;             // the same of the whole plant: a young tree is two rows, its leaves and its wood
+		float Top = 0.f, Spread = 0.f;             // the same of the whole plant: a tree is two rows, its leaves and its wood
+		float Hangs = 0.f;                         // cm over its foot: how low the whole plant's leaves reach
+		bool bTree = false;                        // the whole plant stops a car, whichever of its rows this is
 		bool bHolds = false;                       // a trunk or a stump, solid for the car
 		bool bPatch = false;                       // a patch of the meadow, metres wide
 		bool bPressed = false;                     // flat under the wreck, or taken out of the view
@@ -348,6 +350,12 @@ private:
 	void PressPlants();
 	void ClearView();
 	void RaisePlants(bool bForget);
+	/** The bare mesh of a struck conifer's wood (Scripts/world/crash_prepare.py, trees); empty for any other plant. */
+	static FString BareOf(const UStaticMesh* Wood);
+	bool ShowBare(const FPlant& Plant);
+	uint8 BoughsIn(const FGlpBlow& Blow);
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> BareTrees;      // before the replay's camera, in the place of their wood's row
+	TSharedPtr<struct FStreamableHandle> BareFetched;
 	double Hidden(const FVector& Eye, const FVector& Seen, const TArray<struct FGlpFence>& Fences) const;
 	/** It is the tree the car has run into: its leaves' row or its wood's. */
 	bool Met(const FPlant& Plant) const { return Stopper.bKnown && !Stopper.bMoves && FVector::DistSquared2D(Plant.Foot, Stopper.Foot) < FMath::Square(60.0); }

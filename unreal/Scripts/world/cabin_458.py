@@ -27,7 +27,8 @@ car.material("C_Vent", "plastic_fine", 0.030, rough=0.95, bump=0.35)
 car.material("C_Gloss", "gloss_black", 0.030)
 car.material("C_Frit", "gloss_black", 0.030, rough=1.6)
 car.material("C_Trim", "plastic_fine", 0.030, rough=1.2, bump=0.5)
-car.material("C_Needle", "plain", (0.70, 0.035, 0.015), rough=0.5, lit=(0.9, 0.3, 0.2))
+# Red at night too: a lighter glow (.9, .3, .2) went to pale pink in the film curve, which on the yellow dial is no needle at all.
+car.material("C_Needle", "plain", (0.70, 0.035, 0.015), rough=0.9, specular=0.15, lit=(0.75, 0.02, 0.01))
 car.material("C_Red", "gloss_black", (0.45, 0.010, 0.010))
 car.material("C_Carpet", "carpet", (0.120, 0.068, 0.038))
 car.material("C_Belt", "cloth_a", 0.034)
@@ -506,7 +507,7 @@ def screens(outline):
         d.shape([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "#0c1118", soft=0.0006)
         d.shape([(x0, y1 - 0.0070), (x1, y1 - 0.0070), (x1, y1), (x0, y1)], "#c9ced4")
         d.shape([(x0, y0), (x1, y0), (x1, y0 + 0.0085), (x0, y0 + 0.0085)], "#030304").line([(x0, y0 + 0.0085), (x1, y0 + 0.0085)], 0.00025, "#4a5560")
-    d.words("21\u00b0C", -0.0900, y1 - 0.0035, 0.0032, "#10151b", "bahnschrift", squeeze=1.15).words("10:24", -0.1230, y1 - 0.0035, 0.0032, "#10151b", "bahnschrift", squeeze=1.15)
+    d.words("21\u00b0C", -0.0900, y1 - 0.0035, 0.0032, "#10151b", "bahnschrift", squeeze=1.15)
     d.words("km/h", 0.1450, y1 - 0.0035, 0.0030, "#10151b", "bahnschrift", squeeze=1.15).words("SPORT", 0.0800, y1 - 0.0035, 0.0030, "#10151b", "bahnschrift", squeeze=1.15)
     # Left: water, oil's warmth and pressure, fuel: four small round scales.
     for (x, y), name, sign, marks, hot in zip(MINI, ("\u00b0C", "\u00b0C", "bar", ""), ("temp", "oil", "oil", "fuel"), (("50", "130"), ("50", "150"), ("0", "10"), ("0", "1")), (True, True, False, False)):
@@ -542,7 +543,7 @@ def gauges():
     """What moves on the dials."""
     D = shifted(F, *DIAL, 0.0112)
     n = needle(0.0405, tail=0.0130, width=0.0030, tip=0.0011, hub=0.0056, hub_h=0.0042, lift=0.0030, mat="C_Needle", hub_mat="C_Dark")
-    n = n + sheet2(np.array([(-0.0005, 0.0080), (0.0005, 0.0080), (0.0003, 0.0370), (-0.0003, 0.0370)]), mat="C_White", z=0.0043)
+    # Red all over: the white line along it (until 0.98) was thinner than a pixel and stood on the red as a row of pink specks.
     car.needle("rpm", D, n.scale(SMALL), [[0, float(REVS(0))], [10, float(REVS(10))]])
     small = lambda r, w, mat: (sheet2(np.array([(-w, 0.0), (w, 0.0), (w * 0.5, r), (-w * 0.5, r)]), mat=mat, z=0.0008) + sheet2(circle(w * 1.9, 20), mat=mat, z=0.0009)).aged(0, 0)
     x, y = SPEEDO
@@ -553,6 +554,7 @@ def gauges():
     car.live("speed", shifted(F, x, y + 0.0004, 0.0006), 0.0300, 0.0150, "white")                                    # 17 mm wide it was 12 x 9 pixels: nobody could read it while driving
     car.live("gear", shifted(D, 0.0208 * SMALL, -0.0150 * SMALL, 0.0006), 0.0128, 0.0128, "amber")
     car.live("odo", shifted(F, 0.1300, -0.0437, 0.0006), 0.0300, 0.0043, "white")
+    car.live("clock", shifted(F, -0.1230, 0.0170 - 0.0035, 0.0006), 0.0150, 0.0050)
 
 
 def column():

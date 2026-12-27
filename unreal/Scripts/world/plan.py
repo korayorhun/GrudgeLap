@@ -19,6 +19,8 @@ import numpy as np
 from scipy import fft, ndimage
 from scipy.spatial import cKDTree
 
+import plain
+
 SEED = 20261225
 # The creek's course (x east, z north), metres: round the west loop, the banked bend and the gas station, never under a road.
 CREEK = [(-1100, 620), (-960, 470), (-850, 330), (-800, 210), (-830, 60), (-790, -60), (-800, -190), (-740, -330), (-690, -450), (-655, -600), (-520, -690), (-380, -676),
@@ -40,6 +42,9 @@ GROVES = [
     # south-west, round the banked bend
     (-560, -470, 46, 18, 70, "aspen", 3.2), (-360, -640, 60, 20, 0, "mixed", 2.0), (-120, -520, 60, 22, 10, "aspen", 3.2), (-600, -300, 40, 16, 85, "conifer", 1.9), (-170, -560, 14, 10, 0, "conifer", 1.7),
 ]
+# Towards the mountains the groves beyond the last road stood so long and so close together that they shut the view to the range's foot like a wall. Of such a one only this kernel is left (x, z north, along, across,
+# direction), and the creek's cottonwoods there stand in clumps (0.98). All trees are dealt as until 0.97, so that no other one moves; scatter.py leaves the felled ones out when all numbers are drawn.
+KERNELS = {(800, -40): (806, -78, 34, 20, 95), (690, -340): (694, -318, 24, 16, 80), (430, -470): (452, -480, 24, 15, -20), (742, -470): (752, -466, 30, 22, 20)}
 # Stands beside the road, as GROVES: their first trunks seven metres from the asphalt, for shade on the road and stems that rush past. They leave the power line its lane.
 ROADSIDE = [
     # the stunt road: before the banked bend, behind the loop, and a wood on the way back north
@@ -77,12 +82,17 @@ OUTER_HALF, OUTER_STEP = 3072, 6   # the wooded hills round the plain: a coarser
 
 
 def outer_layers(data, world, x, z, road, rng):
-    """The hills beyond the plain, rows running south: their height, how densely trees stand and the aspens' share."""
+    """The hills beyond the plain, rows running south: their height, how densely trees stand and the aspens' share; where their ring is open towards the mountains, and the creek there."""
     grid = next(g for g in world["grids"] if g["name"] == "outer")
-    hills = np.fromfile(os.path.join(data, "grid_outer.f32"), np.float32).reshape(4, grid["nz"], grid["nx"])[0, ::-1]
     c = np.arange(-OUTER_HALF, OUTER_HALF + 1, OUTER_STEP).astype(np.float64)
     east, south = np.meshgrid(c, c)
-    up = ndimage.map_coordinates(hills, [(south - grid["minX"]) / grid["step"], (east - grid["minX"]) / grid["step"]], order=1, mode="nearest")
+
+    def layer(file, count, which):
+        rows = np.fromfile(os.path.join(data, file), np.float32).reshape(count, grid["nz"], grid["nx"])[which, ::-1]
+        return ndimage.map_coordinates(rows, [(south - grid["minX"]) / grid["step"], (east - grid["minX"]) / grid["step"]], order=1, mode="nearest")
+    drawn, cleared, opened = layer("grid_outer.f32", 4, 0), layer("open_outer.f32", 2, 0), layer("open_outer.f32", 2, 1)
+    # The woods are strewn over the closed ring, as until 0.97, and cleared in the opening afterwards (scatter.py does the same): so every other wood stands where it stood.
+    up = drawn + cleared
     patch, fine = noise(up.shape, 46.0, rng, 5), noise(up.shape, 12.0, rng, 3)
     square = np.maximum(np.abs(east), np.abs(south))
     # Woods where the ground rises beyond the plain, ragged at the edge, with clearings; none within 230 m of a road.
@@ -92,7 +102,13 @@ def outer_layers(data, world, x, z, road, rng):
     near[inside] = road[(south[inside] - -z[0]).astype(int), (east[inside] - x[0]).astype(int)]
     wood *= smooth(200.0, 260.0, near)
     aspen = smooth(0.7, 1.5, patch) * 0.8
-    return {"outer_up": up, "outer_wood": wood, "outer_aspen": aspen, "outer_patch": patch, "outer_fine": fine}
+    # The wood ends in tongues some hundred metres deep and in islands before them, not along the opening's ruled border. From a generator of its own, for the other numbers fall as they always fell.
+    rim = np.random.default_rng(9814)
+    tongue, island = noise(up.shape, 110.0, rim, 2), noise(up.shape, 26.0, rim, 2)
+    left = 1.0 - smooth(0.32, 0.56, opened + smooth(0.0, 0.10, opened) * smooth(1.0, 0.90, opened) * (0.30 * tongue + 0.16 * island))
+    away = cKDTree(plain.course()).query(np.stack([east.ravel(), -south.ravel()], 1), distance_upper_bound=120.0, workers=4)[0].reshape(up.shape)
+    moist = np.where(np.isfinite(away), 1.0 - smooth(4.0, 26.0, away + 6.0 * fine), 0.0) * opened
+    return {"outer_up": drawn, "outer_wood": wood * left, "outer_dealt": wood, "outer_aspen": aspen, "outer_patch": patch, "outer_fine": fine, "outer_open": opened, "outer_moist": moist}
 
 
 def main():
@@ -287,17 +303,28 @@ def main():
         v = -(X[window] - cx) * np.sin(a) + (Z[window] - cz) * np.cos(a)
         return window, 1.0 - smooth(0.70, 1.15, np.sqrt((u / along) ** 2 + (v / across) ** 2) + 0.10 * mid[window] + 0.05 * small[window])
 
+    felled = []
+
+    def fell(first, stays):
+        """Of the trees dealt since the number first those are felled where the layer stays is under a half."""
+        felled.extend(i for i in range(first, len(placed)) if stays[min(max(int(z[0] - placed[i][1]), 0), n - 1), min(max(int(placed[i][0] - x[0]), 0), n - 1)] < 0.5)
     for *where, kind, density in GROVES:
-        found = ellipse(*where)
+        found, first = ellipse(*where), len(placed)
         if found:
             (rows, columns), inside = found
             grove[rows, columns] = np.maximum(grove[rows, columns], inside)
             scatter(inside, kind, density, ((rows.start, rows.stop), (columns.start, columns.stop)))
+        if tuple(where[:2]) in KERNELS:
+            window, inside = ellipse(*KERNELS[tuple(where[:2])])
+            kernel = np.zeros(shape, np.float32)
+            kernel[window] = inside
+            fell(first, kernel)
     # Cottonwoods and willows along the creek; single trees far out on the flats.
     bank = np.exp(-((creek - 9.0) / 9.0) ** 2) * smooth(-0.6, 0.6, mid)
     count = len(placed)
     scatter(bank, "cottonwood", 0.55, ((0, n), (0, n)))
     log_creek = len(placed) - count
+    fell(count, np.where((X > -450) & (Z < -440), noise(shape, 160.0, np.random.default_rng(9816), 2), 1.0))
     lonely = smooth(1.0, 1.8, small) * smooth(40.0, 70.0, road)
     count = len(placed)
     scatter(lonely, "conifer", 0.012, ((0, n), (0, n)))
@@ -320,21 +347,28 @@ def main():
     print(f"plan: {len(placed) - count} trees in {len(ROADSIDE)} stands by the road")
     willow = np.clip(np.exp(-((creek - 4.0) / 5.0) ** 2) * smooth(-0.9, 0.5, small + 0.4 * mid), 0, 1) * ~keep_off
     # Under the trees: shade, litter, taller and greener growth at the edges.
-    shade = np.zeros(shape, np.float32)
-    for px, pz, species in placed:
-        shade[min(max(int(z[0] - pz), 0), n - 1), min(max(int(px - x[0]), 0), n - 1)] += {"cottonwood": 60.0, "aspen": 9.0, "conifer": 18.0}[species]
-    shade = np.clip(ndimage.gaussian_filter(shade, 2.6), 0, 1)
+    shade, lost, gone = np.zeros(shape, np.float32), np.zeros(shape, np.float32), set(felled)
+    for i, (px, pz, species) in enumerate(placed):
+        for layer in (shade, lost) if i in gone else (shade,):
+            layer[min(max(int(z[0] - pz), 0), n - 1), min(max(int(px - x[0]), 0), n - 1)] += {"cottonwood": 60.0, "aspen": 9.0, "conifer": 18.0}[species]
+    shade, lost = ndimage.gaussian_filter(shade, 2.6), ndimage.gaussian_filter(lost, 2.6)
+    lost = np.where(shade > 1e-3, lost / np.maximum(shade, 1e-3), 0.0)          # the share of the trees here that is felled
+    shade = np.clip(shade, 0, 1)
 
     json.dump({"axes": "metres; x east, z south; path from the building to the road, road: a point of its middle line and its direction", "drives": drives}, open(os.path.join(out, "drives.json"), "w"), indent=1)
     kind_of = {"cottonwood": 0, "aspen": 1, "conifer": 2}
     result = [{"x": round(float(px), 2), "z": round(float(pz), 2), "species": s, "yaw": round(float(rng.uniform(0, 360)), 1), "size": round(float(np.clip(rng.normal(0.62, 0.2), 0.08, 1.0)), 3)} for px, pz, s in placed]
-    json.dump({"axes": "metres; x east, z north; size 0..1 within the species' range", "trees": result, "solid": [{"x": round(a, 2), "z": round(b, 2)} for a, b, _ in trees]},
+    hills = {k: v.astype(np.float32) for k, v in outer_layers(data, world, x, z, road, rng).items()}
+    afar = plain.trees(hills["outer_open"], OUTER_HALF, OUTER_STEP) + plain.outliers(hills["outer_wood"], hills["outer_open"], hills["outer_aspen"], OUTER_HALF, OUTER_STEP)
+    afar = [{"x": round(float(px), 2), "z": round(float(pz), 2), "species": s, "size": round(size, 3)} for px, pz, s, size in afar]
+    json.dump({"axes": "metres; x east, z north; size 0..1 within the species' range; the felled ones are among the trees (plan.npz, felled); afar: on the open plain beyond the plan (plain.py)", "trees": result, "solid": [{"x": round(a, 2), "z": round(b, 2)} for a, b, _ in trees], "afar": afar},
               open(os.path.join(out, "trees.json"), "w"))
+    cleared = np.fromfile(os.path.join(data, "open_inner.f32"), np.float32).reshape(2, grid["nz"], n)[0, ::-1]
     np.savez_compressed(os.path.join(out, "plan.npz"), road=road.astype(np.float32), wet=wet.astype(np.float32), sage=sage.astype(np.float32), tall=tall.astype(np.float32), bare=bare.astype(np.float32),
-                        yard=yard, track=track, hay=fields["hay"], plough=fields["plough"], crop=fields["crop"], grove=grove, shade=shade, willow=willow.astype(np.float32),
-                        **{k: v.astype(np.float32) for k, v in outer_layers(data, world, x, z, road, rng).items()}, creek=creek.astype(np.float32), height=height.astype(np.float32), base=base.astype(np.float32), slope=slope.astype(np.float32), **flowers)
+                        yard=yard, track=track, hay=fields["hay"], plough=fields["plough"], crop=fields["crop"], grove=grove, shade=shade, felled=lost.astype(np.float32), willow=willow.astype(np.float32),
+                        **hills, cleared=cleared, creek=creek.astype(np.float32), height=height.astype(np.float32), base=base.astype(np.float32), slope=slope.astype(np.float32), **flowers)
     print(f"plan: {len(placed)} trees ({sum(s == 'cottonwood' for *_, s in placed)} cottonwoods, {sum(s == 'aspen' for *_, s in placed)} aspens, {sum(s == 'conifer' for *_, s in placed)} conifers; "
-          f"{log_creek} by the creek, {log_lonely} alone), {len(trees)} of the game's own; sage over {sage.sum() / 1e4:.0f} ha, kinds {kind_of}")
+          f"{log_creek} by the creek, {log_lonely} alone; {len(felled)} of them felled towards the mountains), {len(afar)} out on the open plain, {len(trees)} of the game's own; sage over {sage.sum() / 1e4:.0f} ha, kinds {kind_of}")
 
     stage("trees, saved")
     # A picture of it, as from an aeroplane.

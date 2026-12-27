@@ -432,8 +432,10 @@ def glove(figure, posed, weights, s, sign):
         near = np.exp(-((x / 0.0105) ** 2)) * np.exp(-((r / 0.019) ** 6)) * (0.35 + 0.65 * np.clip(0.5 + 0.8 * (N0 @ inner), 0, 1))
         rise -= 0.00075 * near * np.abs(np.cos(np.pi * x / 0.0050 + 2.2 * rough(q, 0.012, 11.0 + i))) ** 3
 
-    # Cut like a real one: a half for the back, a half for the palm, sewn together along the hand's outline.
+    # Cut like a real one: a half for the back, a half for the palm, sewn together along the hand's outline. But for the web between thumb and index finger, which is one piece of leather: with a thread
+    # round it, it was the mouth of an empty pocket.
     once = first.count
+    webbed = np.linalg.norm(q - web, axis=1)
     turned = d.smoothed(N0[:once], F1, 12, 0.5) @ out
     half = turned[F1].mean(1) > 0.05
     border, runs = outline(F1, half)
@@ -442,7 +444,8 @@ def glove(figure, posed, weights, s, sign):
     tree, far = tree_over(np.vstack(drawn)), np.concatenate([np.arange(len(l)) * 0.0008 for l in drawn])
     found = [tree.find(p)[1:] for p in rest]
     beside, run_ = np.array([f[1] for f in found]), far[[f[0] for f in found]]
-    rise -= 0.00042 * np.exp(-beside / 0.0042) * np.abs(np.sin(np.pi * run_ / 0.0078 + 1.8 * rough(q, 0.014, 23.0))) ** 2 * (0.5 + 1.2 * np.abs(rough(q, 0.018, 29.0)))
+    rise -= 0.00042 * np.exp(-beside / 0.0042) * np.abs(np.sin(np.pi * run_ / 0.0078 + 1.8 * rough(q, 0.014, 23.0))) ** 2 * (0.5 + 1.2 * np.abs(rough(q, 0.018, 29.0))) \
+        * np.clip((webbed - WEB) / 0.006, 0, 1)
     P = P + N * (d.GLOVE + 0.0008 + rise)[:, None]
     uv = flat(rest[:once], F1, half, border)
     # Fine where it is seen: the back, the thumb, the wrist. The palm and the fingers behind the rim stay as they were divided once; where the two meet, the fine edge lies on the coarse one.
@@ -483,7 +486,7 @@ def glove(figure, posed, weights, s, sign):
 
     # The halves' seam: from the wrist round the thumb and every finger; the two edges stand up a little, the thread goes through them.
     # Round every finger, though the last three lie behind the rim while the wheel is straight: in a bend their tips come over it, and without a seam they were three smooth balls.
-    shown = q[:, 0] > STRAP + 0.005
+    shown = (q[:, 0] > STRAP + 0.005) & (webbed[:once] > WEB)
     for run in runs:
         run = np.array(run)
         for part in np.split(run, np.flatnonzero(np.diff(shown[run].astype(int))) + 1):
@@ -543,6 +546,7 @@ def glove(figure, posed, weights, s, sign):
 
 # Metres up the arm from the wrist's joint: the middle of the glove's strap, the knitted cuff's edge over the glove, the seam where the sleeve is gathered into it.
 STRAP, CUFF, SEAM = 0.000, 0.014, 0.062
+WEB = 0.028           # and how far the thread keeps from the middle of the web between thumb and index finger
 
 
 def cuff(arm):
@@ -846,6 +850,22 @@ def sleeve(figure, cut, laid, posed, moves, weights, s, sign):
     return parts, P, W
 
 
+# The cars in whose tall picture (an upright screen, 2560 x 2880) the driver looks past the wheel at the pedals, and so at his own knees and shoes: nobody's feet stood there until 0.98. In the other
+# cars they are under the picture's lower edge, and in a wide one in all of them.
+LEGS = ("flat12", "estate", "fleet")
+
+
+def legs(figure, overall, worn, posed):
+    """The figure's trousers and shoes as he sits: they hang on the root and stand still. What is seen from outside (driver.py) lies three millimetres under them, or it would lay its shadow over them."""
+    suit = d.patterned(figure, overall, worn + d.normals_of(worn, overall.F) * 0.003, (1, 1, 1))
+    share = sum((overall.share.get(n, 0) for n in ("upperleg01", "upperleg02", "lowerleg01", "lowerleg02", "foot")), np.zeros(len(overall.rest)))
+    mine = np.tile(share[overall.F].mean(1) > 0.5, 2)
+    trousers = suit.like(UV=suit.UV * WEAVE, T=suit.T[mine], M=suit.M[mine]).sound().of("C_DriverTrousers").aged(0.6, 0.8)
+    shoes = [g.of("C_DriverShoe").aged(0.6, 1.0) for g in d.shoes(figure, posed)]
+    points = np.vstack([trousers.P] + [g.P for g in shoes])
+    return [trousers] + shoes, (points, np.eye(len(BONES))[np.zeros(len(points), int)], None)
+
+
 def sewn(pattern, curve, high, away):
     """A row of stitches in the overall's own colour along a line of the cut, `away` metres beside it, on something that lies `high` over the cloth."""
     line = lib.evenly(np.asarray(curve, float), 0.0015)
@@ -955,6 +975,8 @@ def make(key):
     figure = d.Figure(d.CARS[key].get("tall", d.TALL))
     want = d.posture(figure, car, {**d.USUAL, **d.CARS[key]})
     R, full, at, hips, notes = d.seated(figure, car, want)
+    if max(notes["short L"], notes["short R"]) > 0.003:
+        raise SystemExit(f"{key}: the arms are too short for the wheel ({notes['short L']}, {notes['short R']} m), the hands would close beside the rim: lean the figure forward (driver.py, CARS)")
     posed = figure.skin(full, at)
     overall, worn = d.dressed(figure, car, want, R, hips)
     look = d.LOOKS[want.get("look_of", "navy")]
@@ -979,6 +1001,10 @@ def make(key):
     both = lambda pairs: tuple(np.vstack(x) for x in zip(*pairs))
     suits, knit, hands = (*both(suits), {**ready["L"][2], **ready["R"][2]}), (*both(knit), None), (*both(hands), None)
     clouds = {"C_DriverSuit": suits, "C_DriverKnit": knit, "C_DriverGlove": hands, "C_DriverSewing": suits, "C_DriverThread": hands, "C_DriverStud": hands}
+    if key in LEGS:
+        g, still = legs(figure, overall, worn, posed)
+        parts += g
+        clouds.update({"C_DriverTrousers": still, "C_DriverShoe": still})
     done = Shaded(car, rim=True)
     done.key, done.clouds = f"arms_{key}", clouds
     done.material("C_DriverSuit", "cloth_a", look["suit"], fuzz=0.45, bump=1.0)
@@ -990,6 +1016,9 @@ def make(key):
     done.material("C_DriverThread", "thread", look["thread"])
     done.material("C_DriverSewing", "thread", np.asarray(look["suit"]) * 1.7 + 0.008)
     done.material("C_DriverStud", "metal_satin", 0.30)
+    if key in LEGS:
+        done.material("C_DriverTrousers", "cloth_a", look["suit"], fuzz=0.45, bump=1.0)
+        done.material("C_DriverShoe", "leather_seat", (0.030, 0.029, 0.028), rough=1.0, specular=0.35)
     for g in parts:
         done.add("Arms", g, size=0.05, angle=100.0)
     made = done.finish(windows=1.0, floor=0.12, samples=6, check=False, to=d.OUT)

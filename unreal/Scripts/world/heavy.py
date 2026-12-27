@@ -144,7 +144,7 @@ def lettered(m, key, colour, local, facing):
 def paint_master(key):
     """The cars' own clear coat (its waves, its film of dust, its beads of rain) with the colour from the mesh and the vehicle's sign-writing, and a working life on top. Where the mesh is rough the coat has gone chalky."""
     m = ue.new_material("Heavy", f"M_HeavyPaint_{key}")
-    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_FROM_MATERIAL_EXPRESSION)      # a solid paint has one skin (build_scene.py, ONE_SKIN_HLSL)
     m.set_editor_property("use_material_attributes", True)
     node = scene.node
     attributes = node(m, unreal.MaterialExpressionMakeMaterialAttributes, 400, 0)
@@ -162,7 +162,7 @@ def paint_master(key):
                   transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT)
     mel.connect_material_expressions(made, "Slope", turned, "")
     normal = ue.custom(m, "return normalize(float3(Coat.xy / max(Coat.z, 0.2) + Turned.xy, 1.0));", {"Coat": coat["Normal"], "Turned": turned}, {}, x=250, y=2900, description="Dents")
-    for pin, (source, output) in {**coat, "BaseColor": (made, "return"), "Roughness": (made, "Roughness"), "ClearCoat": (made, "Coat"), "ClearCoatRoughness": (made, "CoatRoughness"), "Normal": (normal, "")}.items():
+    for pin, (source, output) in scene.one_skin(m, {**coat, "BaseColor": (made, "return"), "Roughness": (made, "Roughness"), "ClearCoat": (made, "Coat"), "ClearCoatRoughness": (made, "CoatRoughness"), "Normal": (normal, "")}).items():
         if not mel.connect_material_expressions(source, output, attributes, pin):
             raise RuntimeError(f"M_HeavyPaint: {pin} was not connected")
     return ue.finish(m, usages=("nanite",))

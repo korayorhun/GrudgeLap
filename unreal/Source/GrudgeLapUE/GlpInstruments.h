@@ -72,7 +72,7 @@ struct FGlpGauges
 
 	/**
 	 * The picture behind a quad tagged GLP.Live.<name>.<colour>: odo (seven drums, 7:1), trip (four drums, 4:1), gear (1:1), lcd (2:1: the clock, the gear, the
-	 * odometer), speed (2:1, digits alone). Made the first time a car asks for it, drawn again when what it shows has changed.
+	 * odometer), clock (3:1, the hour alone), speed (2:1, digits alone). Made the first time a car asks for it, drawn again when what it shows has changed.
 	 */
 	UTexture* Live(UObject* WorldContext, const FString& Name);
 

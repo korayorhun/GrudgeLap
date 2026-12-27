@@ -18,8 +18,10 @@ FLAT = 0.9           # cosine between a piece of the glass and the whole of it: 
 AREA = 0.005, 0.03   # square metres a mirror's glass can have
 TALL = 1.2           # its height over its width at the most: a strip of the painted door frame is taller
 # The black rubber edge of a glass that stands in painted metal: without it the paint ran up to the glass, and the mirror read as a coloured outline round a hole. How far the edge reaches over
-# the glass and over the housing, and how far it stands out there (metres). The Testarossa's housing is a flat frame 1.2 mm over the pane, the others' glass lies deep in its shell.
-EDGE = {"flat12": (0.0052, 0.0040, 0.0024), "458": (0.0060, 0.0008, 0.0016), "brz": (0.0055, 0.0008, 0.0016), "turbohatch": (0.0050, 0.0008, 0.0016), "hothatch": (0.0045, 0.0008, 0.0016)}
+# the glass and over the housing, and how far it stands out there (metres). The Testarossa's housing is a flat frame 1.2 mm over the pane, the others' glass lies deep in its shell, but
+# for the Clio's, whose rim runs into the shell's wall: the two showed through each other in teeth.
+EDGE = {"flat12": (0.0052, 0.0040, 0.0024), "458": (0.0060, 0.0008, 0.0016), "brz": (0.0055, 0.0008, 0.0016), "turbohatch": (0.0050, 0.0008, 0.0016), "hothatch": (0.0045, 0.0008, 0.0016),
+        "clio": (0.0050, 0.0030, 0.0024)}
 
 
 def patches(triangles):

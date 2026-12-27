@@ -578,6 +578,58 @@ class Merger:
             bucket["count"] = len(used)
         return dropped
 
+    def by_side(self, eye):
+        """The windows in groups of their own (0.98): {"": the windscreen and the headlamps' lenses, "_Rear", "_L", "_R"}. The engine sorts translucent meshes by their distance but draws the triangles
+        inside one always in the order of the file: with all panes in one mesh the 458's, the 205's, the BRZ's and the Clio's windscreen was painted over the rear window that stands before it. What one saw
+        through the car from behind came out darker than the seats, a negative, and from the left every car had its far door's pane over the near one's. A pane goes by its place and the way it faces; its
+        printed edge or rubber, a closed ring that faces nowhere, goes with the nearest pane."""
+        pieces = []
+        for material, bucket in self.buckets.items():
+            if not bucket["indices"]:
+                continue
+            position = np.vstack(bucket["position"]).astype(np.float64)
+            triangles = np.concatenate(bucket["indices"]).astype(np.int64).reshape(-1, 3)
+            _, weld = np.unique(np.round(position / 0.0005).astype(np.int64), axis=0, return_inverse=True)
+            weld = weld.ravel()
+            # Which triangles hang together, by the lowest number each corner can reach.
+            label = np.arange(weld.max() + 1)
+            corner = weld[triangles]
+            while True:
+                low = label[corner].min(axis=1)
+                before = label.copy()
+                for k in range(3):
+                    np.minimum.at(label, corner[:, k], low)
+                label = label[label]
+                if np.array_equal(label, before):
+                    break
+            own = label[corner[:, 0]]
+            face = np.cross(position[triangles[:, 1]] - position[triangles[:, 0]], position[triangles[:, 2]] - position[triangles[:, 0]]) / 2.0
+            area = np.linalg.norm(face, axis=1)
+            for one in np.unique(own):
+                mine = own == one
+                size = max(area[mine].sum(), 1e-12)
+                middle = (position[triangles[mine]].mean(axis=1) * area[mine, None]).sum(axis=0) / size
+                pieces.append((material, mine, middle, face[mine].sum(axis=0) / size))
+        ahead = lambda middle: "" if middle[2] < eye[2] else "_Rear"
+        panes = [(middle, ("_L" if middle[0] < 0.0 else "_R") if abs(way[0]) > 0.75 * np.linalg.norm(way) else ahead(middle)) for _, _, middle, way in pieces if np.linalg.norm(way) > 0.5]
+        groups = {}
+        for material, mine, middle, way in pieces:
+            near = min(panes, key=lambda pane: np.linalg.norm(pane[0] - middle), default=None)
+            name = near[1] if near is not None and np.linalg.norm(near[0] - middle) < 0.25 else ahead(middle)
+            chosen = groups.setdefault(name, {})
+            chosen[material] = chosen[material] | mine if material in chosen else mine.copy()
+        made = {}
+        for name, chosen in sorted(groups.items()):
+            part = made[name] = Merger(self.model, self.blob)
+            for material, bucket in self.buckets.items():      # in the order they had
+                if material not in chosen:
+                    continue
+                triangles = np.concatenate(bucket["indices"]).astype(np.int64).reshape(-1, 3)[chosen[material]]
+                used, back = np.unique(triangles, return_inverse=True)
+                part.buckets[material] = {**{key: [np.vstack(bucket[key])[used]] for key in ("position", "normal", "uv0", "uv1", "colour")}, "indices": [back.astype(np.uint32).ravel()], "count": len(used),
+                                          "normals": bucket["normals"], "uv1s": bucket["uv1s"], "colours": bucket["colours"]}
+        return made
+
     def smooth_panes(self):
         """The windows' normals from one smooth surface a pane (car_panes.py). A corner that the pane shares with its rounded rim is copied, so that the rim keeps its bend and the pane loses it.
         GLP_GlassRear (world/car_window.py) comes with the normals of its own bend."""
@@ -1193,11 +1245,12 @@ def main():
             for line in told:
                 print(f"{car}: {line}")
         nodes = []
-        for prefix, merger in (("Mdl_", opaque), ("Mdl_Glass_", glass)):
-            mesh = merger.build(b, prefix + label, offsets["materials"])
+        clear = glass.by_side(eye) if eye is not None else {"": glass}
+        for name, merger in [(f"Mdl_{label}", opaque)] + [(f"Mdl_Glass_{label}{side}", part) for side, part in clear.items()]:
+            mesh = merger.build(b, name, offsets["materials"])
             if mesh is not None:
-                nodes.append(b.node(prefix + label, None, mesh))
-                count["glass" if prefix == "Mdl_Glass_" else "body"] += 1
+                nodes.append(b.node(name, None, mesh))
+                count["body" if merger is opaque else "glass"] += 1
         return nodes
 
     children = []

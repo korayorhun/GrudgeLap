@@ -96,7 +96,7 @@ def main():
     def fit(layer):
         return np.asarray(Image.fromarray(layer.astype(np.float32)).resize((2048, 2048), Image.BILINEAR))
 
-    wet, sage, bare, shade = (fit(p[k]) for k in ("wet", "sage", "bare", "shade"))
+    wet, sage, bare, shade = fit(p["wet"]), fit(p["sage"]), fit(p["bare"]), fit(p["shade"] * (1.0 - p["felled"]))
     creek = fit(p["creek"])
     margin = 1.0 - smooth(1.5, 5.5, creek)
     save(os.path.join(out, "plan_a.png"), [wet, sage, bare, shade])
@@ -132,9 +132,15 @@ def main():
     save(os.path.join(out, "plan_far.png"), [rgb[..., 0], rgb[..., 1], rgb[..., 2], cover])
 
     # The hills: dry grass and brush in the clearings, the woods' dark floor under the trees.
-    up, wood, patch, fine = (np.asarray(Image.fromarray(p["outer_" + k]).resize((1024, 1024), Image.BILINEAR)) for k in ("up", "wood", "patch", "fine"))
+    wood, patch, fine, opened, moist = (np.asarray(Image.fromarray(p["outer_" + k]).resize((1024, 1024), Image.BILINEAR)) for k in ("wood", "patch", "fine", "open", "moist"))
     hills = paint((0.150, 0.140, 0.074)) + (lush - paint((0.150, 0.140, 0.074))) * smooth(-0.6, 1.4, 0.7 * fine - 0.4 * patch)[..., None]
     hills = hills + (brush - hills) * (0.6 * smooth(-0.2, 1.2, patch - 0.5 * fine))[..., None]
+    # Towards the mountains the sagebrush flats, which take on the colour the photographed land has beyond this ground's edge (range_colour.py): grey and tan, for no farmer waters them.
+    c = (np.arange(1024) + 0.5) * 6.0 - 3072.0
+    away = np.hypot(*np.meshgrid(c, c))
+    flats = paint((0.112, 0.107, 0.069)) * (1.0 + 0.11 * patch + 0.05 * fine)[..., None]
+    hills = hills + (flats - hills) * (opened * smooth(1050.0, 1900.0, away))[..., None]
+    hills = hills + (lush - hills) * (0.8 * moist)[..., None]
     hills = hills + (paint((0.038, 0.046, 0.020)) - hills) * (0.85 * np.clip(wood, 0, 1))[..., None]
     rgb = to_srgb(hills * (1.0 + 0.09 * fine)[..., None])
     save(os.path.join(out, "plan_outer.png"), [rgb[..., 0], rgb[..., 1], rgb[..., 2], wood])

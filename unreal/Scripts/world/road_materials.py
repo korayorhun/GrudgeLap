@@ -5,9 +5,13 @@
 
 Built with the helpers of ue.py round the code of road_shaders.py; the pictures of road_preview.py come from the same code. Safe to run again.
   M_Road           Road-*        instances MI_Road_<path>: Seed (which section starts the path), DecksA/DecksB (metres of the path that are bridges and ramps: no gravel at the rim there)
-  M_RoadShoulder   Shoulder-*    Width (the strip's, metres)
+  M_RoadRim        the slot W_Road_Rim of Road-*, instances MI_RoadRim_<path>: M_Road's own picture on the asphalt's outer cells, sunk where the old edge has broken off
+  M_RoadShoulder   Shoulder-*    instances MI_RoadShoulder_<path>
   M_RoadPaint      Lines-*, EdgeLines-*    instances MI_RoadPaint_<path> (Edge 0) and MI_RoadEdge_<path> (Edge 1); glass beads at night as build_scene.retro_material
-  M_RoadStone      gravel_*, stone_*    instanced from placements.json; M_RoadRock    rock_*, the same with Painted 0
+  M_RoadStone      stone_*       instanced from placements.json; M_RoadRock    rock_*, the same with Painted 0
+M_RoadShoulder and M_RoadRim are the only materials the engine displaces at run time (Nanite's tessellation; raised()). r.Nanite.Tessellation 0 switches it off for weak cards: then the strip is its flat
+mesh, the road draws the gravel in its broken rim itself, and the gravel is painted with the shade its stones would throw. A shader cannot read that switch, but it sees what it did: the pixel lies
+on the mesh or beside it (Level).
 All read MPC_Weather's Wetness; the asphalt also the puddle mask, which build_scene.py imports. Look parameters, 1 = as made: Tint, Relief (bumps), and the stones' Tint.
 """
 import json
@@ -112,19 +116,54 @@ def lit(m, look, sent="return", **outputs):
     return outputs
 
 
-def road_material(maps):
-    m = ue.new_material("Road", "M_Road", tangent_space_normal=False)
+def level(m, x, y):
+    """Where the pixel would lie on the flat mesh, relative to the camera; its distance from Relative is the relief that is really drawn there."""
+    return scene.node(m, unreal.MaterialExpressionWorldPosition, x, y, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS)
+
+
+def raised(m, code, inputs, lowest, highest):
+    """Gives a material a relief at run time and returns finish()'s displacement. code: a value from 0 to 1 between lowest and highest, millimetres about the mesh along its normals."""
+    m.set_editor_property("enable_tessellation", True)
+    scaling = unreal.DisplacementScaling()
+    scaling.set_editor_property("magnitude", 0.1 * (highest - lowest))
+    scaling.set_editor_property("center", lowest / (lowest - highest))
+    m.set_editor_property("displacement_scaling", scaling)
+    # The code lets the relief sink away by itself, stones first (road_shaders.py Raised); this says from where on there is nothing left to cut triangles for. In pixels of the whole height.
+    reach = unreal.DisplacementFadeRange()
+    reach.set_editor_property("start_size_pixels", 0.001 * (highest - lowest) / 0.030)
+    reach.set_editor_property("end_size_pixels", 0.001 * (highest - lowest) / 0.034)
+    m.set_editor_property("displacement_fade_range", reach)
+    m.set_editor_property("enable_displacement_fade", True)
+    names = ("UV", "Position", "Seed", "Span", "DecksA", "DecksB", "Maps", "Data", "Stones", "Noise")
+    return ue.custom(m, code, {k: inputs[k] for k in names}, {}, x=200, y=1500, size=1, description="Relief")
+
+
+def road_material(maps, name="M_Road", rim=False):
+    m = ue.new_material("Road", name, tangent_space_normal=False)
     inputs = {**surface_inputs(m, maps), "Raining": ue.weather(m, "Rain", -900, 1700), "Vertex": scene.linear_vertex_colour(m, -900, 1800)}
-    look = ue.custom(m, road_shaders.ROAD_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Shine": 1}, description="Road")
-    return ue.finish(m, usages=("nanite",), **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=(look, "Shine")))
+    if rim:
+        inputs["Level"] = level(m, -900, 1900)
+    look = ue.custom(m, road_shaders.ROAD_RIM_HLSL if rim else road_shaders.ROAD_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Shine": 1}, description="Road")
+    relief = {"displacement": raised(m, road_shaders.RIM_HLSL, inputs, -road_shaders.RIM_DEEP, 0.0)} if rim else {}
+    return ue.finish(m, usages=("nanite",), **relief, **lit(m, look, base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=(look, "Shine")))
 
 
 def shoulder_material(maps):
     m = ue.new_material("Road", "M_RoadShoulder", tangent_space_normal=False)
-    inputs = {**surface_inputs(m, maps), "Width": ue.scalar(m, "Width", 2.6, -900, 1700)}
-    look = ue.custom(m, road_shaders.SHOULDER_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Sent": 3}, description="Shoulder")
+    inputs = {**surface_inputs(m, maps), "Tangent": scene.node(m, unreal.MaterialExpressionVertexTangentWS, -900, 1700), "Level": level(m, -900, 1800)}
+    look = ue.custom(m, road_shaders.SHOULDER_HLSL, inputs, {"WorldNormal": 3, "Roughness": 1, "Occlusion": 1, "Sent": 3, "Bounce": 3}, description="Shoulder")
     # The sky's blue in a stone's sheen turned the orange pink (build_scene.shoulder_material): a low specular keeps it orange. At 0.2 a low sun's sheen still made beach sand of it (0.92).
-    return ue.finish(m, usages=("nanite",), **lit(m, look, sent="Sent", base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.05))
+    relief = raised(m, road_shaders.RELIEF_HLSL, inputs, road_shaders.LOWEST, road_shaders.HIGHEST)
+    outputs = lit(m, look, sent="Sent", base=(look, "return"), normal=(look, "WorldNormal"), roughness=(look, "Roughness"), occlusion=(look, "Occlusion"), specular=0.05)
+    if "emissive" in outputs:
+        glow, pin = outputs["emissive"] if isinstance(outputs["emissive"], tuple) else (outputs["emissive"], "")
+        both = scene.node(m, unreal.MaterialExpressionAdd, 0, 1100)
+        mel.connect_material_expressions(glow, pin, both, "A")
+        mel.connect_material_expressions(look, "Bounce", both, "B")
+        outputs["emissive"] = both
+    else:
+        outputs["emissive"] = (look, "Bounce")
+    return ue.finish(m, usages=("nanite",), displacement=relief, **outputs)
 
 
 def pad_material(maps, centre):
@@ -169,23 +208,30 @@ def paint_material(maps):
     return ue.finish(m, usages=("nanite",), **outputs)
 
 
-STONE_HLSL = """// A loose stone: the mesh's own colour on the skin's grain, each a little lighter or darker, darker when wet; dust on what looks up, as on the
-// strip it lies on (road_shaders.py Weathered).
-float3 c = Skin * Vertex * lerp(1.25 + 0.55 * Chance, 0.82 + 0.40 * Chance, Painted);
+STONE_HLSL = """// A loose stone on the shoulder (Painted 1): a tint of its own, drawn from the stones its bed is made of (road_gravel.py CINDER), so that rust, brown, ochre, grey and near
+// black lie beside each other as they do in the bed; the mesh's colours give only the light and dark on its faces. Rocks (Painted 0) keep the colours they were matched with.
+static const float4 tints[9] = {float4(0.266, 0.082, 0.019, 0.26), float4(0.207, 0.072, 0.020, 0.45), float4(0.132, 0.046, 0.019, 0.58), float4(0.102, 0.056, 0.027, 0.68),
+    float4(0.255, 0.130, 0.042, 0.77), float4(0.076, 0.030, 0.018, 0.82), float4(0.029, 0.023, 0.019, 0.88), float4(0.128, 0.108, 0.080, 0.95), float4(0.290, 0.225, 0.150, 1.0)};
+float3 c = Skin * Vertex;
 float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
 float top = saturate(Up.z);
-// Rocks (Painted 0) as they were matched. The strip's stones: the sunlit ground round a stone of three centimetres throws light back on the sides it turns away from the sun, which nothing in the
-// engine works out at that size: against the light they are charcoal, a tenth of the ground beside them, where photographs show a third to a half. So these sides are paler, and only these: lifted
-// all round, the stones are white crumbs as soon as the sun stands behind the camera. sun: 1 from 20000 lux on; under a grey sky the light comes from everywhere, and by the moon's two lux
-// the lifted sides would glow in the headlamps.
-float sun = saturate(dot(View.AtmosphereLightIlluminanceOnGroundPostTransmittance[0].rgb, 1.0 / 60000.0));
-float turned = saturate(0.20 - 1.6 * dot(Up, View.AtmosphereLightDirection[0].xyz)) * (1.0 - top) * sun;
+int own = 0;
+while (own < 8 && frac(Chance * 13.7) > tints[own].a) own++;
+float3 stone = tints[own].rgb * clamp(grey / 0.071, 0.35, 1.7) * lerp(0.78, 1.25, frac(Chance * 91.3)) * LIGHT * (own > 5 ? 1.36 : 1.0);
+stone = lerp(stone, DUST, 0.10 + 0.14 * top * top);
+c *= 1.25 + 0.55 * Chance;
+grey *= 1.25 + 0.55 * Chance;
 float3 rock = lerp(lerp(c, grey * float3(1.14, 0.98, 0.84), 0.15), float3(0.255, 0.150, 0.088) * (0.72 + 2.5 * grey), 0.35 + 0.40 * top) * float3(0.89, 0.70, 0.39) * (1.0 + 0.9 * Chance);
-// The strip they lie on is dustier since 0.97: at the crusher's tones alone the stones were dark pellets on it, a sixth of its light where photographs show a third to a half.
-float3 stone = lerp(c, float3(0.195, 0.128, 0.066) * (0.62 + 4.0 * grey), 0.14 + 0.16 * top * top) * lerp(1.50, 5.0, turned);
-c = lerp(rock, stone, Painted) * Tint;
+c = lerp(rock, stone, Painted) * Tint * lerp(1.0, 0.55, Wetness);
 Roughness = lerp(0.95, 0.45, Wetness);
-return c * lerp(1.0, 0.55, Wetness);"""
+// The sunlit ground round a stone of three centimetres throws light back on the sides it turns away from the sun. Nothing in the engine works that out at this size: against the light the stones
+// were charcoal, a tenth to a fifth of the ground beside them, where photographs show a third to a half. A side that stands upright sees the ground in half of its sky; 0.36 and not 0.5, because
+// part of that ground lies in shade. Nothing at night: it is the sun's own light, as the ground gets it.
+float3 toSun = View.AtmosphereLightDirection[0].xyz;
+float turned = saturate(0.35 - 1.4 * dot(Up, toSun)) * (1.0 - top);
+Bounce = c * GROUND * View.DirectionalLightColor.rgb * saturate(toSun.z) * 0.36 * turned * step(0.0, toSun.z);
+return c;""".replace("LIGHT", f"{road_shaders.STONES_LIGHT:.2f}").replace("DUST", "float3(0.240, 0.110, 0.046)").replace(
+    "GROUND", "float3({:.3f}, {:.3f}, {:.3f})".format(*(v * road_shaders.STONES_LIGHT for v in road_shaders.STONE_MEAN)))
 
 
 def stone_material(name="M_RoadStone", painted=1.0):
@@ -198,8 +244,8 @@ def stone_material(name="M_RoadStone", painted=1.0):
         mel.connect_material_expressions(uv, "", sample, "UVs")
     look = ue.custom(m, STONE_HLSL, {"Skin": (skin, "RGB"), "Vertex": scene.linear_vertex_colour(m, -900, -300), "Chance": node(m, unreal.MaterialExpressionPerInstanceRandom, -900, -150),
                                      "Tint": ue.vector(m, "Tint", (1.0, 1.0, 1.0, 1.0), -900, 550), "Painted": ue.scalar(m, "Painted", painted, -900, 625), "Wetness": ue.weather(m, "Wetness", -900, 700),
-                                     "Up": node(m, unreal.MaterialExpressionVertexNormalWS, -900, 850)}, {"Roughness": 1}, description="Stone")
-    return ue.finish(m, usages=("nanite", "instances"), base=(look, "return"), normal=(bump, "RGB"), roughness=(look, "Roughness"), specular=0.05)
+                                     "Up": node(m, unreal.MaterialExpressionVertexNormalWS, -900, 850)}, {"Roughness": 1, "Bounce": 3}, description="Stone")
+    return ue.finish(m, usages=("nanite", "instances"), base=(look, "return"), normal=(bump, "RGB"), roughness=(look, "Roughness"), emissive=(look, "Bounce"), specular=0.05)
 
 
 def whole(path):
@@ -236,7 +282,7 @@ def decks(path):
 def materials():
     """All of the package's materials: {(mesh prefix, path): instance, "stone": material, "rock": material}."""
     maps = textures()
-    road, shoulder, paint = road_material(maps), shoulder_material(maps), paint_material(maps)
+    road, rim, shoulder, paint = road_material(maps), road_material(maps, "M_RoadRim", True), shoulder_material(maps), paint_material(maps)
     pad(maps)
     made = {"stone": stone_material(), "rock": stone_material("M_RoadRock", 0.0)}
     ends = [whole(path) or 1.0e6 for path in PATHS]                                       # physics/Race/RoadWater.cs keeps the same four numbers
@@ -245,7 +291,8 @@ def materials():
         log(f"road: {path} is {length:.1f} m, its sections lie {long:.2f} m long")
         common = dict(scalars={"Seed": float(seed), "Span": long, "PathLength": length}, vectors={"DecksA": d[:4], "DecksB": d[4:], "Ends": ends})
         made["Road", path] = ue.instance("Road", f"MI_Road_{path}", road, **common)
-        made["Shoulder", path] = ue.instance("Road", f"MI_RoadShoulder_{path}", shoulder, scalars={"Seed": float(seed)})
+        made["Rim", path] = ue.instance("Road", f"MI_RoadRim_{path}", rim, **common)
+        made["Shoulder", path] = ue.instance("Road", f"MI_RoadShoulder_{path}", shoulder, **common)
         made["Lines", path] = ue.instance("Road", f"MI_RoadPaint_{path}", paint, scalars={**common["scalars"], "Edge": 0.0}, vectors=common["vectors"])
         made["EdgeLines", path] = ue.instance("Road", f"MI_RoadEdge_{path}", paint, scalars={**common["scalars"], "Edge": 1.0}, vectors=common["vectors"])
     return made
@@ -262,8 +309,9 @@ def strips(made):
         if material is None:
             continue
         for component in scene.mesh_components(actor):
+            slots = ue.slots(component.get_editor_property("static_mesh"))
             for slot in range(component.get_num_materials()):
-                component.set_material(slot, material)
+                component.set_material(slot, made["Rim", path] if prefix == "Road" and slots[slot] == "W_Road_Rim" else material)
             if prefix in ("Lines", "EdgeLines"):
                 component.set_editor_property("cast_shadow", False)                     # they float twelve millimetres over the asphalt
             count += 1
@@ -310,10 +358,9 @@ def stones(made):
         if not rows:
             continue
         mesh = next(iter(ue.meshes("Road", os.path.join(FOLDER, entry["file"]), preserve="area", fallback=0.05).values()))
-        # The patches lie a little deeper than they were made: only their upper stones stand out of the strip's own.
-        ue.instances(f"RoadStones-{name}", mesh, ue.transforms(rows, sink=0.014 if name.startswith("gravel") else 0.0), default=made["rock" if name.startswith("rock") else "stone"], cull=entry["cull"], shadows=entry["shadow"], folder="World/Road")
+        ue.instances(f"RoadStones-{name}", mesh, ue.transforms(rows), default=made["rock" if name.startswith("rock") else "stone"], cull=entry["cull"], shadows=entry["shadow"], folder="World/Road")
         total += len(rows)
-    log(f"road: {total} gravel patches, stones and rocks")
+    log(f"road: {total} stones and rocks")
 
 
 def dress():

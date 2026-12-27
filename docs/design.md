@@ -29,7 +29,8 @@ force-feedback wheel later (the FFB loop of the 1989 cabinet ran at 4 ms, the ca
   over a road it runs beside, then climbs no steeper than 1 in 1: where two routes run close at different
   heights, blending alone had lifted it 2.6 m through the lower road. Skid pads are flat
   discs blended in; beyond the outermost road a ring of hills rises over half a kilometre and fades before
-  the far plane. The same field answers the physics probe off the road, places the props and builds the
+  the far plane, open since 0.98 towards the mountains: over 108 degrees a tenth of its height is left as
+  swells, and the plain runs to their foot. The same field answers the physics probe off the road, places the props and builds the
   terrain mesh; `Height(x, z, out roadWeight)` also says how close to a road edge a point is. The mountain
   range on the horizon is the view's alone (`WorldBuilder.BuildMountains`, 3.2 to 6.4 km out, 240 to 560 m
   high): nothing drives there.
@@ -4922,6 +4923,96 @@ Gloved fingers were closed out of the spread hand and lay a finger's width apart
 **A blow takes the whole front.** A trunk alone left the corners of the nose as they were, and lamps, bumper and wings looked new after a hard hit. Behind the bumper lies a beam that ties them together: it is drawn round the trunk like a bow, so its ends go back and in, wings and lamps with them, the bumper's skin hangs at one end, and a front wheel stands
 askew when its arch is pressed against it (`FGlpBlow`, Beam). Along the folds the paint holds, where it had been a dashed white line; the windscreen's star is white with a crackle for whoever stands outside. Young trees no longer stand between the replay's camera and the wreck, and at dusk that camera opens up by as much as a stop where the wreck lies in the shade of the wood.
 The white saloon, the first car one meets, has a driver and a plate.
+
+### Stones that stand up, Mormon Row's open valley, June on the Tetons, and an eighth round against photographs (0.98.0)
+
+**The eighth round.** Fourteen frames of 0.97.0 among fourteen new photographs, and once more all were told rightly. By weight: the orange shoulder without relief; things set down or repeated (the same fence bay in four frames, a tower without a footing, a sign growing out of a barricade, one flower clump three times); plants of one height
+and one hue; mountains kneaded like clay; shade that is never black. Recoloured to grey for a trial, the shoulder let four of six frames pass at a glance. Seven critics went over the laps again, a judge ranked what they found.
+
+**A shoulder with stones that stand up.** The orange shoulder was a flat print, and that is what the eighth round knew the game by first. It is displaced now (Nanite's tessellation at run time): beds of crushed stone, dropped one by one onto a height field by the computer (`road_bed.py`, `road_gravel.py`), stand up to two centimetres over the bed's middle where the
+gravel is loose and 3 mm where wheels have packed it (their heights scatter by 7 and 2 mm); they hide one another and throw their own shadows. The strip reaches 0.6 m in under the asphalt, whose outer 0.7 m is a section of its own and drops away wherever the rim has broken off: gravel comes up there, and no edge is ruled any more. Farther than the relief reaches, one
+reading of the same stones gives grain, tint and the light a bed of stones sends back by the sun's side: against the sun .30 of a flat matt plate, from the side .60, as a ray through the solid bed has it. A card that finds it too dear turns `r.Nanite.Tessellation` off; the shader sees by itself that the relief is gone. On this laptop's card it costs about half a millisecond of 23.6 at 1920x1080.
+
+**Mormon Row's open valley.** The circuit lay in a bowl: every direction ended after a few hundred metres at a wooded ring of hills, and half of all bearings hid more than a quarter of the Tetons' height. Over 108 degrees towards the range a tenth of the hills' height is left as swells (`TerrainField.Openness`), with sagebrush, a
+creek, clumps of cottonwoods and single groves on the plain; now half of the bearings hide less than a ninth of the range, and a fifth of them nothing, as on photographs of Mormon Row. The ground under the roads has not moved by a millimetre. Aspens follow their depth in the grove: saplings in leaf down to the grass at the rim, tall
+bare stems in the middle.
+
+**The range out of the valley's own photographs.** Aerial pictures are taken from above, where a wall of rock is a few smeared texels. Ten free photographs taken in the valley, most of them at Mormon Row itself, are laid on the measured land instead (`range_photo.py`): each camera is found to half a pixel from the peaks, its air
+and its light are taken out, and rock, scree and the hard edges of June's snow stay. The material reads that picture by the direction from the circuit's middle wherever that eye sees the land, and the aerial pictures elsewhere; the snow line learnt from the photographs lies on the whole range, so that both fit.
+
+**The meadow.** Three findings explain why the ground beside the road looked bare and brown. The gravel strip lies up to 75 mm above the terrain, and the plants took their height from the terrain: 37,000 of them stood under the gravel. Litter was laid on the slope of one point: the ground's waves buried 40 % of each piece. And a straw of
+2 mm is a third of a pixel at five metres: only a tint was left of it. Heights come from the strip as drawn now, flat pieces lie on a plane fitted to the ground under all of them, and dead leaves, bark and cobbles have the size at which one sees them; 117,000 mats lie between the tufts, the pine woods have a floor, the barley stands in
+ear. Grasses and flowers are dealt by place, in stands of many hues and heights, no stand pure.
+
+**Beside the road, no two alike.** One bay of fence stood in four frames of the blind test. Which bay stands where follows rules now (`rural_bays.py`): sagging, leaning, mended, with a rail gone, at most one broken place in a fence, equals 330 m apart. The barbed wire's strands were a quarter of a pixel wide at twenty metres, so that a
+moving fence had dashes that jumped instead of wires: they go on as lines, like the power line's cables, and leave with the bay that a car breaks (`GlpRoadside`, `Lines`). The water tower has a footing, the barricades were knocked about by somebody, the ground is trodden where cattle and people walk (`rural_trodden.py`), and twenty kinds
+of small things were left behind at thirty-two places.
+
+**Herds.** Bison below the crest where the roads fork, elk in the sagebrush beside the starting line, pronghorn in two places: 56 beasts, 43 to 77 m from the road, 9 to 29 pixels high. Farther off they are three pixels, and from the seat the sagebrush hides them: the places were found by counting, from an eye every 8 m
+of all four roads, the pixels of a beast that bushes, fences and trees leave free. The skins are our own (`animals_make.py`: tubes melted in a field of distances, fitted over side-on photographs to within 2 to 5 cm; one skin an attitude, 31 of them, 12,000 to 14,000 triangles), one material, no texture, no skeleton. The second
+attitude, the head up, lies in the texture coordinates as an arc, and `animal.hlsl` takes each beast there once in 13 to 37 s. None stands in mid-stride: a walker that does not walk is seen as a dummy after a second. Two traps on the way: a mesh's vertex colours reach the shader as the file has them, so decoding them as sRGB
+darkened and reddened every coat; and a hash of broken numbers gave shadow, raster and pixel each another moment of the movement, so the dice are thrown with whole numbers now. Unseen posts make them solid, as with the parked cars.
+
+**Rain, low sun and hands in the cabin.** A raindrop is a lens: it shows the land behind it upside down. The drops read the finished picture before, and with it the dashboard: black beads. A small picture of what is seen through the panes alone is drawn for them now (`M_GlassOutside`, a thirty-second of the size, its holes filled by what
+lies nearest); on a dry pane it costs nothing. The scratches round a low sun are a pixel wide and close round it, no longer compass arcs over the road. In a bend both hands used to let go at once and for up to two and a half seconds nobody held the wheel: a hand lets go only when the other one holds (1,500 drawn drives, 230 minutes: not a
+frame without a hand). Clocks tell the hour, the driver has trousers and shoes, and the 458's needles can be read at night.
+
+**Cars.** Solid paints (the Testarossa's red, the saloon's cream) are lit as one skin instead of a base under a clear coat, water stands and runs on the paint, wrecks fold in broad planes, the traffic has eleven drivers in everyday clothes, and the replay's camera no longer looks through a tree.
+
+**Lamps for the night.** At night the valley had the cars' lamps, the train's and seven yard lamps on their poles: the station's canopy and the houses' windows shone in the picture and lit nothing. They are lamps now (`GlpLamps`, table `buildings_lamps.py`): six under the canopy (170 cd each), the signs, the shop, rooms, 17 in all
+beside the yards' seven, lit from dusk on. They go through the same sampled path as the headlamps, so their number costs next to nothing.
+
+**Shade as dark as in photographs.** In the darkest half percent of a sunlit frame the game stood at 25 of 255, photographs at 5. A little contrast about the middle (1.10) and a little less open shade (0.94) bring the distribution to that of 120 photographs. The cabin gets a third of it: there the owner's wish for a bright cabin and
+readable dials goes before the photograph.
+
+**A tall window from behind.** In a window higher than wide the camera behind the car looked down at a floor of asphalt that filled 60 % of the picture. It looks up by as much as the window is narrow (8 degrees at 8:9, nothing at 16:9), so that the horizon lies near the middle, the car in the lower third and the mountains and clouds have the room; it lies down
+again where the camera leans, in the loop and on the banks.
+
+**Eight skies out of four.** The same cloud was in four frames of the blind test. Every other round of the day, dawn and dusk skies is the mirror image of the photograph about the sun's own direction: sun, glow and light stay where they are, the clouds change sides.
+
+**The sky's blue and the clouds' form.** The engine's sky leaned to turquoise in every clear frame; three numbers on it (`SKY_HLSL`, `BLUE`) bring it to the blue of the photographs, and what the sky lays on the land was set again with it, so that a shade keeps its grey (`FILL`). Two of the four day skies had clouds without form:
+the fourth's were white paper at the very end of the film curve (its gain halved), the third's lay within one stop of one another. The third gets a contrast of the clouds' own light (`form` 1.6), divided by their cover first: applied to the light itself it drew dark fringes round the thin edges.
+
+**Another air every game.** Between the photographs of one valley lies a factor of four in how far one sees. Until 0.97 every game had the same air. Now each turn of the sky brings its own (`Airs[]` in GlpGame.cpp, 0.6 to 2.6 times the measured mean day): by day the reach of the sky's own haze, at dawn and dusk the look's.
+Seen from 0.6 to 3 all of them are believable; beyond 3 the range stands behind milk.
+
+**The haze's colour.** The engine's model of the air scatters the blue of the molecules alone, and under it the woods at the range's foot were navy cloth: chroma 0.07 to 0.08 in Oklab. Thirty-three photographs taken from a car on US 89, on the valley's own road, have 0.02 to 0.05 there, because real air holds dust and water that
+scatter every colour alike. Three factors on the haze (`HAZE_COLOUR` in dress.py) bring it to 0.035 at the photographs' hue; the sky is drawn from the same model and is given them back, so that its blue stays.
+
+**The land seen from the seat.** The cabin's lift, made for readable dials, washed the land out: its darkest tenth lay at .39 of the display, photographs taken through a windscreen have .23. The lift is halved (`CabinShadow` .70, no exposure of its own) and the cabin is lit by its own fill instead (.60), which the land does not
+see: .33 outside, and a black dashboard still at .06. Going further would have bought the last tenth with a black cabin, which the owner does not want.
+
+**The setting LENS: DASHCAM.** Part of what told the photographs from the game were the faults of cameras: skies burnt out, corners dark and soft, rims from the sharpening, colour kept coarser than the light. As a setting (the menu's LENS, natural by default) the finished picture goes through one small wide-angle camera: barrel,
+a fringe at the corners, exposure for the road with a hard end, noise in the dark, a noise reduction that eats faint texture and a sharpening that puts a rim to what is left (`shaders/dash_lens.hlsl`, one pass of twenty-one reads after the tone curve, hung on the player's camera by `AGlpGame::SyncLens`; the dials and texts of the HUD are
+drawn after it). The numbers were found on finished frames with the same sums in numpy before the shader was compiled. The natural picture does not get any of it: it is what an eye sees, and the owner wants it bright and easy to read.
+
+**The lens before three judges.** Twelve frames, each natural and through the lens, side by side and unnamed, before a photographer, a player and a camera engineer. The photographer took the lens's side for the camera in all twelve, the player would drive in the natural one in eleven: so the natural picture stays the default, and the
+lens is judged as a camera. What they measured went back into it. One lift for all light had bleached the sunlit grass and laid the white edge line on asphalt nearly as bright: now the sensor opens up by the hour and by where the camera sits (`GlpLook::DashLight`), fully only for a dark cabin. The noise follows the light (1.3 levels at
+noon, 4.4 at night with a little colour in it), the middle lost a third of its sharpness, black beside a bright window is lifted by the veil of a dusty glass, only the bright sky pales. The barrel had enlarged the middle and pushed the start sign out of the picture: the game's camera is opened by as much (`LensOpened`, 1.13).
+
+**The road crew's barricades.** They stood in mirrored pairs at equal steps, and a speed sign grew out of one of them. Now the left row stands some paces off the right one, none is quite square to the road, and the 60 has a post of its own, 18 m farther on (OriginalInspiredTrack.cs; the replays of old laps stay valid, the road itself did not change).
+
+**The mist of the morning.** At sunrise, and after rain, mist lies on the low ground along the creek: twenty banks (`GlpMist`, table `MistBanks`), each one of the engine's local fog volumes, flat balls a few metres deep that the sun lights from behind. Where they lie is worked out from the ground's own heights and the plan's wet
+places (`Scripts/world/mist.py`), so that the road sixty metres ahead keeps at least nine tenths of its light and the road at 120 m three quarters (on the thickest morning six tenths; `Mists[]` makes one morning thick and leaves another nearly clear). A reviewer found the first table laid on heights read upside down, north for south: banks hung in the air and one lay
+under the ground, while the check, which read the road the same way, said all was well. The engine's global fog could not do it: its second layer lies at one height over the whole valley.
+
+**The sky a car takes from the road.** On a grey day a car had no foot: Lumen's rays are too few for the dark at a tyre, its occlusion on the screen reaches a hand's breadth, and the car stood on the asphalt as if it had been cut out. Every car now carries a decal under itself (`GlpCarShade`, `shaders/car_shade.hlsl`) that works its
+box and its four tyres out as what they are, a part of the sky that is not there: the form factors of a lid at the height of the floor, of four walls and of four balls, straight from the tables of radiant heat. The hour says how much of the light on the ground is the sky's at all (`SkyOnGround`: all of it on a grey day, a
+quarter at noon); what the sun gives, the car takes by its shadow.
+
+**A car on springs.** Critics of successive frames measured what the eye calls "on rails": from the seat the mountains moved by less than a tenth of a pixel between two frames, and behind the car its number plate stood within two pixels for half a second of a fast bend. The simulation's road is as smooth as glass. The picture's is not
+any more: the body heaves by some millimetres and leans by a tenth of a degree, twice a second, with a finer tremble on top (`FGlpCarView::Ride`), the traffic's cars too, and the wheels stay on the road. The simulation knows nothing of it. The camera behind the car has springs of its own, its aim as well as its place, and a lens that is
+never quite still. The driver's own eye got none of it: that would set the cabin and its shadows trembling, which the owner had seen and reported.
+
+**The inner mirror's pace.** The mirror's picture was taken every second frame: one frame cost 5 ms more than the next, and the critics of motion saw the road ahead go in steps of two lengths. It is taken every frame now wherever the card has the time (`AGlpGame::TakeMirror`, by the card's own milliseconds against the frame cap), at
+1152x324 (1536x432 in windows higher than 1500 lines). The mean frame grew by 1.7 ms, the difference from one frame to the next fell from 4.1 to 0.6 ms, and that is what the eye sees. Only a card that would lose the cap by it takes the old way; one that is over the cap in any case loses no
+evenness it still had and takes every frame too.
+
+**Tried on successive frames and left.** A digital speed changes over some five frames, because the upscaler is not told that a picture on a surface is a new one; NVIDIA's mask for just that (`r.NGX.DLSS.BiasCurrentColorMask`) does nothing when ray reconstruction does the upscaling (measured: the new figure is as slow with it), and a
+false motion vector would have the motion blur smear the figure. Land that comes out from behind a pillar is ragged for its first frames: networks 4 and 5 of ray reconstruction are worse there than the default (9.0 and 7.2 % of the pixels off by more than 25 levels against 5.6), 6 is the same.
+
+**A start in some hundreds hung the graphics card.** During this release's trials one start ended in its fifth picture with DXGI_ERROR_DEVICE_HUNG and a read of an address that is not there: Nanite's virtual shadow maps on the card's main queue, Lumen's screen probes on the compute queue beside them. Others report the same of engine
+5.8.4 (13 of 44 cold starts as the engine comes, none of 13 with Lumen's diffuse light on the main queue). `r.Lumen.DiffuseIndirect.AsyncCompute=0` in DefaultEngine.ini does that, and measured by turns within one start (six views, 36 measurements) it costs nothing that can be told from chance (-0.1 of 23.6 ms, the views' own scatter 0.6).
 
 ## Unreal Engine version (`unreal/`)
 

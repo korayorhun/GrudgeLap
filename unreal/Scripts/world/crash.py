@@ -122,7 +122,12 @@ float3 p = Local / 60.0;
 float2 a = float2(p.y, -p.z), b = float2(p.x, -p.z), c = float2(p.y, p.x);
 float4 t = float4(0.5, 0.5, 0.502, 0.502);
 #if !RAYHITGROUPSHADER
-t = w.x * Hurt.SampleGrad(HurtSampler, a, ddx(a), ddy(a)) + w.y * Hurt.SampleGrad(HurtSampler, b, ddx(b), ddy(b)) + w.z * Hurt.SampleGrad(HurtSampler, c, ddx(c), ddy(c));
+float2 ax = ddx(a), ay = ddy(a), bx = ddx(b), by = ddy(b), cx = ddx(c), cy = ddy(c);
+t = w.x * Hurt.SampleGrad(HurtSampler, a, ax, ay) + w.y * Hurt.SampleGrad(HurtSampler, b, bx, by) + w.z * Hurt.SampleGrad(HurtSampler, c, cx, cy);
+// The dents of a strained sheet are broad, planes as wide as a hand is long that go on mirroring calmly: from the same picture at 0.38 of its scale, a tile of 160 cm. On the chips' own tile of 60 a wing
+// was wrapped in cling film (0.98). The folds between the planes are the mesh's own.
+const float wide = 0.38;
+t.ba = (w.x * Hurt.SampleGrad(HurtSampler, a * wide, ax * wide, ay * wide) + w.y * Hurt.SampleGrad(HurtSampler, b * wide, bx * wide, by * wide) + w.z * Hurt.SampleGrad(HurtSampler, c * wide, cx * wide, cy * wide)).ba;
 #endif
 float out_ = 1.0 - Lined;
 float crease = Took.r * out_, contact = Took.g * out_, soot = saturate(Took.b * 1.15 - 0.12 * t.g) * out_, strain = saturate(TookA) * out_;
@@ -130,7 +135,7 @@ float scuffed = smoothstep(0.0, 0.25, contact * 1.35 - t.r);
 // Along a fold the paint holds, but for a chip here and there: with more of it every ridge carried a dashed white line.
 float chipped = smoothstep(0.0, 0.05, max(contact * 1.05, crease * 0.55) - 0.34 - 0.60 * t.g);
 float bare = smoothstep(0.0, 0.05, max(contact * 1.08, crease * 0.48) - 0.40 - 0.66 * t.r);
-float2 bend = (t.ba * 2.0 - 1.004) * (0.42 * strain + 0.12 * contact);
+float2 bend = (t.ba * 2.0 - 1.004) * 0.12 * max(strain, contact);
 Slope = w.x * float3(0.0, bend.x, -bend.y) + w.y * float3(bend.x, 0.0, -bend.y) + w.z * float3(bend.y, bend.x, 0.0);
 float3 colour = lerp(Colour, Colour * 0.82 + 0.05, scuffed * 0.7);
 colour = lerp(colour, float3(0.235, 0.228, 0.215), chipped);
@@ -140,7 +145,7 @@ Roughness = lerp(lerp(lerp(Rough, 0.58, scuffed), 0.72, chipped), 0.34 + 0.22 * 
 Specular = lerp(Shine, 0.4, max(chipped, bare));
 float left = (1.0 - chipped) * (1.0 - bare);
 Coat = CoatWas * left * (1.0 - 0.75 * scuffed);
-CoatRoughness = CoatRough + 0.35 * scuffed * left;
+CoatRoughness = CoatRough + (0.35 * scuffed + 0.10 * strain) * left;
 // Soil and torn grass on what went through the meadow with the nose down: low on it, in splashes.
 float soil = smoothstep(0.08, 0.40, contact) * smoothstep(0.42, 0.66, 1.0 - t.g) * (0.15 + 0.75 * smoothstep(15.0, -25.0, Local.z));
 colour = lerp(colour, float3(0.100, 0.077, 0.051) * (0.75 + 0.6 * t.r), soil);
@@ -472,6 +477,54 @@ def bodies():
         log(f"crash: {key}: {len(made)} meshes, stands in for {marked} actors")
 
 
+def trees():
+    """The conifer a car has run into, as the replay shows it: bare (crash_prepare.py, trees). Its stem wears the bark of its own kind in the level, its broken boughs a dead tree's. No Nanite: the mesh
+    comes into the picture with a cut, whole or not at all. Rays need not know it, it stands for seconds."""
+    path = os.path.join(FOLDER, "crash_trees.glb")
+    if not os.path.exists(path):
+        return
+    worn = {}
+    for actor in ue.actor_sub.get_all_level_actors():
+        if actor is None or not actor.get_actor_label().startswith("Plants-tree_"):
+            continue
+        for rows in actor.get_components_by_class(unreal.InstancedStaticMeshComponent):
+            mesh = rows.get_editor_property("static_mesh")
+            if mesh is not None and mesh.get_name().startswith("conifer_") and mesh.get_name().endswith("_wood"):
+                worn[mesh.get_name()] = rows.get_material(0)
+    dead = next((bark for name, bark in sorted(worn.items()) if name.startswith("conifer_dead_")), None)
+    dressed = 0
+    for name, mesh in ue.meshes("Crash", path, nanite=False).items():
+        own = worn.get(name[:-len("_bare")])
+        if own is None or dead is None:
+            log(f"crash: {name}: no such tree in the level")
+            continue
+        for slot, kind in enumerate(ue.slots(mesh)):
+            mesh.set_material(slot, dead if kind == "W_Conifer_BarkDead" else own)
+        mesh.set_editor_property("support_ray_tracing", False)
+        eal.save_loaded_asset(mesh, False)
+        dressed += 1
+    log(f"crash: {dressed} bare conifers for the replay")
+
+
+def limbs():
+    """The rows of the broadleaved trees that have low limbs are told where (crash_prepare.py, limbs): the replay's camera looks past them."""
+    path = os.path.join(FOLDER, "limbs.json")
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as file:
+        told, found = json.load(file), 0
+    for actor in ue.actor_sub.get_all_level_actors():
+        if actor is None or not actor.get_actor_label().startswith("Plants-tree_"):
+            continue
+        meshes = {rows.get_editor_property("static_mesh").get_name() for rows in actor.get_components_by_class(unreal.InstancedStaticMeshComponent) if rows.get_editor_property("static_mesh") is not None}
+        kept = [t for t in actor.get_editor_property("tags") if not str(t).startswith("GLP.Limbs=")]
+        fresh = [unreal.Name(f"GLP.Limbs={name}:{told[name]}") for name in sorted(meshes & set(told))]
+        if fresh or len(kept) != len(actor.get_editor_property("tags")):
+            actor.set_editor_property("tags", kept + fresh)
+            found += len(fresh)
+    log(f"crash: {found} rows of trees with low limbs")
+
+
 def crash():
     mpc = collection()
     sheets(mpc)
@@ -480,4 +533,6 @@ def crash():
     traces()
     if os.path.exists(os.path.join(FOLDER, "crash_bits.glb")):
         ue.meshes("Crash", os.path.join(FOLDER, "crash_bits.glb"), nanite=False)
+    trees()
+    limbs()
     bodies()

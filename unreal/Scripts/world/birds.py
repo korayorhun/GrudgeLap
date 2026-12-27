@@ -20,7 +20,8 @@ def material(name, beats):
         data = {n: node(m, unreal.MaterialExpressionScalarParameter, -900, 100 * i, parameter_name=n, default_value=0.0, use_custom_primitive_data=True, primitive_data_index=i, group="Beat")
                 for i, n in enumerate(("Inner", "Outer", "Fold"))}
         joints = {n: ue.scalar(m, n, d, -900, 300 + 100 * i, "Bird") for i, (n, d) in enumerate((("Root", 4.5), ("Wrist", 27.0)))}
-        offset = ue.custom(m, ue.shader("bird.hlsl"), {"Local": node(m, unreal.MaterialExpressionLocalPosition, -900, 600), "Wing": (colour, "A"), **data, **joints}, {}, x=-500, y=300, description="Bird")
+        offset = ue.custom(m, ue.shader("bird.hlsl"), {"Local": node(m, unreal.MaterialExpressionLocalPosition, -900, 600), "Wing": (colour, "A"),
+                                                         "Away": node(m, unreal.MaterialExpressionWorldPosition, -900, 700, world_position_shader_offset=unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS), **data, **joints}, {}, x=-500, y=300, description="Bird")
         world = node(m, unreal.MaterialExpressionTransform, -200, 300, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
                      transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
         mel.connect_material_expressions(offset, "", world, "")

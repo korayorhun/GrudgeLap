@@ -225,6 +225,44 @@ namespace
 		return Colour == TEXT("amber") ? FGlpPainter::Srgb(1.f, 0.62f, 0.16f) : Colour == TEXT("red") ? FGlpPainter::Srgb(1.f, 0.16f, 0.10f) : Colour == TEXT("green") ? FGlpPainter::Srgb(0.42f, 0.95f, 0.45f)
 			: Colour == TEXT("blue") ? FGlpPainter::Srgb(0.45f, 0.72f, 1.f) : Colour == TEXT("dark") ? FGlpPainter::Srgb(0.06f, 0.07f, 0.06f) : FGlpPainter::Srgb(0.93f, 0.95f, 0.97f);
 	}
+
+	/** An hour in the squared figures of a segment display: Middle the line's own middle, Height a figure's. */
+	void Segments(const FGlpPainter& P, const FString& Text, const FVector2D& Middle, double Height, const FLinearColor& Ink)
+	{
+		// A figure's seven bars, from the top one clockwise to the upper left, the middle one last: their ends as shares of its box, and the bars that 0 to 9 light.
+		static const FVector2D Ends[7][2] = {{{0, 0}, {1, 0}}, {{1, 0}, {1, 0.5}}, {{1, 0.5}, {1, 1}}, {{0, 1}, {1, 1}}, {{0, 0.5}, {0, 1}}, {{0, 0}, {0, 0.5}}, {{0, 0.5}, {1, 0.5}}};
+		static constexpr uint8 Lights[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+		// The proportions of cabin_draw.py's squared figures, which the display's other numbers are printed in.
+		const FVector2D Box(Height * 0.62, Height);
+		const double Half = Height * 0.0625, Step = Height * 0.88, Colon = Height * 0.44;
+		double X = Middle.X - (Step * (Text.Len() - 1) + Colon - (Step - Box.X)) / 2.0;
+		auto Bar = [&](const FVector2D& From, const FVector2D& To)
+		{
+			P.Rect(From.X - Half, From.Y - Half, To.X - From.X + 2.0 * Half, To.Y - From.Y + 2.0 * Half, Ink);
+		};
+		for (const TCHAR Sign : Text)
+		{
+			const FVector2D Corner(X, Middle.Y - Height / 2.0);
+			if (!FChar::IsDigit(Sign))
+			{
+				for (const double Down : {0.28, 0.72})
+				{
+					const FVector2D Dot = Corner + FVector2D(Height * 0.09, Height * Down);
+					Bar(Dot, Dot);
+				}
+				X += Colon;
+				continue;
+			}
+			for (int32 i = 0; i < 7; i++)
+			{
+				if (Lights[Sign - TEXT('0')] >> i & 1)
+				{
+					Bar(Corner + Ends[i][0] * Box, Corner + Ends[i][1] * Box);
+				}
+			}
+			X += Step;
+		}
+	}
 }
 
 void FGlpGauges::Update(UObject* WorldContext, const glp_state& State, const glp_car_spec& Spec, bool bInKmh, float DeltaSeconds)
@@ -271,7 +309,7 @@ UTexture* FGlpGauges::Live(UObject* WorldContext, const FString& Name)
 	if (!Picture.Target)
 	{
 		const FString Kind = Name.Contains(TEXT(".")) ? Name.Left(Name.Find(TEXT("."))) : Name;
-		const FIntPoint Size = Kind == TEXT("odo") ? FIntPoint(896, 128) : Kind == TEXT("trip") ? FIntPoint(512, 128) : Kind == TEXT("gear") ? FIntPoint(256, 256) : FIntPoint(512, 256);
+		const FIntPoint Size = Kind == TEXT("odo") ? FIntPoint(896, 128) : Kind == TEXT("trip") ? FIntPoint(512, 128) : Kind == TEXT("gear") ? FIntPoint(256, 256) : Kind == TEXT("clock") ? FIntPoint(384, 128) : FIntPoint(512, 256);
 		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(WorldContext);
 		Target->RenderTargetFormat = RTF_RGBA8;
 		Target->ClearColor = FLinearColor::Black;
@@ -297,7 +335,7 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 	const int32 Figures = FMath::RoundToInt(Speed * (bKmh ? GlpSpace::KmhPerMps : GlpSpace::MphPerMps));
 	// What the picture would show, to the fineness the eye could tell: it is drawn again when that changes.
 	const FString Shows = Kind == TEXT("odo") ? FString::Printf(TEXT("%.2f"), Odometer) : Kind == TEXT("trip") ? FString::Printf(TEXT("%.2f"), Away) : Kind == TEXT("gear") ? GearText
-		: Kind == TEXT("speed") ? FString::FromInt(Figures) : FString::Printf(TEXT("%s %s %.1f"), *GearText, *Clock, Odometer);
+		: Kind == TEXT("clock") ? Clock : Kind == TEXT("speed") ? FString::FromInt(Figures) : FString::Printf(TEXT("%s %s %.1f"), *GearText, *Clock, Odometer);
 	// A digital speedometer holds its figures long enough to be read, as the real ones do. At 0.2 s two of them stood on top of each other for half of the time: the upscaler, which is not
 	// told that a picture on a surface has changed, takes some frames to let go of the old one.
 	const bool bHeld = Kind == TEXT("speed") && Picture.Since >= 0.0 && ClockRun >= Picture.Since && ClockRun - Picture.Since < 0.4;
@@ -314,10 +352,14 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 	if (Canvas)
 	{
 		const FGlpPainter P(Canvas, 1.f);
-		const FLinearColor Ink = Lit(Colour);
+		// A clock among a display's printed words has that display's own two colours, in hexadecimal: a ground of another shade stood round it as a patch.
+		TArray<FString> Printed;
+		Colour.ParseIntoArray(Printed, TEXT("-"));
+		const bool bPrinted = Printed.Num() > 1;
+		const FLinearColor Ink = bPrinted ? FLinearColor::FromSRGBColor(FColor::FromHex(Printed[0])) : Lit(Colour);
 		const float W = static_cast<float>(Size.X), H = static_cast<float>(Size.Y);
 		// A reflecting display is dark figures on grey-green; the others are lit figures on black.
-		P.Rect(0.f, 0.f, W, H, Colour == TEXT("dark") ? FGlpPainter::Srgb(0.55f, 0.58f, 0.50f) : FGlpPainter::Srgb(0.012f, 0.012f, 0.014f));
+		P.Rect(0.f, 0.f, W, H, bPrinted ? FLinearColor::FromSRGBColor(FColor::FromHex(Printed[1])) : Colour == TEXT("dark") ? FGlpPainter::Srgb(0.55f, 0.58f, 0.50f) : FGlpPainter::Srgb(0.012f, 0.012f, 0.014f));
 		if (Kind == TEXT("odo"))
 		{
 			Drums(P, Odometer, 7, W / 7.f, H, true);
@@ -329,6 +371,14 @@ void FGlpGauges::Draw(UObject* WorldContext, const FString& Name, FPicture& Pict
 		else if (Kind == TEXT("gear"))
 		{
 			P.Text(GearText, 0.f, H * 0.80f, FGlpPainter::EAlign::Centre, W, H * 0.84f, Ink);
+		}
+		else if (Kind == TEXT("clock") && Printed.Num() > 2)
+		{
+			Segments(P, Clock, FVector2D(W, H) / 2.0, H * 0.68, Ink);
+		}
+		else if (Kind == TEXT("clock"))
+		{
+			P.Text(Clock, 0.f, H * 0.83f, FGlpPainter::EAlign::Centre, W, H * 0.92f, Ink);
 		}
 		else if (Kind == TEXT("speed"))
 		{

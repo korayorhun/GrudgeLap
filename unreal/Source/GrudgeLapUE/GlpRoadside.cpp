@@ -129,6 +129,7 @@ void FGlpRoadside::Gather()
 	static const TPair<const TCHAR*, int32> Kinds[] = { { TEXT("Marker"), GLP_ROADSIDE_MARKER }, { TEXT("Mailbox"), GLP_ROADSIDE_MAILBOX }, { TEXT("WireFence"), GLP_ROADSIDE_WIRE_FENCE }, { TEXT("RailFence"), GLP_ROADSIDE_RAIL_FENCE },
 		{ TEXT("Gate"), GLP_ROADSIDE_GATE }, { TEXT("Pole"), GLP_ROADSIDE_POLE }, { TEXT("Tree"), Tree } };
 	TArray<FThing> Trees;
+	TMap<FString, UInstancedStaticMeshComponent*> Strands;     // the lines of the fences' wires, by the name of the bay's mesh
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		FString Kind, Part;
@@ -155,6 +156,10 @@ void FGlpRoadside::Gather()
 			else if (Text.RemoveFromStart(TEXT("GLP.Part.")))
 			{
 				Part = Text;
+			}
+			else if (Text.RemoveFromStart(TEXT("GLP.FenceLines.")))
+			{
+				Strands.Add(Text, It->FindComponentByClass<UInstancedStaticMeshComponent>());
 			}
 		}
 		if (!Part.IsEmpty())
@@ -247,6 +252,11 @@ void FGlpRoadside::Gather()
 				}
 			}
 		});
+	}
+	for (FRows& Row : Rows)
+	{
+		const UStaticMeshComponent* Bays = Row.Mesh.Get();
+		Row.Lines = Row.bRows && Bays && Bays->GetStaticMesh() ? Strands.FindRef(Bays->GetStaticMesh()->GetName()) : nullptr;
 	}
 	// Last in the list, so that a simulation that knows no trees can be told the rest.
 	Things.Append(Trees);
@@ -501,6 +511,18 @@ void FGlpRoadside::Show(FThing& Thing, int32 By)
 				At.SetScale3D(FVector::ZeroVector);
 			}
 			Many->UpdateInstanceTransform(Thing.Index, At, false, false, true);
+			if (UInstancedStaticMeshComponent* Lines = Rows[Thing.Rows].Lines.Get())
+			{
+				// Their material widens a line along its normals, which a line of no size has not: they wait three hundred metres below, where none is drawn.
+				const int32 Each = Lines->GetInstanceCount() / FMath::Max(Many->GetInstanceCount(), 1);
+				for (int32 i = Thing.Index * Each; i < (Thing.Index + 1) * Each; i++)
+				{
+					FTransform Line;
+					Lines->GetInstanceTransform(i, Line, false);
+					Line.AddToTranslation(FVector(0.0, 0.0, bShow ? 30000.0 : -30000.0));
+					Lines->UpdateInstanceTransform(i, Line, false, false, true);
+				}
+			}
 		}
 		else
 		{

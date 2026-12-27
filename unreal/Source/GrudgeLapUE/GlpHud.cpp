@@ -393,7 +393,8 @@ namespace
 		{
 			P.Rect(0.f, 0.f, Size.X, Size.Y, FLinearColor(0.f, 0.f, 0.f, Dark));
 		}
-		auto Under = [&Title](float Along) { return FLinearColor(0.f, 0.f, 0.f, 0.62f * (1.f - FMath::SmoothStep(Title.bNarrow ? 0.68f : 0.35f, 1.f, Along))); };
+		auto Under = [&Title](float Along) { return FLinearColor(0.f, 0.f, 0.f, 0.34f * (1.f - FMath::SmoothStep(Title.bNarrow ? 0.68f : 0.35f, 1.f, Along))); };
+		// A third of the light is taken from under the type, which has a dark edge of its own: at three fifths a morning's sky was a storm front on the left (0.98).
 		if (Title.bNarrow)
 		{
 			// Only behind the type, which stands on the left: across its whole width a tall window's sky was a storm front.
@@ -429,7 +430,7 @@ namespace
 			P.Text(Labels[i], Left, Y + 232.f, EAlign::Centre, Box, 18.f, bChosen ? Gold : Grey);
 		}
 		Line(Asks[FMath::Clamp(G.Gearbox(), 0, 2)], 270.f, 15.f, Grey);
-		const float Pulse = 0.72f + 0.28f * static_cast<float>(FMath::Sin(Flash * 4.0));
+		const float Pulse = 0.88f + 0.12f * static_cast<float>(FMath::Sin(Flash * 4.0));
 		Line(TEXT("PRESS ENTER OR A TO START"), 328.f, 37.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Pulse));
 		Line(S.grudge_match ? FString::Printf(TEXT("grudge match: the ghost of your best lap, %s, is waiting"), *LapTime(S.best_lap_time)) : FString(TEXT("finish a lap and its ghost will race you next time")), 358.f, 17.f, Blue);
 		// The keys, two to a line, each under the one before it.
@@ -449,7 +450,7 @@ namespace
 		Line(FString::Printf(TEXT("v%s   %s"), *G.Version(), Notice.IsEmpty() ? TEXT("F10 or the menu: check for updates") : *Notice), 530.f, 14.f,
 			Notice.IsEmpty() ? Grey : G.UpdatePhase() == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : Blue);
 		// The engine's and NVIDIA's credits, as their licences ask of a product's splash or credits (0.76; THIRD_PARTY.md).
-		Line(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), 554.f, 13.f, FGlpPainter::Srgb(0.66f, 0.69f, 0.74f));
+		Line(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), 554.f, 13.f, FGlpPainter::Srgb(0.84f, 0.87f, 0.92f));
 		if (!G.PictureNotice().IsEmpty())
 		{
 			Line(G.PictureNotice(), 582.f, 14.f, Blue);

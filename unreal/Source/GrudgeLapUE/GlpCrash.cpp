@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
@@ -48,6 +49,51 @@ namespace
 	const FLinearColor Soot(0.35f, 0.33f, 0.31f);
 	// The wind the wheels' dust drifts in (AGlpGame::ThrowPuffs), as a speed smoke has taken on: cm/s.
 	const FVector Wind(-150.0, -55.0, 0.0);
+
+	/**
+	 * The low limbs and further stems of a broadleaved tree, as its row tells them (Scripts/world/crash_prepare.py, limbs): square cells round its foot, in each as a hex digit the root of the share that
+	 * its wood takes of a look through the cell at a car's height.
+	 */
+	struct FLimbs
+	{
+		static constexpr int32 Across = 24;
+		static constexpr double Wide = 40.0;      // cm, a cell
+		FString Cells;
+		FTransform Tree;
+
+		/** Takes them from a row of trees; false when it has none to tell of. The place of the tree is the caller's to set. */
+		bool Read(const UInstancedStaticMeshComponent* Rows)
+		{
+			const AActor* Teller = Rows && Rows->GetStaticMesh() ? Rows->GetOwner() : nullptr;
+			const FString Named = Teller ? FString::Printf(TEXT("GLP.Limbs=%s:"), *Rows->GetStaticMesh()->GetName()) : FString();
+			for (const FName& Tag : Teller ? Teller->Tags : TArray<FName>())
+			{
+				if (FString Told = Tag.ToString(); Told.RemoveFromStart(Named) && Told.Len() == Across * Across)
+				{
+					Cells = MoveTemp(Told);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/** How much of a look from one place to another is lost in them: 0 nothing, 1 all of it. */
+		double Lost(const FVector& From, const FVector& To) const
+		{
+			const FVector2D A(Tree.InverseTransformPosition(From)), B(Tree.InverseTransformPosition(To));
+			const int32 Parts = Cells.IsEmpty() ? 0 : FMath::Clamp(FMath::CeilToInt32(FVector2D::Distance(A, B) / (0.5 * Wide)), 1, 100);
+			double Sum = 0.0;
+			for (int32 i = 0; i < Parts; i++)
+			{
+				const FVector2D Cell = FMath::Lerp(A, B, (i + 0.5) / Parts) / Wide + 0.5 * Across;
+				if (Cell.X >= 0.0 && Cell.Y >= 0.0 && Cell.X < Across && Cell.Y < Across)
+				{
+					Sum += 0.5 * FMath::Square(FParse::HexDigit(Cells[static_cast<int32>(Cell.X) * Across + static_cast<int32>(Cell.Y)]) / 15.0);
+				}
+			}
+			return Sum;
+		}
+	};
 
 	bool Happened(const glp_state& State, int32 Event)
 	{
@@ -439,7 +485,8 @@ void FGlpCrash::FindPlants(const FVector& From, const FVector& To)
 	Reach += FVector2D(From);
 	Reach += FVector2D(To);
 	Reach = Reach.ExpandBy(1300.0);
-	struct FRow { TWeakObjectPtr<UInstancedStaticMeshComponent> Rows; const TArray<FInstancedStaticMeshInstanceData>* Data; FTransform At; double High, Wide; uint32 Kind; bool bHolds, bPatch; };
+	struct FRow { TWeakObjectPtr<UInstancedStaticMeshComponent> Rows; const TArray<FInstancedStaticMeshInstanceData>* Data; FTransform At; double High, Wide, Low; uint32 Kind; bool bHolds, bPatch; };
+	struct FWhole { FVector2f Size = FVector2f::ZeroVector; float Hangs = 1e6f; bool bHolds = false; };
 	TArray<FRow> Search;
 	for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Rows : PlantRows)
 	{
@@ -448,7 +495,7 @@ void FGlpCrash::FindPlants(const FVector& From, const FVector& To)
 			const FBox Box = Seen->GetStaticMesh()->GetBoundingBox();
 			const FString Path = Seen->GetStaticMesh()->GetPathName();
 			// Scripts/world/dress.py: the two rows of a plant are named alike but for the ending, and what is solid for a car has a tag.
-			Search.Add({ Rows, &Seen->PerInstanceSMData, Seen->GetComponentTransform(), Box.Max.Z, 0.25 * (Box.GetSize().X + Box.GetSize().Y), GetTypeHash(Path.Replace(TEXT("_leaf"), TEXT("")).Replace(TEXT("_wood"), TEXT(""))),
+			Search.Add({ Rows, &Seen->PerInstanceSMData, Seen->GetComponentTransform(), Box.Max.Z, 0.25 * (Box.GetSize().X + Box.GetSize().Y), Path.Contains(TEXT("_wood")) ? 1e6 : FMath::Max(Box.Min.Z, 0.0), GetTypeHash(Path.Replace(TEXT("_leaf"), TEXT("")).Replace(TEXT("_wood"), TEXT(""))),
 				Seen->GetOwner() && Seen->GetOwner()->ActorHasTag(TEXT("GLP.Roadside.Tree")), Path.Contains(TEXT("/World/Cover/")) });
 		}
 	}
@@ -456,7 +503,7 @@ void FGlpCrash::FindPlants(const FVector& From, const FVector& To)
 	{
 		TArray<FPlant> Found;
 		TArray<TTuple<uint32, FIntVector>> Which;
-		TMap<TTuple<uint32, FIntVector>, FVector2f> Whole;
+		TMap<TTuple<uint32, FIntVector>, FWhole> Whole;
 		for (const FRow& Row : Search)
 		{
 			for (int32 i = 0; i < Row.Data->Num(); i++)
@@ -472,18 +519,24 @@ void FGlpCrash::FindPlants(const FVector& From, const FVector& To)
 				if (Tall > LowPlant)
 				{
 					const FVector2f Size(static_cast<float>(Tall), static_cast<float>(Row.Wide * Scale.X));
-					Found.Add({ Row.Rows, i, FTransform(Its), Foot, Size.X, Size.Y, Size.X, Size.Y, Row.bHolds, Row.bPatch });
+					FPlant& One = Found.Add_GetRef({ Row.Rows, i, FTransform(Its), Foot, Size.X, Size.Y });
+					One.bHolds = Row.bHolds;
+					One.bPatch = Row.bPatch;
 					Which.Add(MakeTuple(Row.Kind, FIntVector(FMath::RoundToInt32(Foot.X), FMath::RoundToInt32(Foot.Y), FMath::RoundToInt32(Foot.Z))));
-					FVector2f& Largest = Whole.FindOrAdd(Which.Last(), FVector2f::ZeroVector);
-					Largest = FVector2f::Max(Largest, Size);
+					FWhole& All = Whole.FindOrAdd(Which.Last());
+					All.Size = FVector2f::Max(All.Size, Size);
+					All.Hangs = FMath::Min(All.Hangs, static_cast<float>(Row.Low * Scale.Z));
+					All.bHolds |= Row.bHolds;
 				}
 			}
 		}
 		for (int32 i = 0; i < Found.Num(); i++)
 		{
-			const FVector2f& Size = Whole[Which[i]];
-			Found[i].Top = Size.X;
-			Found[i].Spread = Size.Y;
+			const FWhole& All = Whole[Which[i]];
+			Found[i].Top = All.Size.X;
+			Found[i].Spread = All.Size.Y;
+			Found[i].Hangs = All.Hangs < 1e5f ? All.Hangs : 0.f;
+			Found[i].bTree = All.bHolds;
 		}
 		Found.Sort([](const FPlant& A, const FPlant& B) { return A.Tall > B.Tall; });
 		return Found;
@@ -496,6 +549,21 @@ void FGlpCrash::PressPlants()
 	{
 		Plants = MoveTemp(PlantTask.GetResult());
 		PlantTask = {};
+		// The struck conifer's bare mesh is on its way before the cut that shows it.
+		TArray<FSoftObjectPath> Wanted;
+		for (const FPlant& Plant : Plants)
+		{
+			const UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
+			if (const FString Bare = Rows && Plant.Top > YoungTall && Met(Plant) ? BareOf(Rows->GetStaticMesh()) : FString(); !Bare.IsEmpty())
+			{
+				Wanted.AddUnique(FSoftObjectPath(Bare));
+			}
+		}
+		if (!Wanted.IsEmpty())
+		{
+			static FStreamableManager Manager;
+			BareFetched = Manager.RequestAsyncLoad(Wanted, FStreamableDelegate());
+		}
 	}
 	if (bReplays && Stand && !bCleared && !Plants.IsEmpty())
 	{
@@ -533,9 +601,13 @@ void FGlpCrash::PressPlants()
 }
 
 /**
- * Whoever photographs a wreck in the sagebrush treads down what stands in his way. The bushes between the replay's camera and the car, so far as they reach up into the line of sight, are gone in the frame
- * of the cut to that camera, which has shown nothing of them yet, and stand again when the replay is over (RaisePlants). They are not pressed flat: a bush laid out before the lens is seen to be one.
+ * Whoever photographs a wreck in the sagebrush treads down what stands in his way, and steps round a tree. The bushes and the trees between the replay's camera and the car are gone in the frame of the cut
+ * to that camera, which has shown nothing of them yet, and stand again when the replay is over (RaisePlants). They are not pressed flat: a bush laid out before the lens is seen to be one.
  * The meadow is patches four metres wide: one that was taken away left a bare square with sharp edges, up to the tyres. They are shorter instead, up to the line of sight.
+ *
+ * The tree that was run into stays, it is what the picture is about. A broadleaved one keeps its leaves: few hang so low, and bare in summer it is seen to be. A conifer whose boughs come down to the car
+ * hid the wreck behind its needles; without them it was a hat stand of long smooth rods, and its boughs hung through the windscreen (0.97). It is shown bare: grey dead boughs broken off short, a mesh of
+ * its own in its place (ShowBare).
  */
 void FGlpCrash::ClearView()
 {
@@ -561,18 +633,23 @@ void FGlpCrash::ClearView()
 	int32 Count = 0, Bared = 0;
 	for (FPlant& Plant : Plants)
 	{
-		// Every trunk that would hold a car stays, and a young tree goes like a bush. Of the tall ones only a conifer whose boughs reach down to the ground hides a car: its needles, a row of their own
-		// (leaf_wood.py), go, the struck one's too, whose boughs hung through the windscreen. What the picture then shows of it are dead lower boughs, as most pines in a wood have them. (Broadleaved trees
-		// keep their leaves: few hang so low, and bare in summer they are seen to be.)
+		// A tree's leaves and its wood are two rows (leaf_wood.py) and must be judged alike, or one of them is left standing: only by what they share, the foot, the height, the spread and the kind.
 		UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
 		const UStaticMesh* Mesh = Rows ? Rows->GetStaticMesh().Get() : nullptr;
-		const bool bTall = Plant.Top > YoungTall, bMet = Plant.Top > TreeTall && Met(Plant);
-		if (!Mesh || Plant.bPressed || Plant.Index < 0 || Plant.bHolds || Plant.Spread < 12.f || (bMet && !bTall) || (bTall && !(Mesh->GetName().StartsWith(TEXT("conifer_")) && Mesh->GetName().EndsWith(TEXT("_leaf")))))
+		const bool bTall = Plant.Top > YoungTall || (Plant.bTree && Plant.Top > TreeTall), bMet = Plant.Top > TreeTall && Met(Plant);
+		const bool bConifer = Mesh && Mesh->GetName().StartsWith(TEXT("conifer_"));
+		// A stump stays, as does a struck tree that is not to be shown bare.
+		if (!Mesh || Plant.bPressed || Plant.Index < 0 || Plant.Spread < 12.f || (Plant.bTree && !bTall) || (bMet && !(bConifer && Plant.Top > YoungTall && Plant.Hangs < 160.f)))
 		{
 			continue;
 		}
-		const bool bLow = !bTall || (Mesh->GetBounds().Origin.Z - Mesh->GetBounds().BoxExtent.Z) * Plant.Rest.GetScale3D().Z < 80.0;
-		bool bBefore = bMet && bLow;
+		if (bMet && Mesh->GetName().EndsWith(TEXT("_wood")) && !ShowBare(Plant))
+		{
+			continue;
+		}
+		// How far aside of the line of sight it is still in the picture's way: a conifer's boughs, a broadleaved tree's low limbs.
+		const double Reach = !bTall ? 0.8 * Plant.Spread : bConifer ? 0.6 * Plant.Spread : FMath::Min(0.6 * Plant.Spread, 250.0);
+		bool bBefore = bMet;
 		const FVector2D Foot(Plant.Foot);
 		double Free = UE_BIG_NUMBER;      // how tall it may be, cm
 		for (const FSight& Sight : Sights)
@@ -586,9 +663,9 @@ void FGlpCrash::ClearView()
 				Turns[i] = (B - A) ^ (Foot - A);
 			}
 			const bool bWithin = (Turns[0] > 0.0) == (Turns[1] > 0.0) && (Turns[1] > 0.0) == (Turns[2] > 0.0);
-			if (bWithin || Off < (bTall ? 0.6 : 0.8) * Plant.Spread)
+			if (bWithin || Off < Reach)
 			{
-				bBefore |= bLow;      // behind the car too: its boughs reach over the nose
+				bBefore = true;      // behind the car too: its boughs reach over the nose
 				// The line of sight comes down towards the car: over a patch it is lowest at the far edge.
 				const double Out = FVector2D::Distance(From, Foot) + (Plant.bPatch ? 0.7 * Plant.Spread : 0.0);
 				Free = FMath::Min(Free, FMath::Lerp(Eye.Z, Sight.Low, FMath::Min(Out / Sight.Far, 1.0)) - Plant.Foot.Z);
@@ -609,8 +686,95 @@ void FGlpCrash::ClearView()
 	FRecord Then;
 	At(SeesFrom - 0.1, Then);
 	const FVector Looks = Eye - GlpSpace::SimToUnreal(Then.Position), Went = GlpSpace::SimToUnreal(Then.Velocity, 1.0);
-	UE_LOG(LogGlpCrash, Log, TEXT("the replay is seen from %.1f m, %.0f degrees off the way it went, %.1f m over the ground; %d of %d plants are out of its way, and %d trees or their leaves"), Looks.Size2D() * 0.01,
-		FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Looks.GetSafeNormal2D() | Went.GetSafeNormal2D(), -1.0, 1.0))), (Eye.Z - Floor(Eye)) * 0.01, Count, Plants.Num(), Bared);
+	UE_LOG(LogGlpCrash, Log, TEXT("the replay is seen from %.1f m, %.0f degrees off the way it went, %.1f m over the ground; %d of %d plants are out of its way, and %d rows of trees; %d struck tree(s) bare"), Looks.Size2D() * 0.01,
+		FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Looks.GetSafeNormal2D() | Went.GetSafeNormal2D(), -1.0, 1.0))), (Eye.Z - Floor(Eye)) * 0.01, Count, Plants.Num(), Bared, BareTrees.Num());
+}
+
+FString FGlpCrash::BareOf(const UStaticMesh* Wood)
+{
+	const FString Name = Wood ? Wood->GetName() : FString();
+	return Name.StartsWith(TEXT("conifer_")) && Name.EndsWith(TEXT("_wood")) ? FString::Printf(TEXT("/Game/World/Crash/Meshes/crash_trees/crash_trees/StaticMeshes/%s_bare.%s_bare"), *Name, *Name) : FString();
+}
+
+/** The struck conifer's bare mesh in the place of its wood; the caller takes the wood away. False when the level has none: the wood stays then. */
+bool FGlpCrash::ShowBare(const FPlant& Plant)
+{
+	const UInstancedStaticMeshComponent* Rows = Plant.Rows.Get();
+	AActor* Game = Owner.Get();
+	const FString Name = Rows ? BareOf(Rows->GetStaticMesh()) : FString();
+	UStaticMesh* Mesh = Name.IsEmpty() || !Game ? nullptr : LoadObject<UStaticMesh>(nullptr, *Name, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Mesh)
+	{
+		return false;
+	}
+	UStaticMeshComponent* Tree = NewObject<UStaticMeshComponent>(Game);
+	Tree->SetStaticMesh(Mesh);
+	Tree->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Tree->bVisibleInRayTracing = false;
+	Tree->SetUsingAbsoluteLocation(true);
+	Tree->SetUsingAbsoluteRotation(true);
+	Tree->SetUsingAbsoluteScale(true);
+	Tree->SetupAttachment(Game->GetRootComponent());
+	Tree->SetWorldTransform(Plant.Rest * Rows->GetComponentTransform());
+	Tree->RegisterComponent();
+	BareTrees.Add(Tree);
+	return true;
+}
+
+/**
+ * The side windows that the boughs of the tree in the car's way have come in through, as bits (FGlpBlow::Boughs). From the seat they came in over the door past a whole pane. How far a tree's lower boughs
+ * reach is its spread, for a conifer that carries them down to the windows' height; a broadleaved tree's row tells where its limbs are. The window is the line from the windscreen's foot to the driver's
+ * shoulder.
+ */
+uint8 FGlpCrash::BoughsIn(const FGlpBlow& Blow)
+{
+	const FBox3f Body = Metal.Body();
+	if (Blow.Struck != EGlpStruck::Trunk || !Stopper.bKnown || Stopper.bMoves || !Body.IsValid)
+	{
+		return 0;
+	}
+	FindRows();
+	double Reach = 0.0;
+	FLimbs Limbs;
+	for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Row : PlantRows)
+	{
+		const UInstancedStaticMeshComponent* Seen = Row.Get();
+		const UStaticMesh* Mesh = Seen ? Seen->GetStaticMesh().Get() : nullptr;
+		FLimbs Its;
+		const bool bLimbs = Its.Read(Seen);
+		if (!Mesh || !(bLimbs || (Mesh->GetName().StartsWith(TEXT("conifer_")) && Mesh->GetName().EndsWith(TEXT("_leaf")))))
+		{
+			continue;
+		}
+		const FBox Box = Mesh->GetBoundingBox();
+		const FTransform At = Seen->GetComponentTransform();
+		for (const FInstancedStaticMeshInstanceData& One : Seen->PerInstanceSMData)
+		{
+			if (FVector::DistSquared2D(At.TransformPosition(One.Transform.GetOrigin()), Stopper.Foot) < FMath::Square(60.0))
+			{
+				if (bLimbs)
+				{
+					Limbs = Its;
+					Limbs.Tree = FTransform(One.Transform) * At;
+					continue;
+				}
+				const FVector Scale = One.Transform.GetScaleVector();
+				Reach = FMath::Max(Reach, Box.Min.Z * Scale.Z < 120.0 ? 0.25 * (Box.GetSize().X + Box.GetSize().Y) * Scale.X : 0.0);
+			}
+		}
+	}
+	const FVector Foot = CarNow().InverseTransformPosition(Stopper.Foot);
+	uint8 In = 0;
+	for (int32 Side = 0; Side < 2; Side++)
+	{
+		const double X = (Side ? 0.80 : -0.80) * Body.Max.X, Front = FMath::Lerp(Body.Min.Y, Body.Max.Y, 0.38), Back = FMath::Lerp(Body.Min.Y, Body.Max.Y, 0.58);
+		if (FMath::PointDistToSegment(FVector(Foot.X, Foot.Y, 0.0), FVector(X, Front, 0.0), FVector(X, Back, 0.0)) < 0.75 * Reach ||
+			Limbs.Lost(CarNow().TransformPosition(FVector(X, Front, 0.0)), CarNow().TransformPosition(FVector(X, Back, 0.0))) > 0.03)
+		{
+			In |= Side ? 2 : 1;
+		}
+	}
+	return In;
 }
 
 /** How much of what stands at a place the plants keep from an eye: 0 nothing, more for a tree's branches, much for a trunk. A bush costs next to nothing, it is taken away (ClearView); a stump stays. */
@@ -643,10 +807,16 @@ double FGlpCrash::Hidden(const FVector& Eye, const FVector& Seen, const TArray<F
 		}
 		const FVector2D To = FVector2D(Plant.Foot) - From;
 		const double Share = (To | Way) / Long;
-		const bool bTree = Plant.Top > (Plant.bHolds ? TreeTall : YoungTall), bPost = Plant.Spread < 12.f;      // a young one costs what a bush costs
+		const bool bTree = Plant.Top > (Plant.bTree ? TreeTall : YoungTall), bPost = Plant.Spread < 12.f;      // a young one costs what a bush costs
 		if (To.Size() < 0.6 * Plant.Wide + 40.0 && Plant.Foot.Z + 0.8 * Plant.Tall > Eye.Z - 50.0)
 		{
-			Sum += bTree || bPost || Plant.bHolds ? 5.0 : 0.2;      // in the bush itself
+			Sum += bTree && !Met(Plant) ? 0.6 : bTree || bPost || Plant.bHolds ? 5.0 : 0.2;      // in the bush itself, or in a tree that goes with it
+			continue;
+		}
+		if (bTree && !Met(Plant))
+		{
+			// It is taken out of the picture (ClearView). A place that needs none of that is a little better, no more: the one from which nothing had to go looked at the wreck's sound end.
+			Sum += Share > 0.0 && Share < 1.0 && (To - Way * Share).Size() < 0.5 * Plant.Wide ? 0.25 : 0.0;
 			continue;
 		}
 		if (bTree)
@@ -697,9 +867,18 @@ void FGlpCrash::RaisePlants(bool bForget)
 		}
 		Plant.bPressed = Plant.bChanged = false;
 	}
+	for (const TWeakObjectPtr<UStaticMeshComponent>& Bare : BareTrees)
+	{
+		if (UStaticMeshComponent* Tree = Bare.Get())
+		{
+			Tree->DestroyComponent();
+		}
+	}
+	BareTrees.Reset();
 	if (bForget)
 	{
 		Plants.Reset();
+		BareFetched.Reset();
 	}
 }
 
@@ -1926,6 +2105,7 @@ void FGlpCrash::Watch(const glp_state& State, float DeltaSeconds)
 		CarVelocity = GlpSpace::SimToUnreal(Now.Velocity);
 		Nod = Share <= 0.f ? 0.0 : FMath::Clamp(Crash.Speed * 0.0062, 0.0, 0.15) * (bStands ? 1.0 : 0.5) * (Crash.Push.Y > 0.6f ? 1.0 : Crash.Push.Y < -0.6f ? -0.4 : 0.0);
 		Lost = WheelLost(Crash);
+		Crash.Boughs = BoughsIn(Crash);
 		Blows.Add(Crash);
 		Take(Crash, false);
 		FindPlants(Site, Site + CarVelocity * 1.6);
@@ -3704,7 +3884,16 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 	{
 		AskFences(Centre, 2200.0, Fences);
 	}
-	double Best = -1e9;
+	// Low limbs and a second stem of the very tree that was run into: it stays in the picture, and seen from the wrong side they lie across the whole car.
+	FLimbs Limbs;
+	for (const FPlant& Plant : Plants)
+	{
+		if (const UInstancedStaticMeshComponent* Rows = Plant.Top > TreeTall && Met(Plant) ? Plant.Rows.Get() : nullptr; Limbs.Read(Rows))
+		{
+			Limbs.Tree = Plant.Rest * Rows->GetComponentTransform();
+		}
+	}
+	double Best = -1e9, Obscured = 0.0;
 	FVector Chosen = There;
 	for (int32 Step = 0; Step < 24; Step++)
 	{
@@ -3722,6 +3911,8 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 				const double Round = Props[i].kind == GLP_PROP_TREE ? 90.0 : 50.0 * FMath::Max(Props[i].size[0], Props[i].size[2]) + 60.0;
 				const FVector Flat(Prop.X, Prop.Y, 0.0), Eye(Place.X, Place.Y, 0.0);
 				const bool bStruck = FVector::DistSquared2D(Prop, There) < FMath::Square(Round + 300.0);
+				// A tree that nothing has run into is taken out of the picture (ClearView).
+				const bool bGoes = Props[i].kind == GLP_PROP_TREE && !(Stopper.bKnown && !Stopper.bMoves && FVector::DistSquared2D(Prop, Stopper.Foot) < FMath::Square(60.0));
 				if (FVector::Dist2D(Prop, Place) < Round + 100.0)
 				{
 					Score -= 50.0;
@@ -3729,7 +3920,7 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 				else if (FMath::PointDistToSegment(Flat, Eye, FVector(Last.X, Last.Y, 0.0)) < Round || (!bStruck && FMath::PointDistToSegment(Flat, Eye, FVector(There.X, There.Y, 0.0)) < Round))
 				{
 					// Something stands before the car. What it struck may do so for the moment of the blow, not after it.
-					Score -= 20.0;
+					Score -= bGoes ? 0.4 : 20.0;
 				}
 			}
 			for (const FWall& Wall : Walls)
@@ -3748,13 +3939,23 @@ FVector FGlpCrash::ChooseStand(double First, double Final, bool bEnd) const
 			{
 				Place.Z = Ground + High;
 				const double All = Score - (High - 118.0) * 0.004 - FMath::Abs(Place.Z - There.Z - 100.0) * 0.003 - 1.1 * Hidden(Place, Nose, Fences) - 0.8 * Hidden(Place, Middle, Fences) - 0.6 * Hidden(Place, Tail, Fences);
-				if (All > Best)
+				if (All <= Best)
 				{
-					Best = All;
+					continue;
+				}
+				const double Behind = Limbs.Lost(Place, Nose) + Limbs.Lost(Place, Middle) + Limbs.Lost(Place, Tail);
+				if (All - 6.0 * Behind > Best)
+				{
+					Best = All - 6.0 * Behind;
+					Obscured = Behind;
 					Chosen = Place;
 				}
 			}
 		}
+	}
+	if (!Limbs.Cells.IsEmpty())
+	{
+		UE_LOG(LogGlpCrash, Log, TEXT("the tree has low limbs: %.2f of the three looks at the car are lost in them from there"), Obscured);
 	}
 	return Chosen;
 }

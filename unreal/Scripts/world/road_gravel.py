@@ -1,36 +1,40 @@
 """The shoulder's ground: crushed red volcanic cinder, loose and packed, and the soil it peters out in, as tiles of 4 x 4 m.
 Usage: python road_gravel.py [layer ...]        (0 to 3; without any, all of them)
 Writes into Import/World/Road, 4096 x 4096 each, and 2048 x 2048 as <name>_2k.png:
-  T_Road_Stones<k>_Color.png     (sRGB) absolute albedo; A the stones' height, 0..1
-  T_Road_Stones<k>_Surface.png   (linear) R, G the height's slope along the picture's columns and rows, 0.5 +- 0.5; B the stone's lot (the soil: roughness, which nobody reads); A occlusion
+  T_Road_Stones<k>_Color.png     (sRGB) absolute albedo; A the height, LOW to HIGH millimetres about the ground's mean: the engine raises the strip by it (road_shaders.py RELIEF_HLSL)
+  T_Road_Stones<k>_Surface.png   (linear) R, G the normal's lean along the picture's columns and rows, 0.5 +- 0.5: slope / sqrt(1 + slope^2); B the stone's lot (the soil: roughness, which nobody reads);
+                                 A the share of the sky that reaches the point
 A stone's lot is a number from 0 to 1, the same over the whole stone and evenly spread over all of them: road_shaders.py Weathered takes the paint off those whose lot lies below the share of bare
-stones at that place. The scans' roughness has no use: these materials have so little sheen (0.05) that it cannot be seen.
-Layers: 0 and 1 loose cinder (two cuttings of their own), 2 cinder packed by tyres, with its dust, 3 soil, straw and the last stray stones.
+stones at that place.
+Layers: 0 loose cinder, coarse, 1 loose cinder of the finer sieve, half silted up, 2 cinder packed by tyres into its own dust, 3 soil, straw and the last stray stones.
 
-No scan of such a road shoulder exists under a free licence, but there is one of rust-red gravel (Poly Haven rocky_gravel, 1.8 m, with a gum tree's leaves on
-it) and one of red earth with gravel (red_dirt_mud_01, 1.5 m). A tile is quilted from three dozen cuttings of them, turned, mirrored and enlarged at will; where
-two meet, the higher stone lies on top, so that no stone is cut through. The leaves are covered with stones from elsewhere in the scan first. Then every single
-stone is found (a hill of the height map) and takes its own tone, from rust over brown to near black, as in photographs of cinder."""
+The stones are solid ones, dropped one after the other (road_bed.py). Until 0.97 they were cuttings of a scan (Poly Haven rocky_gravel) with a new tone on each: nine tenths of its height lie within three
+millimetres, so the shoulder was a print of stones, and seen flat a print is level dashes. The earth between the packed stones and the soil are still quilted from scans."""
 import os
 import sys
 import time
 
 from scipy import ndimage as ndi
 
+import road_bed
 from road_lib import *
 
 N, SIZE = 4096, 4.0
 PX = SIZE / N                                  # metres a pixel
+LOW, HIGH = -20.0, 24.0                        # millimetres
 WRAP = ("wrap", "wrap")
-CINDER = [  # share, linear albedo: what a cinder pit's stones look like in photographs, its darker end
-    (0.28, (0.210, 0.071, 0.022)),     # rust
-    (0.25, (0.172, 0.066, 0.024)),     # burnt orange
-    (0.17, (0.108, 0.051, 0.028)),     # brown
-    (0.09, (0.112, 0.041, 0.027)),     # wine
-    (0.11, (0.037, 0.028, 0.024)),     # near black
-    (0.08, (0.205, 0.103, 0.040)),     # ochre
-    (0.02, (0.220, 0.160, 0.105)),     # pale
+CINDER = [  # share, linear albedo: a cinder pit's stones as photographs show them, each with its own tint; the paint's orange is the most of them, every tenth is grey or pale
+    (0.27, (0.266, 0.082, 0.019)),     # orange rust
+    (0.21, (0.207, 0.072, 0.020)),     # burnt orange
+    (0.13, (0.132, 0.046, 0.019)),     # red brown
+    (0.10, (0.102, 0.056, 0.027)),     # brown
+    (0.08, (0.255, 0.130, 0.042)),     # ochre
+    (0.05, (0.076, 0.030, 0.018)),     # wine
+    (0.06, (0.029, 0.023, 0.019)),     # near black
+    (0.065, (0.128, 0.108, 0.080)),    # grey
+    (0.035, (0.290, 0.225, 0.150)),    # pale
 ]
+FINES = (0.150, 0.060, 0.021)                  # what the stones lie in: their own dust
 
 
 class Scan:
@@ -136,48 +140,6 @@ def quilt(rng, scans, grid=6, scale=(1.0, 1.8), tones=0.07):
     return np.dstack(out[:3]), height, out[3], out[4], out[5], out[6]
 
 
-def each_stone(rng, height, rgb, share=1.0, small=0.0022):
-    """Gives every stone a tone of the cinder's palette on top of its own grain. A stone is a hill of the height: from every pixel the steepest way up ends on
-    its top. small: metres, what is smoothed away before. share: how much of the palette is taken."""
-    soft = blur(height, small / PX, WRAP)
-    best, up = soft.copy(), np.arange(N * N, dtype=np.int32).reshape(N, N)
-    own = up.copy()
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            if dy or dx:
-                other = np.roll(soft, (dy, dx), (0, 1)) + 0.0
-                higher = other > best
-                best[higher] = other[higher]
-                up[higher] = np.roll(own, (dy, dx), (0, 1))[higher]
-    del best, own
-    up = up.ravel()
-    for _ in range(20):
-        further = up[up]
-        if np.array_equal(further, up):
-            break
-        up = further
-    tops, stone = np.unique(up, return_inverse=True)
-    del up
-    count = len(tops)
-    lum = luminance(rgb)
-    mean = np.bincount(stone, lum.ravel(), count) / np.maximum(np.bincount(stone, minlength=count), 1)
-    chance = np.array([k[0] for k in CINDER], np.float64)
-    tone = np.array([k[1] for k in CINDER], np.float32)[rng.choice(len(CINDER), count, p=chance / chance.sum())]
-    tone = tone * np.exp(rng.normal(0, 0.20, (count, 1)) + rng.normal(0, 0.05, (count, 3))).astype(np.float32)
-    take = (rng.uniform(0.45, 0.95, count) * share).astype(np.float32)
-    stone = stone.reshape(N, N)
-    grain = np.clip(lum / np.maximum(mean.astype(np.float32)[stone], 0.008), 0.3, 2.2)
-    # between the stones lie fines, whose colour stays the scan's
-    deep = np.percentile(soft[::8, ::8], (18, 45))
-    hold = smoothstep(deep[0], deep[1], soft) * take[stone]
-    out = np.empty_like(rgb)
-    for i in range(3):
-        out[..., i] = lerp(rgb[..., i], grain * tone[stone, i], hold)
-    print(f"  {count} stones")
-    lot = np.random.default_rng(970 + count % 1000).permutation(count).astype(np.float32) / max(count - 1, 1)          # numbers of its own: the tones above stay as they are
-    return out, lot[stone]
-
-
 def straw(rng, rgb, height, sx, sy, count, colours, length=(0.02, 0.14)):
     """Dead stems lying about: thin, bent, pale, with their shadow side."""
     for _ in range(count):
@@ -201,68 +163,129 @@ def straw(rng, rgb, height, sx, sy, count, colours, length=(0.02, 0.14)):
                 rgb[iy, ix] *= 0.86
 
 
-def finish(k, rgb, height, sx, sy, lot, ao, mean, span, relief=1.0, pale=0.24, saturation=1.0):
-    """Tones to the wanted mean, occlusion from the scan and from the tile's own hollows, and out to disk."""
+def skin():
+    """How light the skin of a rock is from place to place, over its mean, 0.25 x 0.25 m at the tile's step (road_stones.py makes it)."""
+    grain = luminance(to_linear(read_rgb(os.path.join(OUT, "T_Road_Rock_Color.png"))))
+    grain = halve(halve(grain)) if grain.shape[0] == 1024 else grain
+    return grain / grain.mean()
+
+
+def tinted(rng, bed, fines):
+    """Every stone in a tone of the cinder's palette, with the grain of a rock's skin; fines: the colour of what lies between them, a map. Returns albedo and the stones' lots."""
+    count = len(bed.size)
+    chance = np.array([k[0] for k in CINDER], np.float64)
+    tone = np.array([k[1] for k in CINDER], np.float32)[rng.choice(len(CINDER), count, p=chance / chance.sum())]
+    tone = tone * np.exp(rng.normal(0, 0.22, (count, 1)) + rng.normal(0, 0.05, (count, 3))).astype(np.float32)
+    lot = rng.permutation(count).astype(np.float32) / max(count - 1, 1)
+    grain, stone = skin(), bed.stone
+    side = grain.shape[0]
+    # each stone reads another piece of the skin
+    shift = rng.integers(0, side, (count + 1, 2))
+    y, x = np.arange(N)[:, None] + shift[stone, 0], np.arange(N)[None, :] + shift[stone, 1]
+    own = np.clip(grain[y % side, x % side], 0.45, 1.8)
+    rgb = np.where((stone >= 0)[..., None], tone[stone] * own[..., None], fines)
+    return rgb.astype(np.float32), np.where(stone >= 0, lot[stone], 0.5 + 0.0 * own).astype(np.float32)
+
+
+def slopes(height):
+    """The height's fall along the picture's columns and rows, height in millimetres."""
+    step = 2000.0 * PX
+    return (np.roll(height, -1, 1) - np.roll(height, 1, 1)) / step, (np.roll(height, -1, 0) - np.roll(height, 1, 0)) / step
+
+
+def finish(k, rgb, height, lot, mean, pale=0.34, shade=0.35):
+    """Tones to the wanted mean, a little of the sky's share into them (where a pixel holds many stones nothing else tells of the gaps between them), and out to disk. height: mm."""
     lum = luminance(rgb)
-    rgb = lerp(lum[..., None], rgb, saturation)
+    rgb = rgb * (np.where(lum > pale, pale + (lum - pale) * 0.35, lum) / np.maximum(lum, 1e-4))[..., None]
+    open_ = road_bed.sky((height * 0.001).astype(np.float32), PX)
+    rgb = np.maximum(rgb, 0.0) * lerp(1.0, open_ / open_.mean(), shade)[..., None]
     rgb *= np.array(mean, np.float32) / rgb.mean((0, 1))
-    lum = luminance(rgb)
-    rgb *= (np.where(lum > pale, pale + (lum - pale) * 0.35, lum) / np.maximum(lum, 1e-4))[..., None]          # hardly any stone of a cinder pit is pale
-    hollow = np.clip((blur(height, 0.012 / PX, WRAP) - height) / 9.0, 0, 1)
-    ao = np.clip(ao / np.percentile(ao[::8, ::8], 92), 0, 1) * (1.0 - 0.45 * hollow)
-    rgb = np.maximum(rgb, 0.0) * lerp(1.0, ao, 0.45)[..., None]
-    rgb *= np.array(mean, np.float32) / rgb.mean((0, 1))
-    low, high = span
-    colour = np.dstack([rgb, np.clip((height - low) / (high - low), 0, 1)])
-    surface = np.clip(np.dstack([0.5 + 0.5 * sx * relief, 0.5 + 0.5 * sy * relief, lot, ao]), 0, 1)
+    sx, sy = slopes(height)
+    long = np.sqrt(1.0 + sx * sx + sy * sy)
+    colour = np.dstack([rgb, np.clip((height - LOW) / (HIGH - LOW), 0, 1)])
+    surface = np.clip(np.dstack([0.5 + 0.5 * sx / long, 0.5 + 0.5 * sy / long, lot, open_]), 0, 1)
     for suffix, a, b in (("", colour, surface), ("_2k", halve(colour), halve(surface))):          # the smaller ones are what the game loads
         save(os.path.join(OUT, f"T_Road_Stones{k}_Color{suffix}.png"), np.dstack([to_srgb8(a[..., :3], np.random.default_rng(k)), np.rint(a[..., 3] * 255).astype(np.uint8)]))
         save(os.path.join(OUT, f"T_Road_Stones{k}_Surface{suffix}.png"), np.rint(b * 255).astype(np.uint8))
-    print(f"  layer {k}: albedo {rgb.mean((0, 1)).round(3)}, height {np.percentile(height[::8, ::8], (1, 50, 99)).round(1)} mm, occlusion {ao.mean():.2f}")
+    print(f"  layer {k}: albedo {rgb.mean((0, 1)).round(3)}, height {np.percentile(height[::8, ::8], (0, 1, 5, 25, 50, 75, 95, 99, 100)).round(1)} mm, deviation {height.std():.1f}, sky {open_.mean():.2f}")
+
+
+def sand(rng, coarse=0.004):
+    """Grit too small to be stones: a rough skin of millimetres, deviation 1."""
+    return fbm(rng, (N, N), coarse / PX, 2, 0.7, (True, True))
 
 
 def main():
     started = time.time()
     wanted = [int(a) for a in sys.argv[1:]] or [0, 1, 2, 3]
-    if set(wanted) & {0, 1, 2, 3}:
-        gravel = Scan(os.path.join(SRC, "rocky_gravel"), "rocky_gravel", 1.81, leaves=True)
-    if 0 in wanted or 1 in wanted:
-        for k in (0, 1):
-            if k not in wanted:
-                continue
-            rng = np.random.default_rng(400 + k)
-            rgb, h, sx, sy, rough, ao = quilt(rng, [(gravel, 1.0, 1.0)], 6, (1.0, 1.9) if k == 0 else (1.15, 2.4))
-            rgb, lot = each_stone(rng, h, rgb)
-            finish(k, rgb, h, sx, sy, lot, ao, (0.162, 0.068, 0.028) if k == 0 else (0.146, 0.061, 0.027), (-9.0, 11.0))
-            print(f"  {time.time() - started:.0f} s", flush=True)
+
+    def dust(rng, tone=FINES):
+        """The fines' own colour: their stones' dust, lighter and darker by the hand's breadth, speckled by its grains."""
+        light = np.exp(0.16 * fbm(rng, (N, N), 0.12 / PX, 3, 0.5, (True, True)) + 0.22 * sand(rng, 0.0045))
+        return np.array(tone, np.float32) * light[..., None]
+
+    if 0 in wanted:
+        rng = np.random.default_rng(980)
+        bed = road_bed.Bed(rng, N, SIZE)
+        for _ in range(6):
+            bed.tip(2250, 0.007, 0.040, 2.6)
+        bed.tip(700, 0.014, 0.060, 2.4, tries=10, sink=0.26, over=0.013)                     # the larger ones lie on top: the small run down between them
+        bed.tip(1500, 0.006, 0.015, 2.5, tries=14, over=0.004)
+        patches = fbm(rng, (N, N), 0.30 / PX, 3, 0.6, (True, True))
+        share = bed.silt(np.quantile(bed.height, 0.13) + 0.0030 * patches + 0.0006 * sand(rng))
+        bed.tip(5000, 0.003, 0.008, 2.5, tries=3, sink=0.3, over=0.020)                       # grit on the fines
+        rgb, lot = tinted(rng, bed, dust(rng))
+        h = (bed.height - bed.height.mean()) * 1000.0
+        finish(0, rgb, h, lot, (0.168, 0.066, 0.024))
+        print(f"  {share:.2f} of it fines, {time.time() - started:.0f} s", flush=True)
+    if 1 in wanted:
+        rng = np.random.default_rng(981)
+        bed = road_bed.Bed(rng, N, SIZE, seed=99)
+        for _ in range(5):
+            bed.tip(5200, 0.005, 0.024, 2.7, over=0.009)
+        bed.tip(420, 0.012, 0.042, 2.4, tries=10, sink=0.30, over=0.010)
+        bed.tip(5000, 0.0045, 0.010, 2.5, tries=14, over=0.003)
+        patches = fbm(rng, (N, N), 0.22 / PX, 3, 0.6, (True, True))
+        share = bed.silt(np.quantile(bed.height, 0.26) + 0.0022 * patches + 0.0006 * sand(rng))
+        bed.tip(9000, 0.003, 0.008, 2.5, tries=3, sink=0.3, over=0.020)
+        rgb, lot = tinted(rng, bed, dust(rng))
+        h = (bed.height - bed.height.mean()) * 1000.0
+        finish(1, rgb, h, lot, (0.158, 0.063, 0.024))
+        print(f"  {share:.2f} of it fines, {time.time() - started:.0f} s", flush=True)
     if 2 in wanted:
-        rng = np.random.default_rng(402)
-        earth = Scan(os.path.join(POLYHAVEN, "red_dirt_mud_01"), "red_dirt_mud_01", 1.5)
-        rgb, h, sx, sy, rough, ao = quilt(rng, [(earth, 1.0, 1.0)], 6, (0.9, 1.3))
-        # the stones of the loose layer pressed into it
-        g_rgb, g_h, g_sx, g_sy, g_rough, g_ao = quilt(rng, [(gravel, 1.0, 1.0)], 6, (0.8, 1.3))
-        press = smoothstep(-0.5, 1.4, fbm(rng, (N, N), 0.45 / PX, 3, 0.5, (True, True)))
-        top = smoothstep(0.4, 1.2, g_h - 5.2 + 4.2 * press - 0.25 * h)
-        for a, b in ((rgb, g_rgb),):
-            a[...] = lerp(a, b * (rgb.mean((0, 1)) / b.mean((0, 1)) * 0.80), top[..., None])
-        h, sx, sy, rough, ao = lerp(h, 2.0 + 0.4 * g_h, top), lerp(sx * 0.9, g_sx * 0.7, top), lerp(sy * 0.9, g_sy * 0.7, top), lerp(rough, g_rough, top), lerp(ao, g_ao, top)
-        rgb, lot = each_stone(rng, h, rgb, 0.55)
-        finish(2, rgb, h, sx, sy, lot, ao, (0.174, 0.086, 0.044), (-7.0, 10.0), 0.85, 0.30)
-        print(f"  {time.time() - started:.0f} s", flush=True)
-        del earth
+        # Tyres have pressed the stones into their own dust: tops worn level, a pavement with the larger ones standing out of it by a few millimetres.
+        rng = np.random.default_rng(982)
+        bed = road_bed.Bed(rng, N, SIZE, seed=100)
+        for _ in range(3):
+            bed.tip(3600, 0.006, 0.030, 2.5, over=0.006)
+        bed.tip(500, 0.012, 0.045, 2.3, tries=10, sink=0.34, over=0.006)
+        patches = fbm(rng, (N, N), 0.24 / PX, 3, 0.6, (True, True))
+        level = np.quantile(bed.height, 0.44) + 0.0019 * patches + 0.0005 * sand(rng)
+        share = bed.silt(level)
+        bed.tip(9000, 0.003, 0.009, 2.4, tries=1, sink=0.42, over=0.020)
+        above = np.maximum(bed.height - level, 0.0) * 1000.0
+        h = (level - level.mean()) * 1000.0 * 0.5 + 9.0 * (1.0 - np.exp(-above / 9.0))
+        rgb, lot = tinted(rng, bed, dust(rng, (0.165, 0.073, 0.029)))
+        finish(2, rgb, h - h.mean() - 1.5, lot, (0.170, 0.073, 0.030))
+        print(f"  {share:.2f} of it fines, {time.time() - started:.0f} s", flush=True)
     if 3 in wanted:
         rng = np.random.default_rng(403)
         soil = Scan(os.path.join(POLYHAVEN, "brown_mud_dry"), "brown_mud_dry", 1.3, side=2048)
         path = Scan(os.path.join(POLYHAVEN, "grass_path_3"), "grass_path_3", 1.6)
         rgb, h, sx, sy, rough, ao = quilt(rng, [(soil, 0.55, 1.0), (path, 0.45, 1.0)], 6, (1.0, 1.5), 0.05)
-        g_rgb, g_h, g_sx, g_sy, g_rough, g_ao = quilt(rng, [(gravel, 1.0, 1.0)], 6, (1.0, 1.9))
-        few = smoothstep(-0.2, 1.8, fbm(rng, (N, N), 0.50 / PX, 3, 0.5, (True, True)))
-        top = smoothstep(0.3, 1.0, g_h - 8.0 + 5.0 * few)
         rgb = rgb * (np.array((0.140, 0.104, 0.064), np.float32) / rgb.mean((0, 1)))
-        rgb = lerp(rgb, g_rgb * (np.array((0.135, 0.062, 0.032), np.float32) / g_rgb.mean((0, 1))), top[..., None])
-        h, sx, sy, rough, ao = lerp(h, 3.0 + 0.5 * g_h, top), lerp(sx, g_sx, top), lerp(sy, g_sy, top), lerp(rough, g_rough, top), lerp(ao, g_ao, top)
+        h = 5.0 * np.tanh((h - np.median(h)) / 8.0)                                            # the scans' heights have cliffs where a leaf was: crumbs and clods of a few millimetres are left
+        few = fbm(rng, (N, N), 0.50 / PX, 3, 0.5, (True, True))
+        bed = road_bed.Bed(rng, N, SIZE, seed=101)
+        bed.height = ((h + 2.5 * few) * 0.001).astype(np.float32)
+        bed.tip(420, 0.006, 0.038, 2.3, tries=1, sink=0.36, over=0.030)
+        # Where the gravel thins out a stone lies here and there, and in some places none.
+        stray, lot = tinted(rng, bed, rgb)
+        gone = (bed.stone >= 0) & (few + 0.35 * np.random.default_rng(5).standard_normal(len(bed.size) + 1).astype(np.float32)[bed.stone] < -0.15)
+        h = np.where(gone, h + 2.5 * few, bed.height * 1000.0).astype(np.float32)
+        rgb = np.where((bed.stone >= 0)[..., None] & ~gone[..., None], stray, rgb).astype(np.float32)
         straw(rng, rgb, h, sx, sy, 5200, [np.array(c, np.float32) for c in ((0.34, 0.265, 0.145), (0.27, 0.205, 0.110), (0.40, 0.325, 0.190), (0.20, 0.145, 0.080))])
-        finish(3, rgb, h, sx, sy, np.clip(0.90 + 0.30 * (rough - rough.mean()), 0.6, 1.0), ao, tuple(rgb.mean((0, 1))), (-9.0, 11.0), 1.0, 0.45)
+        finish(3, rgb, h - h.mean() - 2.0, np.clip(0.90 + 0.30 * (rough - rough.mean()), 0.6, 1.0), tuple(rgb.mean((0, 1))), pale=0.45, shade=0.25)
         print(f"  {time.time() - started:.0f} s", flush=True)
 
 

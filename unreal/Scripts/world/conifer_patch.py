@@ -12,6 +12,7 @@ import os
 import struct
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 import conifer_trees as ct
 import woody_core as wc
@@ -338,11 +339,12 @@ def read_glb(path):
 
 
 def far_aspen(name):
-    """The far tree of an aspen of the package "woody" (its .glb is only read)."""
+    """The far tree of an aspen or a cottonwood of the package "woody" (its .glb is only read)."""
     rng = np.random.default_rng(sum(map(ord, name)) + 900)
+    aspen = name.startswith("aspen")
     leaf, bark = read_glb(os.path.join(WOODY, f"woody_{name}.glb"))
     P, W, C, I = leaf
-    row = json.load(open(os.path.join(WOODY, "textures", "woody_palette.json"), encoding="utf-8"))["rows"]["aspen_leaf"]["v"]
+    row = json.load(open(os.path.join(WOODY, "textures", "woody_palette.json"), encoding="utf-8"))["rows"]["aspen_leaf" if aspen else "cottonwood_leaf"]["v"]
     green = np.abs(W[I[:, 0], 1] - row) < 1e-3                     # the other rows are twigs
     T = P[I[green]]
     area = 0.5 * np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1)
@@ -351,7 +353,7 @@ def far_aspen(name):
     Q = bark[0]
     line, r = [np.array([0, 0, 0.0])], []                          # the stem: follow the bark upwards
     for z in np.arange(0.4, top * 0.93, 0.6):
-        m = (np.abs(Q[:, 2] - z) < 0.3) & (np.linalg.norm(Q[:, :2] - line[-1][:2], axis=1) < 0.30)
+        m = (np.abs(Q[:, 2] - z) < 0.3) & (np.linalg.norm(Q[:, :2] - line[-1][:2], axis=1) < (0.30 if aspen else 0.80))
         if m.sum() < 5:
             break
         x = Q[m, :2].mean(0)
@@ -361,9 +363,15 @@ def far_aspen(name):
     r = np.minimum.accumulate(np.maximum(np.array([r[0] * 1.1] + r), 0.012))
     pick = np.unique(np.linspace(0, len(line) - 1, 7).astype(int))
     X, R = np.concatenate([line[:1] - (0, 0, DEEP), line[pick]]), np.concatenate([r[:1], r[pick]])
-    rest = [prism(X, 0.85 * R, row_v("aspen_bark"), 0.45, rng, corners=5, share=0.7)]
+    rest = [prism(X, 0.85 * R, row_v("aspen_bark" if aspen else "bark_spruce"), 0.45, rng, corners=5, share=0.7)]
     cell = np.floor(c / 0.62 + rng.random(3)).astype(int)          # leaves gathered in cells: an aspen's crown is puffs, not boughs
     _, group = np.unique(cell @ np.array([1, 1000, 1000000]), return_inverse=True)
+    if not aspen:                                                  # alone on a plain the cells' lattice would be seen: a cottonwood's leaves gather round seeds strewn among them, a good metre apart
+        seeds = []
+        for p in c[rng.permutation(len(c))[:4000]]:
+            if not seeds or np.min(np.sum((np.array(seeds) - p) ** 2, 1)) > 0.95 ** 2:
+                seeds.append(p)
+        group = cKDTree(np.array(seeds)).query(c)[1]
     occ = wc.Occlusion(c, area, 0.3, k=0.5)
     tri = np.concatenate([P[I], bark[0][bark[3]]])
     val = np.concatenate([C[I, 3].mean(1), bark[2][bark[3], 3].mean(1)])
@@ -384,6 +392,7 @@ def far_aspen(name):
 
 LIBRARY = {"pine": ("lodgepole_a", "lodgepole_b", "lodgepole_c"), "openpine": ("lodgepole_d", "lodgepole_e", "lodgepole_f", "lodgepole_g"), "spruce": ("spruce_a", "spruce_b", "spruce_c"), "fir": ("fir_a", "fir_b"),
            "young": ("young_c", "young_d"), "dead": ("dead_a", "dead_b"), "aspen": ("aspen_a", "aspen_b", "aspen_c", "aspen_d", "aspen_e")}
+COTTONWOODS = ("cottonwood_e", "cottonwood_f", "cottonwood_g", "cottonwood_h", "cottonwood_i", "cottonwood_j")      # stand alone on the open plain (plain.py), never in a patch
 HEIGHT = {"pine": (14.2, 3.6), "openpine": (11.2, 3.2), "spruce": (14.6, 4.6), "fir": (12.6, 3.8), "dead": (11.0, 2.8), "aspen": (11.2, 2.4)}      # of the main trees: mean, deviation
 TOWERING = 0.12      # share of the main conifers that stand a quarter to a half out of the rest, or the wood's skyline is a hedge's
 # main trees, their least distance, how they gather, share of every kind; small: number of the trees that stand under and between them, and their kinds
@@ -590,7 +599,7 @@ def main(which=()):
     import conifer_make as cm
     mats, images = cm.materials()
     have = {f[:-4] for f in os.listdir(FAR)} if os.path.isdir(FAR) else set()
-    for a in LIBRARY["aspen"]:
+    for a in LIBRARY["aspen"] + COTTONWOODS:
         if a not in have or a + "_s" not in have or "far" in which:
             far_aspen(a)
             have |= {a, a + "_s"}

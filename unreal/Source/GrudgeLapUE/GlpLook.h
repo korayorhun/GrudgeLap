@@ -58,6 +58,30 @@ namespace GlpLook
 		return Hour == EGlpHour::Sunrise ? 6.6f : Hour == EGlpHour::Dusk ? 20.25f : Hour == EGlpHour::Night ? 22.82f : 11.4f;
 	}
 
+	/**
+	 * What the dash camera's sensor makes of an hour (0.98, LENS: DASHCAM; "Light" in Scripts/world/shaders/dash_lens.hlsl): how far it opens up for the dark, its noise there in levels of 255,
+	 * the veil its dusty glass lays over black, and how much of the noise has a colour. From the seat it opens up for the cabin and the road outside pales, as on every such film. In the open it
+	 * hardly does: a lift that suits the cabin bleached the sunlit grass, and the edge line lay on asphalt nearly as bright as itself.
+	 */
+	inline FLinearColor DashLight(EGlpHour Hour, int32 Weather, bool bSeat)
+	{
+		const bool bGrey = Weather != GLP_WEATHER_DRY;
+		if (Hour == EGlpHour::Night)
+		{
+			return FLinearColor(bSeat ? 1.1f : 0.85f, 4.4f, 0.0009f, 0.5f);
+		}
+		if (bGrey)
+		{
+			return Hour == EGlpHour::Day ? FLinearColor(bSeat ? 1.25f : 0.9f, 1.7f, 0.004f, 0.f) : FLinearColor(bSeat ? 1.2f : 0.9f, 3.f, 0.0022f, 0.3f);
+		}
+		return Hour == EGlpHour::Day ? FLinearColor(bSeat ? 1.25f : 0.45f, 1.3f, 0.005f, 0.f)
+			: Hour == EGlpHour::Sunrise ? FLinearColor(bSeat ? 1.1f : 0.35f, 2.f, 0.0045f, 0.f)
+			: FLinearColor(bSeat ? 1.15f : 0.5f, 2.5f, 0.0032f, 0.2f);
+	}
+
+	/** What the dash camera's barrel enlarges the middle of the picture by (Scripts/world/lens.py, LENS): the game's camera is opened by as much. */
+	inline constexpr float DashBarrel = 1.13f;
+
 	/** L on the title screen: day, sunrise, dusk, night, random, as the Godot version's CycleLight ([0, 1, 4, 3, 2]). */
 	inline int32 NextChoice(int32 Choice)
 	{
@@ -147,6 +171,14 @@ struct FGlpLook
 	 * Zero: the level's fog; the clear hours' air is the sky atmosphere's.
 	 */
 	float Haze = 0.f;
+	/** The air before the far land under a clear sky, times this (0.98): the sky atmosphere's by day, Haze at sunrise and dusk. Every sky's turn has its own (AGlpGame::ApplyWeather). */
+	float Air = 1.f;
+	/** How much of the light on level ground is the sky's: that share a car takes from the road under and round itself (0.98, FGlpCarShade); the sun's it takes by its shadow. */
+	float SkyOnGround = 1.f;
+	/** Mist on the low ground along the creek and at the feet of the groves (0.98, GlpMist): the table's thickness, times this and the morning's own share. */
+	float Mist = 0.f;
+	/** What it gives back of the light: a real bank throws the light about within itself, the sky's blue among the sun's gold, and the volume knows one throw only. */
+	FLinearColor MistColour = FLinearColor(0.86f, 0.93f, 1.f);
 	/** The level's own fog, times this, on a grey day without the photographed deck (GlpLookWithoutDome). */
 	float PlainFog = 1.f;
 	/**
@@ -175,6 +207,14 @@ struct FGlpLook
 	 * the road's lines and the chrome, does not look like sunshine. A camera puts them at 240 and more. The rest of the picture keeps its tones.
 	 */
 	float Highlights = 1.f;
+	/**
+	 * The picture's contrast about middle grey, and what the darkest tenth gets on top of it (0.98). Photographs of the valley by day have their darkest fiftieth at 18 of 255
+	 * and their darkest twentieth at 35; the engine's curve under the local exposure left them at 50 and 66, a milky picture without a black in it.
+	 */
+	float Contrast = 1.f;
+	float ShadowContrast = 1.f;
+	/** The local exposure's lift of the shade outside the cabin (AGlpGame::ApplyViewLook); below zero the game's. */
+	float OpenShadow = -1.f;
 	/** The height fog's volumetric fog: the rain's air at night, in which the beams show. */
 	bool bVolumetricFog = false;
 	/** Its extinction, times the height fog's own density, and its phase function's anisotropy (AGlpGame::ApplyWeather). */
@@ -193,8 +233,9 @@ inline void GlpTryLook(FGlpLook& Look, const FString& Text)
 		Part.ParseIntoArray(Words, TEXT(","));
 		const auto Value = [&Words](int32 Which) { return Words.IsValidIndex(Which) ? FCString::Atof(*Words[Which]) : 0.f; };
 		const TPair<const TCHAR*, float*> Numbers[] = { { TEXT("SunShare"), &Look.SunShare }, { TEXT("GroundLux"), &Look.GroundLux }, { TEXT("SkyLightGain"), &Look.SkyLightGain },
-			{ TEXT("SourceAngle"), &Look.SourceAngle }, { TEXT("EvOffset"), &Look.EvOffset }, { TEXT("SkyFactor"), &Look.SkyFactor }, { TEXT("SkyGain"), &Look.SkyGain }, { TEXT("Haze"), &Look.Haze },
-			{ TEXT("LeafLight"), &Look.LeafLight }, { TEXT("WhiteTemp"), &Look.WhiteTemp }, { TEXT("Highlights"), &Look.Highlights } };
+			{ TEXT("SourceAngle"), &Look.SourceAngle }, { TEXT("EvOffset"), &Look.EvOffset }, { TEXT("SkyFactor"), &Look.SkyFactor }, { TEXT("SkyGain"), &Look.SkyGain }, { TEXT("Haze"), &Look.Haze }, { TEXT("Air"), &Look.Air }, { TEXT("Mist"), &Look.Mist }, { TEXT("SkyOnGround"), &Look.SkyOnGround },
+			{ TEXT("LeafLight"), &Look.LeafLight }, { TEXT("WhiteTemp"), &Look.WhiteTemp }, { TEXT("Highlights"), &Look.Highlights },
+			{ TEXT("Contrast"), &Look.Contrast }, { TEXT("ShadowContrast"), &Look.ShadowContrast }, { TEXT("OpenShadow"), &Look.OpenShadow } };
 		for (const TPair<const TCHAR*, float*>& Number : Numbers)
 		{
 			if (Words.Num() > 1 && Words[0] == Number.Key)
@@ -271,6 +312,7 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			// The fog keeps 2^-(density x distance) of what is behind it: at 2.4e-5 a fifth of the range was air, and the forest at its foot stood olive-brown (0.94).
 			Look.Haze = 6.0e-5f;
 			Look.CloudOffset = -0.19f;   // Godot's coverage 0.22 against the day's 0.41
+			Look.Mist = 1.f;
 		}
 		// The dusk's flare (0.77): the low sun dead ahead on the run east threw the day's 0.12 across the road and the
 		// windscreen as a green ghost and a blue disc, and in the rain the lamps' glows, two stops brighter against this
@@ -373,8 +415,21 @@ inline FGlpLook GlpLookFor(EGlpHour Hour, int32 Weather)
 			Look.EvOffset = bRaining ? -2.4f : -2.1f;
 			Look.Highlights = 1.25f;
 		}
+		else
+		{
+			// The shade gets back some of what the local exposure took from it, and the whole a tenth more contrast: the milky veil goes, the sunlit half of the picture stays as light as it was (0.98).
+			Look.Contrast = 1.10f;
+			Look.OpenShadow = 0.94f;
+		}
 		break;
 	}
+	if (Weather == GLP_WEATHER_WET && Hour != EGlpHour::Night)
+	{
+		// After the rain it rises from the same places, grey under the deck.
+		Look.Mist = 0.8f;
+		Look.MistColour = FLinearColor(0.55f, 0.57f, 0.6f);
+	}
+	Look.SkyOnGround = bOvercast ? 1.f : Hour == EGlpHour::Day ? 0.25f : 0.7f;
 	return Look;
 }
 

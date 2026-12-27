@@ -4,7 +4,7 @@ Usage: python birds_make.py <Import folder>   (after place.py and scatter.py: re
 World/Scatter/perch_<kind>.f32). A blackbird is a raven at BLACKBIRD of its size.
 
 They are only ever seen as small dark shapes against the sky or the land, so what counts is the outline: the wings' plan, the spread primaries, the tail, the way they sit. Axes are glTF's, metres;
-the beak along +x, up +y. The flying mesh holds its wings out flat along z; shaders/bird.hlsl beats them about the shoulder and the wrist. COLOR_0 is the plumage (linear), its alpha 1 on the wings.
+the beak along +x, up +y. The flying mesh holds its wings out flat along z; shaders/bird.hlsl beats them about the shoulder and the wrist. COLOR_0 is the plumage (linear), its alpha 1 on the wings, a quarter on the tail.
 """
 import math
 import os
@@ -133,7 +133,7 @@ def tail(shape, k):
     y = 0.006 * k["span"] - 0.10 * np.abs(z)
     top = np.array(k["rump"]) * (1.0 - 0.45 * (along > 0.8))[:, None, None] * np.ones(x.shape + (1,))
     under = np.array(k["under"]) * (1.0 - 0.45 * (along > 0.8))[:, None, None] * np.ones(x.shape + (1,))
-    sheet(shape, np.stack([x, y, z], -1)[:, ::-1], top, under, 0.0012 * k["span"], 0.0)
+    sheet(shape, np.stack([x, y, z], -1)[:, ::-1], top, under, 0.0012 * k["span"], 0.25)
 
 
 def plumage(k):

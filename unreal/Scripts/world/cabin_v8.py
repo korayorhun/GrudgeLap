@@ -377,7 +377,7 @@ def screen():
     more, more_things = fit(P, keys + [(Fitting(dial_, Hole(circle(0.0142, 56), 0.006, 0.0005)), 0.0, -0.1110)])
     front = panel(P, o, [Hole(glass, 0.0016, 0.0006)] + holes + more, 0.0035, 0.012, 0.008, mat="C_Satin")
     ui = Picture(car, "screen", 0.1016, 0.1636, 1024, "#0a0b0d", 0.14, 0.0)
-    ui.words("10:24", 0.0, 0.0700, 0.0040, WHITE, "bahnschrift").words("21\u00b0", 0.0400, 0.0700, 0.0034, DIM, "bahnschrift").words("570S", -0.0380, 0.0700, 0.0030, DIM, "bahnschrift")
+    ui.words("21\u00b0", 0.0400, 0.0700, 0.0034, DIM, "bahnschrift").words("570S", -0.0380, 0.0700, 0.0030, DIM, "bahnschrift")
     ui.line([(-0.047, 0.0640), (0.047, 0.0640)], 0.0002, "#34383d")
     for i, (name, sign) in enumerate((("PHONE", "lock"), ("MEDIA", "fan"), ("RADIO", "horn"), ("NAV", "up"), ("CLIMATE", "snow"), ("CAR", "seat"))):
         x, y = -0.0310 + 0.0310 * (i % 3), 0.0395 - 0.0400 * (i // 3)
@@ -388,6 +388,7 @@ def screen():
     ui.words("22.0\u00b0", -0.0340, -0.0660, 0.0042, WHITE, "bahnschrift").words("22.0\u00b0", 0.0340, -0.0660, 0.0042, WHITE, "bahnschrift").icon("fan", 0.0, -0.0660, 0.0075, WHITE)
     ui.done(lit=(0.85, 0.85, 0.85))
     pic = ui.face(moved2(rect(-0.0508, -0.0818, 0.0508, 0.0818, 0.0078), 0, 0), z=0.0).move(0, -0.0060, -0.0014).at(S)
+    car.live("clock", shifted(S, 0.0, 0.0700 - 0.0060, -0.0014 + 0.0003), 0.0165, 0.0055)
     # The bright line round it: from vent to vent down the sides and round the foot.
     q = o[(o[:, 1] < 0.148) | (np.abs(o[:, 0]) > 0.0655)]
     i = int(np.argmax(np.linalg.norm(np.diff(np.vstack([q, q[:1]]), axis=0), axis=1)))

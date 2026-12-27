@@ -1,6 +1,6 @@
 """Hay: Import/World/Rural/hay/*.glb. Usage: python rural_hay.py [name ...]
 
-round_1..3: big round bales, 1.55 m across, 1.5 m long, lying on their side with the axis along x; the origin is on the ground under the
+round_1..5: big round bales, 1.55 m across, 1.5 m long, lying on their side with the axis along x; the origin is on the ground under the
 middle. square_1..3: small square bales, 0.95 (x) by 0.46 by 0.36 m; square_3 has burst. stubble_1..3: 2 x 2 m of mown meadow that
 tile in both directions. windrow_1..3: 2 m of raked hay that tile along z. All of it is real straw: every stalk is a folded strip in
 W_Rural_Plants; G (wind) is 0 on the bales and small in the stubble, which is stiff."""
@@ -385,6 +385,8 @@ THINGS = {
     "round_1": lambda n: round_bale(n, 801, GOLD, 17, SISAL),
     "round_2": lambda n: round_bale(n, 802, GREEN, 21, ORANGE, loose=0.8, sink=0.045, lean=0.03),
     "round_3": lambda n: round_bale(n, 803, GREY, 14, SISAL, loose=1.8, sink=0.085, lean=-0.05, wear=1.0),
+    "round_4": lambda n: round_bale(n, 804, GOLD, 15, ORANGE, loose=1.5, sink=0.120, lean=0.075, wear=0.55),
+    "round_5": lambda n: round_bale(n, 805, GREEN, 19, SISAL, loose=1.1, sink=0.060, lean=-0.02, wear=0.25),
     "square_1": lambda n: square_bale(n, 811, GOLD, SISAL, twist=0.05),
     "square_2": lambda n: square_bale(n, 812, GREEN, ORANGE, loose=1.4, twist=-0.09),
     "square_3": lambda n: square_bale(n, 813, GREY, SISAL, loose=2.2, burst=True),

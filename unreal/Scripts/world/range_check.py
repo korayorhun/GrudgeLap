@@ -81,15 +81,17 @@ def main():
     node = on & (np.abs(rim[:, 0] / 16 - np.round(rim[:, 0] / 16)) < 1e-3) & (np.abs(rim[:, 2] / 16 - np.round(rim[:, 2] / 16)) < 1e-3)
     own = strip[np.round((rim[node, 2] + 3072) / 16).astype(int), np.round((rim[node, 0] + 3072) / 16).astype(int)]
     say(np.nanmax(np.abs(own - rim[node, 1])) < 0.05 and np.isfinite(own).all(), f"{node.sum()} nodes on the ground's border, at most {np.nanmax(np.abs(own - rim[node, 1])):.3f} m from it")
+    # Where the land beyond the border is seen from its edge on, its cells are finer than the ground's: their nodes have to lie on the ground's edges.
     extra = on & ~node
-    say(not extra.any(), f"{int(extra.sum())} nodes on the border between the ground's own")
-    under = ~on
+    under = ~on | extra
     u, v = (rim[under, 0] + 3072) / 16, (rim[under, 2] + 3072) / 16
     i, j = np.minimum(v.astype(int), 383), np.minimum(u.astype(int), 383)
     fv, fu = v - i, u - j
     w = [(strip[i, j], (1 - fv) * (1 - fu)), (strip[i, j + 1], (1 - fv) * fu), (strip[i + 1, j], fv * (1 - fu)), (strip[i + 1, j + 1], fv * fu)]
     ground = sum(np.where(b > 1e-9, a * b, 0.0) for a, b in w)
-    say(np.nanmin(ground - rim[under, 1]) > 0.05, f"{int(under.sum())} nodes under the ground, {np.nanmin(ground - rim[under, 1]):.2f} to {np.nanmax(ground - rim[under, 1]):.2f} m below it")
+    below, between = (ground - rim[under, 1])[~extra[under]], np.abs(ground - rim[under, 1])[extra[under]]
+    say(np.nanmin(below) > 0.05, f"{len(below)} nodes under the ground, {np.nanmin(below):.2f} to {np.nanmax(below):.2f} m below it")
+    say(not extra.any() or between.max() < 0.01, f"{len(between)} nodes on the border between the ground's own, at most {between.max() if len(between) else 0:.3f} m off its edges")
     print("tiles and triangles by slot:", {k: (v[0], round(v[1] / 1e6, 2)) for k, v in slots.items()})
     for name in ("range_near.png", "range_far.png", "range_north.png", "range_horizon.png"):
         path = os.path.join(OUT, name)

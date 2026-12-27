@@ -95,15 +95,28 @@ def shining(m, light, x, y):
     return screen
 
 
+LIVE_HLSL = """// A picture's glow, a share of the screen's white. Plate: how light the printed display round it is painted, which its lamps do not shine through (cabin_master's Lit).
+float most = max(Panel.r, max(Panel.g, Panel.b));
+// No glare of a sun a few degrees up on it, as there is none on the faces round it (CABIN_HLSL): these pictures alone stood there as pale patches.
+Specular = Shine * lerp(1.0, 0.2, 1.0 - smoothstep(0.12, 0.50, abs(ResolvedView.AtmosphereLightDirection[0].z)));
+return Panel * saturate((most - Plate) / max(most, 0.0001)) * lerp(Day, Night, On);"""
+
+# The digital clocks (0.98) stand among the printed words of a display, so they look as those do, or each shows as a patch: ink and ground as the display's sheet has them (Picture in cabin_<key>.py), "digital"
+# for the squared figures; then what the sheet's surface has round the clock: the occlusion in its vertices, its roughness, how it is lit at night (done(lit=...)) and how light its plate is painted (ground).
+CLOCKS = {"458": ("10151b-c9ced4", 0.43, 0.17, 0.90, 0.0026), "brz": ("dfe8f0-16202e", 0.94, 0.22, 0.90, 0.0074), "clio": ("ff9a2e-1a0f06-digital", 0.69, 0.18, 0.95, 0.0039),
+          "v8": ("f2f4f6-0a0b0d", 0.87, 0.14, 0.85, 0.0043), "flat12": ("ff4a26-160605-digital", 0.68, 0.12, 0.50, 0.0043)}
+
+
 def live_master():
     """The quads whose picture the game draws (an odometer's drums, a display): Day is the share of the screen's white it glows with by day, Night with the lamps lit."""
     m = ue.new_material("Cars", "M_CabinLive")
     node = scene.node
     panel = node(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, 0, parameter_name="Panel", texture=eal.load_asset("/Engine/EngineResources/DefaultTexture"))
-    light = ue.custom(m, "return Panel * lerp(Day, Night, On);", {"Panel": (panel, "RGB"), "Day": ue.scalar(m, "Day", 0.0, -900, 250), "Night": ue.scalar(m, "Night", 0.35, -900, 330), "On": lamps_on(m, -900, 410)},
-                      {}, description="Live")
-    day = daylight(m, (panel, "RGB"), scene.node(m, unreal.MaterialExpressionConstant, -900, 600, r=0.8), -900, 500)
-    return ue.finish(m, usages=("nanite",), base=(panel, "RGB"), roughness=0.32, specular=0.4, emissive=both(m, shining(m, light, -150, 300), day, 50, 300))
+    light = ue.custom(m, LIVE_HLSL, {"Panel": (panel, "RGB"), "Day": ue.scalar(m, "Day", 0.0, -900, 250), "Night": ue.scalar(m, "Night", 0.35, -900, 330), "On": lamps_on(m, -900, 410), "Plate": ue.scalar(m, "Plate", 0.0, -900, 490),
+                                     "Shine": ue.scalar(m, "Shine", 0.4, -900, 570)}, {"Specular": 1}, description="Live")
+    shade = ue.scalar(m, "Shade", 0.8, -900, 650)
+    day = daylight(m, (panel, "RGB"), shade, -900, 750)
+    return ue.finish(m, usages=("nanite",), base=(panel, "RGB"), roughness=ue.scalar(m, "Rough", 0.32, -400, 200), occlusion=shade, specular=(light, "Specular"), emissive=both(m, shining(m, light, -150, 300), day, 50, 300))
 
 
 def cabin_master(name="M_Cabin", bones=False):
@@ -233,7 +246,11 @@ def gauges(key, package, car, path, live):
         if holder is None:
             log(f"cars: {key} has no node Live_{name}")
             continue
-        look = ue.instance(package, f"MI_Live_{name}", live, scalars={"Day": 0.0 if name in ("odo", "trip") or colour == "dark" else 0.30, "Night": 0.35})
+        scalars = {"Day": 0.0 if name in ("odo", "trip") or colour == "dark" else 0.30, "Night": 0.35}
+        if name == "clock" and key in CLOCKS:
+            colour, shade, rough, lit, plate = CLOCKS[key]
+            scalars = {"Day": 0.0, "Night": lit, "Plate": plate, "Rough": rough, "Shade": shade, "Shine": 0.5 * (0.35 + 0.65 * shade)}
+        look = ue.instance(package, f"MI_Live_{name}", live, scalars=scalars)
         for actor in [holder] + list(scene.descendants(holder)):
             for component in actor.get_components_by_class(unreal.StaticMeshComponent):
                 component.set_material(0, look)
@@ -416,16 +433,27 @@ def settle_spares(package, master):
     return spares
 
 
+def under_the_rim(glass, by=0.08):
+    """The inner mirror's glass is cut to its housing's opening to a hair, and the housing's positions, rounded and simplified for Nanite, left a seam round it: a row of white dashes against a bright sky.
+    `by` cm larger all round it ends under the rim, which stands proud of it."""
+    for component in glass.get_components_by_class(unreal.StaticMeshComponent):
+        box = component.get_editor_property("static_mesh").get_bounding_box()
+        size = [getattr(box.max, axis) - getattr(box.min, axis) for axis in "xyz"]
+        glass.set_actor_relative_scale3d(unreal.Vector(*(1 + 2 * by / length if length > 1 else 1 for length in size)))
+
+
 def mirrors():
     """Over the road in every mirror lies what it sees of its own car (car_mirror_own.py's pictures, M_MirrorView). A glass tells the material which car it is on by its own numbers: 1 the row in
     the pictures, 2 to 4 the paint on the car's side, 5 how far an outer mirror is turned out; number 0, which of the three mirrors it is, comes from the game (AGlpGame::FitOutCockpit)."""
     record, pictures = os.path.join(CABIN, "mirrors.json"), [os.path.join(CABIN, "Textures", f"mirror_{name}.png") for name in ("own", "flank")]
     if not all(os.path.exists(path) for path in (record, *pictures)):
         return
-    recipe = "|".join([*(stale.stamp(path) for path in pictures), str(zlib.crc32("".join((scene.MIRROR_HLSL, scene.MIRROR_SOFT_HLSL, scene.MIRROR_LAND_HLSL, scene.MIRROR_OWN_HLSL, scene.MIRROR_FLANK_HLSL, scene.MIRROR_GLASS_HLSL)).encode()))])
+    # Whole in the card's memory at all times ("stay"): the streamer sees a small glass and gave it a small copy, though each car reads but one row of sixteen. For the first half minute of a drive the
+    # car's own headrest stood in the inner mirror in torn steps.
+    recipe = "|".join([*(stale.stamp(path) for path in pictures), "stay", str(zlib.crc32("".join((scene.MIRROR_HLSL, scene.MIRROR_SOFT_HLSL, scene.MIRROR_LAND_HLSL, scene.MIRROR_OWN_HLSL, scene.MIRROR_FLANK_HLSL, scene.MIRROR_GLASS_HLSL)).encode()))])
     path = "/Game/GrudgeLap/Materials/M_MirrorView"
     if not eal.does_asset_exist(path) or eal.get_metadata_tag(eal.load_asset(path), "GlpMirrors") != recipe:
-        glass = scene.mirror_view_material(*(ue.texture("Cabin", f"T_mirror_{name}", file, kind) for name, file, kind in zip(("own", "flank"), pictures, ("colour", "linear"))))
+        glass = scene.mirror_view_material(*(ue.texture("Cabin", f"T_mirror_{name}", file, kind, stay=True) for name, file, kind in zip(("own", "flank"), pictures, ("colour", "linear"))))
         eal.set_metadata_tag(glass, "GlpMirrors", recipe)
         eal.save_loaded_asset(glass, False)
         log("cars: M_MirrorView made again with the cars' own pictures")
@@ -436,6 +464,8 @@ def mirrors():
         for actor in scene.descendants(car) if car else ():
             if not (actor.actor_has_tag("GLP.MirrorGlass") or actor.actor_has_tag("GLP.SideMirror")):
                 continue
+            if actor.actor_has_tag("GLP.MirrorGlass"):
+                under_the_rim(actor)
             turn = entry.get("turnR" if "WingGlassR" in actor.get_actor_label() else "turnL", 0.19)
             for component in actor.get_components_by_class(unreal.StaticMeshComponent):
                 for i, value in enumerate((entry["row"] + 1, *entry.get("paint", (0.05, 0.05, 0.05)), turn), 1):
@@ -488,6 +518,10 @@ def cars():
                     component.set_material(slot, looks[name])
                     dressed += 1
         scene.rig_car(car, tag)
+        for part in scene.descendants(car):
+            # Two men sit in the file: the player's racing driver, and the one in everyday clothes whom the traffic's copies of the car carry (civil_driver.py; GlpCarView.cpp, Clone).
+            if part.get_actor_label().startswith("Mdl_Driver"):
+                scene.tag(part, "GLP.Civilian" if part.get_actor_label().startswith("Mdl_DriverCivil") else "GLP.Racer")
         dials = gauges(key, package, car, path, live)
         held = arms(key, package, car)
         car.set_editor_property("tags", list(car.get_editor_property("tags")) + [unreal.Name("GLP.Remade"), unreal.Name(mark)])

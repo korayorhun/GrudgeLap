@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cabin_lib import *  # noqa: E402,F403
 from cabin_tuck import tuck  # noqa: E402
+from cars_join import NEARER  # noqa: E402
 
 QUICK = "quick" in sys.argv
 car = start("turbohatch")
@@ -927,6 +928,9 @@ def door(s):
     m, n = t.mean(1), np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     t = t[(np.abs(m[:, 0] - s * 0.714) < 0.055) & (np.abs(m[:, 1] - 0.2295) < 0.005) & (n[:, 1] < -0.5 * np.linalg.norm(n, axis=1))]
     log(f"{node}: {len(t)} faces of the mirror's foot in black")
+    # They go with the neck they lie on (cars_join.py, NEARER; the file's axes: x right, y up, z back).
+    share, (nearer, back) = np.clip((np.abs(t[:, :, 0]) - NEARER["turbohatch"]["start"]) / (NEARER["turbohatch"]["end"] - NEARER["turbohatch"]["start"]), 0, 1), NEARER["turbohatch"]["step"]
+    t = t + share[:, :, None] * np.array([-s * nearer, -back, 0.0])
     car.add(node, Geo(t.reshape(-1, 3) - (0, 0.0007, 0), np.arange(3 * len(t)).reshape(-1, 3), mat="C_Black").aged(0, 0), 0.024)
 
 

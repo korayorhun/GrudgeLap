@@ -142,6 +142,10 @@ float3 up = normalize(Up);
     float3 turns;
     V.Abroad(m, dx, dy, beside, years, tones, turns);
     V.Outside(m, dx, dy, beside, years, tones, turns, b, q, slope, o, h);
+    float3 eye = normalize(Position + View.PreViewTranslationHigh + View.PreViewTranslationLow - View.TranslatedWorldCameraOrigin);
+    float2 look = eye.xy / max(length(eye.xy), 0.0001);
+    float pixel = metres * 2.0 / (View.ViewSizeAndInvSize.x * View.ViewToClip[0][0]);
+    b *= V.Light(m, look, look, pixel, pixel / max(-dot(eye, up), 0.015) * View.MaterialTextureDerivativeMultiply, V.Even(0.35, 0.75, years.y) * (1.0 - 0.5 * years.x), 1.0, turns.xy - 2.0);      // the strip's light and grain where it draws no relief
     float want = V.Even(5.0, 3.0, beside + 0.45 * tones.w + 0.9 * turns.z - 0.5);      // the meadow comes in where scatter.py lets it
     float k = V.Even(-0.2, 0.2, (want - 0.5) * 1.8 + 0.5 * (h - high));
     b = pow(max(b, 0.0001), 1.0 + 0.22 * Wetness) * lerp(1.0, 0.82, Wetness);

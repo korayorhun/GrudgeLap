@@ -6,7 +6,8 @@ Usage: python -I range_mesh.py canopy        work/drawn4.npy: the land with its 
 The cells form a balanced quadtree from 128 m (nobody sees it) down to 4 m (hills and woods within 7 km, rock faces within 12), 8 m for the range's faces; a cell
 beside finer ones is drawn as a fan through their corners, so all edges are shared; each tile's border also hangs down as a skirt. The inner edge follows the
 border of the game's own ground vertex by vertex and goes on under it for one cell. Beyond the square, out to 65 km, 128 to 512 m cells of the coarse model.
-Vertex colour: R the sky's share (ambient occlusion), G how much is wood, B how much is snow.
+Vertex colour: R the sky's share (ambient occlusion), G how much is wood, B June's snow, whose edge is where it passes one half (range_photo.py learns it from photographs; without its june.npz how
+much is snow in the aerial picture), A how far the picture of the range from the valley holds there (range_photo.py): the circuit's middle sees the place, and not too much aslant.
 """
 import json
 import os
@@ -22,8 +23,9 @@ import glb
 LEVELS = (128, 64, 32, 16, 8, 4)
 INNER = 3056                                      # the land goes on under the game's ground to here
 LIMIT = 420_000                                   # triangles a tile, about
-LIFT = {"rock": 0.52, "wood": 0.95, "open": 1.5}  # how large a cell may look, in pixels of the driver's picture (0.81 mrad), by what it shows
+LIFT = {"rock": 0.52, "wood": 1.04, "open": 1.5, "flat": 6.0}  # how large a cell may look, in pixels of the driver's picture (0.81 mrad), by what it shows
 PIXEL = 0.81e-3
+BROAD = 28.0                                      # metres to each side over which a slope of the valley picture is lit as one
 
 
 def seen_cells():
@@ -93,6 +95,8 @@ def wanted_sizes():
     gx, gz = np.asarray(load("gx")), np.asarray(load("gz"))
     steep = np.hypot(gx, gz).reshape(m, 2, m, 2).mean((1, 3))
     lift = np.full((m, m), LIFT["open"], np.float32)
+    # The valley's sagebrush flats, which the open plain in front of them (TerrainField.Openness) lets be seen from its edge on: as good as level, they need no fine cells.
+    lift[(np.hypot(gx, gz).reshape(m, 2, m, 2).max((1, 3)) < 0.15) & (pooled(2) < 0.25)] = LIFT["flat"]
     lift[steep > 0.55] = LIFT["rock"]
     lift[pooled(2) > 0.4] = np.minimum(lift[pooled(2) > 0.4], LIFT["wood"])
     size = np.where(seen, np.clip(near * PIXEL * lift, 4.0, 24.0), np.where(bare, 32.0, 1e3))
@@ -241,6 +245,64 @@ def inner_strip():
     return table
 
 
+class Valley:
+    """What the circuit's middle sees of the drawn land, and its slopes in broad.
+
+    The photographs in the valley picture bring the shades of every ledge and crack with them. A slope that has them takes its light from its broad form alone, or each ledge would be lit twice and
+    in two ways: the rock looked kneaded.
+    """
+
+    def __init__(self, field):
+        self.eye = VALLEY["eye"]
+        self.a0, self.a1 = np.radians(VALLEY["azimuth"])
+        self.h0, self.h1 = np.radians(VALLEY["holds"])
+        self.first, self.step = float(INNER), 8.0
+        # By azimuth and distance the steepest sight so far: what lies lower is hidden.
+        azimuth = self.a0 + (np.arange(6144) + 0.5) / 6144 * (self.a1 - self.a0)
+        reach = np.arange(self.first, 34700.0, self.step, np.float32)
+        self.steepest = np.empty((len(azimuth), len(reach)), np.float32)
+        for k in range(0, len(azimuth), 512):
+            a = azimuth[k:k + 512, None].astype(np.float32)
+            x, z = self.eye[0] + np.cos(a) * reach, self.eye[2] + np.sin(a) * reach
+            inside = (np.abs(x) < SIDE - 8) & (np.abs(z) < SIDE - 8)
+            y = ndimage.map_coordinates(field, [(np.clip(z, -SIDE, SIDE) + SIDE) / STEP, (np.clip(x, -SIDE, SIDE) + SIDE) / STEP], order=1, mode="nearest")
+            self.steepest[k:k + 512] = np.maximum.accumulate(np.where(inside, (y - self.eye[1]) / reach, -1.0), 1)
+        self.broad = ndimage.gaussian_filter(field[::2, ::2], BROAD / 8.0, truncate=3.0)
+
+    def slopes(self, ix, iz):
+        r, c = (iz + SIDE) / 8.0, (ix + SIDE) / 8.0
+        at = lambda a, b: ndimage.map_coordinates(self.broad, [r + a, c + b], order=1, mode="nearest").astype(np.float64)
+        return (at(0, 1) - at(0, -1)) / 16.0, (at(1, 0) - at(-1, 0)) / 16.0
+
+    def share(self, ix, iz, y, gx, gz):
+        """0 to 1. A place a few metres under the sight still counts, so that no triangle of a ridge's rim falls short of it."""
+        x, z = ix - self.eye[0], iz - self.eye[2]
+        run = np.maximum(np.hypot(x, z), 1.0)
+        a, rise = np.arctan2(z, x), (y - self.eye[1]) / run
+        n, m = self.steepest.shape
+        i, j = np.clip((a - self.a0) / (self.a1 - self.a0) * n, 0, n - 1).astype(int), ((run - 20.0 - self.first) / self.step).astype(int)
+        before = np.where(j >= 0, self.steepest[i, np.clip(j, 0, m - 1)], -1.0)
+        seen = smooth(-14.0, -5.0, (rise - before) * run)
+        # How squarely: the slope's normal against the line to the eye.
+        square = (gx * x + gz * z - (y - self.eye[1])) / np.sqrt(gx * gx + gz * gz + 1.0) / np.hypot(run, y - self.eye[1])
+        edge = np.radians(3.0)
+        return seen * smooth(0.03, 0.11, square) * smooth(0.0, edge, a - self.h0) * smooth(0.0, edge, self.h1 - a) * (run > GROUND_HALF + 200.0)
+
+
+def june(which, ix, iz, snow, kept={}):
+    """June's snow at the nodes, one half at its edge; the aerial picture's own beyond the range and where there is no june.npz (read once: kept)."""
+    path = os.path.join(WORK, "june.npz")
+    if not os.path.exists(path):
+        return snow
+    if not kept:
+        kept.update(np.load(path))
+    x0, z0 = kept[which + "_at"]
+    score = kept[which]
+    r, c = (iz - z0) / 8.0, (ix - x0) / 8.0
+    inside = (r >= 0) & (c >= 0) & (r <= score.shape[0] - 1) & (c <= score.shape[1] - 1)
+    return np.where(inside, ndimage.map_coordinates(score, [r, c], np.float32, order=1, mode="nearest") / 255.0, snow)
+
+
 def tile_mesh(x0, z0, side, picks, found, levels, half, height, attributes, material, hang):
     tri = np.concatenate([triangles_of(tuple(a[q] for a in leaf), cell, half) for leaf, cell, q in zip(found, levels, picks) if len(q)])
     width = 2 * half + 1
@@ -252,7 +314,9 @@ def tile_mesh(x0, z0, side, picks, found, levels, half, height, attributes, mate
     span = np.abs(tri[:, [1, 2, 0]] - tri).max(-1).min(1)
     local = np.full(len(unique), 1 << 20, np.int64)
     np.minimum.at(local, index.reshape(-1), np.repeat(span, 3))
-    y, normal, colour, uv = height(ix, iz, local) + attributes(ix, iz)
+    y, normal, share = height(ix, iz, local)
+    colour, uv = attributes(ix, iz)
+    colour = np.column_stack([colour, share])
     position = np.stack([ix, y, iz], 1).astype(np.float64)
     centre = np.array([x0 + side / 2, round(float(y.mean()), 1), z0 + side / 2])
     edges = np.concatenate([index[:, [0, 1]], index[:, [1, 2]], index[:, [2, 0]]])
@@ -298,12 +362,14 @@ def mesh():
     field = np.array(drawn)
     strip = inner_strip()
     bare = np.array(np.load(os.path.join(WORK, "land4.npy"), mmap_mode="r"))
+    valley = Valley(field)
+    print(f"  the sight from the valley, {time.time() - t0:.0f} s", flush=True)
     sky = np.array(load("sky"))
     kind = np.array(np.load(os.path.join(WORK, "class.npy")))
     limit = half // STEP * 2
 
     def height(ix, iz, local):
-        """Heights and normals of the nodes; under the game's ground a little lower than it."""
+        """Heights and normals of the nodes; on the border of the game's ground on its edges, whose corners are 16 m apart, and under it a little lower than it."""
         r, c = (iz + half) // STEP, (ix + half) // STEP
         y = field[r, c].astype(np.float64)
         d = np.clip(local // STEP, 1, 32)
@@ -316,9 +382,12 @@ def mesh():
         on = lambda a, b: bare[np.clip(a, 0, limit), np.clip(b, 0, limit)].astype(np.float64)
         gx += k * ((on(r, c + e) - on(r, c - e)) / (2.0 * STEP * e) - gx)
         gz += k * ((on(r + e, c) - on(r - e, c)) / (2.0 * STEP * e) - gz)
-        under = (np.abs(ix) < GROUND_HALF) & (np.abs(iz) < GROUND_HALF)
-        edge = (np.maximum(np.abs(ix), np.abs(iz)) <= GROUND_HALF)
-        gx[edge] = gz[edge] = 0.0
+        wide_x, wide_z = valley.slopes(ix, iz)
+        share = valley.share(ix, iz, y, wide_x, wide_z)
+        gx += share * (wide_x - gx)
+        gz += share * (wide_z - gz)
+        under = (np.maximum(np.abs(ix), np.abs(iz)) <= GROUND_HALF)
+        gx[under] = gz[under] = 0.0
         if under.any():
             u, v = (ix[under] + 3072) / 16.0, (iz[under] + 3072) / 16.0
             a, b = np.minimum(u.astype(int), 383), np.minimum(v.astype(int), 383)
@@ -327,7 +396,7 @@ def mesh():
             own = pick(b, a, (1 - fu) * (1 - fv)) + pick(b, a + 1, fu * (1 - fv)) + pick(b + 1, a, (1 - fu) * fv) + pick(b + 1, a + 1, fu * fv)
             y[under] = own - 0.6 * (GROUND_HALF - np.maximum(np.abs(ix[under]), np.abs(iz[under]))) / 16.0
         n = np.stack([-gx, np.ones_like(gx), -gz], 1)
-        return y, n / np.linalg.norm(n, axis=1, keepdims=True)
+        return y, n / np.linalg.norm(n, axis=1, keepdims=True), share
 
     def attributes_for(slot):
         x0, z0, wide = (NEAR[0], NEAR[2], NEAR[1] - NEAR[0]) if slot == "W_Range_Near" else (-SQUARE, -SQUARE, 2 * SQUARE)
@@ -335,7 +404,7 @@ def mesh():
         def attributes(ix, iz):
             r, c = np.clip((iz + half) // 8, 0, M - 1), np.clip((ix + half) // 8, 0, M - 1)
             k = kind[r, c] / 255.0
-            return np.stack([sky[r, c], k[:, 2], k[:, 0]], 1), np.stack([(ix - x0) / wide, (iz - z0) / wide], 1)
+            return np.stack([sky[r, c], k[:, 2], june("square", ix, iz, k[:, 0])], 1), np.stack([(ix - x0) / wide, (iz - z0) / wide], 1)
 
         return attributes
 
@@ -347,7 +416,7 @@ def mesh():
         files.add({"name": f"Range_{number:03d}", "centre": [float(v) for v in centre], "size": side, "triangles": count, "material": slot}, part)
         number += 1
     print(f"{number} tiles of the square, {time.time() - t0:.0f} s", flush=True)
-    del field, bare, sky, kind
+    del field, bare, sky, kind, valley
 
     number = horizon(files, number)
     files.close()
@@ -355,7 +424,8 @@ def mesh():
     box = {"W_Range_Near": NEAR, "W_Range_Far": (-SQUARE, SQUARE, -SQUARE, SQUARE), "W_Range_North": NORTH, "W_Range_Horizon": (-65536.0, 65536.0, -65536.0, 65536.0)}
     json.dump({"axes": "metres, the game's own: x east, y up, z south; a tile's mesh lies about its centre", "files": files.names,
                "materials": {k: {"texture": k[2:].lower() + ".png", "covers_x0_x1_z0_z1": list(v)} for k, v in box.items()},
-               "vertex_colour": "R sky share (ambient occlusion), G wood, B snow", "triangles": sum(t["triangles"] for t in tiles), "cells": {str(k): v for k, v in counts.items()}, "tiles": tiles},
+               "vertex_colour": "R sky share (ambient occlusion), G wood, B June's snow (its edge at one half), A the valley picture's share",
+               "valley": {"texture": "range_valley.png", **VALLEY}, "triangles": sum(t["triangles"] for t in tiles), "cells": {str(k): v for k, v in counts.items()}, "tiles": tiles},
               open(os.path.join(OUT, "range.json"), "w"), indent=1)
     print(f"{len(tiles)} tiles, {sum(t['triangles'] for t in tiles) / 1e6:.2f} M triangles, {time.time() - t0:.0f} s")
 
@@ -422,7 +492,7 @@ def horizon(files, number):
         edge = iz == int(SQUARE)
         y[edge] = np.asarray(inner[-1])[np.clip((ix[edge] + int(SQUARE)) // 4, 0, inner.shape[1] - 1)]
         v = np.stack([-gx, np.ones_like(gx), -gz], 1)
-        return y, v / np.linalg.norm(v, axis=1, keepdims=True)
+        return y, v / np.linalg.norm(v, axis=1, keepdims=True), np.zeros(len(ix))
 
     def attributes_of(slot):
         def attributes(ix, iz):
@@ -433,7 +503,7 @@ def horizon(files, number):
             u, v = (ix - NORTH[0]) / (NORTH[1] - NORTH[0]), (iz - NORTH[2]) / (NORTH[3] - NORTH[2])
             i, j = (np.clip((t * nsnow.shape[0]).astype(int), 0, nsnow.shape[0] - 1) for t in (v, u))
             p, q = np.clip(((iz - nz[0]) // 16).astype(int), 0, nsky.shape[0] - 1), np.clip(((ix - nx[0]) // 16).astype(int), 0, nsky.shape[1] - 1)
-            return np.stack([nsky[p, q], nwood[i, j], nsnow[i, j]], 1), np.stack([u, v], 1)
+            return np.stack([nsky[p, q], nwood[i, j], june("north", ix, iz, nsnow[i, j])], 1), np.stack([u, v], 1)
 
         return attributes
 

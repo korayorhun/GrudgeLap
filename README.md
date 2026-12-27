@@ -16,13 +16,13 @@ lap races you on every lap after. The track follows the original's plan: the sta
 fork on its crest, a speed route that sweeps round the east side and passes under the open drawbridge, a stunt route
 that jumps the speed route on that drawbridge, runs the loop and the banked 180 and crosses over itself. The scenery
 is the one you remember, and since 0.90 it stands in the real Jackson Hole: the Teton range at its true distance and
-height, from elevation models and the colours a satellite measured, photographed skies for every hour and weather, and
-a valley of a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
+height, from elevation models and photographs taken in that very valley, photographed skies for every hour and weather,
+mist along the creek at sunrise, and a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
 signs that tip over when you clip them, ranch fences, gates and letter boxes that break when you drive through them, and a level crossing where a train really does come through; by day, at
 sunrise, at dusk or at night, dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials
 through a steering wheel that turns as you steer, with the road behind you in the mirror, and in the rain the drops
 bead on the windscreen until the wipers sweep them off; or follow the car from behind, or from far back through a
-long lens, as a film would. You choose the car in the showroom, where it stands on
+long lens, as a film would; and a line of the menu shows all of it as a small dash camera sees it. You choose the car in the showroom, where it stands on
 the track and the camera goes round it, in its own colour, one of seven others or one you mix yourself, solid,
 metallic or pearl. Keyboard and gamepad, on Windows. Free, open source.
 
@@ -36,13 +36,13 @@ station'ı, 2010'ların 2.1 arkadan itişli dizel filo sedanı). Uzun *speed* ve
 loop, eğimli 180°), çukurlar, iki yönlü trafik, süreye karşı kontrol noktaları, arabayı ezip savuran
 darbeler (yalnız sert bir çarpma ya da birikenler kaza olur: kaput katlanır, ön cam ağ gibi çatlar, benzin tutuşur), her
 kazadan sonra kendi müziğiyle anlık tekrar, gizli skid pad ve *grudge match*: en iyi turunuzun hayaleti sonraki her turda sizinle yarışır. Manzara
-hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve uydunun
-ölçtüğü renklerle gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, yaprak yaprak büyütülmüş bir
-milyon bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar,
+hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve o
+vadide çekilmiş fotoğraflardan, gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, gün doğarken dere
+boyunda sis, yaprak yaprak büyütülmüş bir milyon bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar,
 içinden geçince kırılan çitler, kapılar ve posta kutuları, hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece; kuru, kapalı, ıslak ya da
 yağmurlu. Arabanın kendi kabininde oturur, çalışan göstergeleri dönen direksiyonun içinden okur, arkanızdaki yolu
 aynada görürsünüz; yağmurda damlalar ön camda birikir, silecekler süpürür; ya da arabayı arkadan, ya da uzaktan uzun
-odaklı bir film kamerasıyla izlersiniz. Arabanızı
+odaklı bir film kamerasıyla izlersiniz; menüdeki bir satır hepsini ön cama takılı küçük bir kameranın gözünden gösterir. Arabanızı
 galeride seçersiniz: araba pistte durur, kamera çevresinde döner; kendi renginde, yedi hazır renkten birinde ya da
 kendi karıştırdığınız düz, metalik ya da sedefli renkte. Windows'ta klavye ve oyun koluyla oynanır. Ücretsiz, açık
 kaynak.
@@ -55,7 +55,8 @@ kaynak.
 |---|---|
 | ![a thunderstorm at dusk](docs/images/ue-rain.jpg) | ![night](docs/images/ue-night.jpg) |
 | ![the showroom](docs/images/ue-showroom.jpg) | ![in a colour of one's own](docs/images/ue-paint.jpg) |
-| ![through a ranch fence](docs/images/ue-fence.jpg) | ![before the loop](docs/images/ue-loop.jpg) |
+| ![the road towards the Tetons](docs/images/ue-fence.jpg) | ![before the loop](docs/images/ue-loop.jpg) |
+| ![mist along the creek at sunrise](docs/images/ue-mist.jpg) | ![bison below the crest](docs/images/ue-bison.jpg) |
 | ![the title](docs/images/ue-title.jpg) | ![a crash, in the replay](docs/images/ue-crash.jpg) |
 
 The name, track and sounds are our own. The ideas come from a game we loved; nothing from it is copied. The cars are
@@ -74,7 +75,7 @@ start it (per-user install, no admin rights). The game has grown larger than one
 fetches the rest itself, `GrudgeLap-Data-x.y.z.ucas`, or takes that file from its own folder when you put it there (for
 a computer without a line). The portable game comes in two zips, `GrudgeLap-Portable-x.y.z-part1.zip` and
 `GrudgeLap-Portable-x.y.z-part2.zip`: unzip **both** into the same folder, anywhere, and run `GrudgeLap.exe`; the
-`Engine` and `GrudgeLapUE` folders must stay next to it. Either way it is some 2.5 GB to fetch and as much on disk.
+`Engine` and `GrudgeLapUE` folders must stay next to it. Either way it is some 3 GB to fetch and a little more on disk.
 Nothing else has to be installed and Windows has nothing to ask: the Visual C++ runtime the engine needs lies beside
 the game, and the game opens no network port, so the firewall stays quiet. The package is not code-signed yet, so SmartScreen may say "unrecognized app": *More info → Run
 anyway*. Scoop and winget packages wait for the 1.0 release.
@@ -125,7 +126,7 @@ again.
 | C | the camera: the driver's seat, behind the car, the film view (remembered) |
 | U | km/h / mph (remembered) |
 | Down / S (title screen) | the showroom: choose the car by sight, and its paint |
-| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, graphics (low, medium, high, ultra), resolution (a share of the screen's own, for very large screens), DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, DLSS frame generation, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
+| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, lens (natural, or as a small dash camera records it), graphics (low, medium, high, ultra), resolution (a share of the screen's own, for very large screens), DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, DLSS frame generation, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
 | F5 | new game |
 | F6 | the frame rate under the clock (remembered) |
 | F9 | attract mode (the scripted driver drives) |

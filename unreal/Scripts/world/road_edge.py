@@ -2,15 +2,17 @@
 
 Usage: python road_edge.py <Import/track.glb> <Import/World/Terrain/heights.npz> <Import/World/Road/shoulders.glb>
 
-The export's strips begin exactly where the asphalt ends, two edges laid side by side: a dark hairline ran along every road, the gap between them. Here the
-gravel reaches a hand's breadth under the asphalt, a finger lower, so that the road has a rim and nothing shows between the two. Everything else (heights,
-texture coordinates, normals, tangents, the baked shade) is the export's, so the wheels stand on what is drawn. Between two branches that part or meet the strips are
-road_fork.py's: they fill the gap and end at its middle. At a bridge's head the gravel runs on to the deck's end and down to the ground beside it (banks()).
+The export's strips begin exactly where the asphalt ends, two edges laid side by side, and the terrain comes up through them a stride and a half further out. Here the gravel is one surface
+from under the asphalt to where the grass has closed: the engine raises its stones from this mesh (road_shaders.py RELIEF_HLSL), and what the terrain draws beside it is flat. It reaches UNDERNEATH
+the asphalt as far as that is ever broken off, HOLLOW lower than the road, and comes up to the wheels' height within RISE metres; where the terrain would come up through it, it lies COVER over that
+(level()). Up to there the wheels stand on what is drawn. Between two branches that part or meet the strips are road_fork.py's: they fill the gap and end at its middle. At a bridge's head the gravel
+runs on to the deck's end and down to the ground beside it (banks()).
+
+The coordinates are the asphalt's own: u = 0.5 + x / 11, x metres right of the road's middle, so that the strip's shader can read what the road's maps say of the asphalt's rim over it; v metres along.
 
 Where the road is banked the strip stands before the driver as a slope of earth, and flat it looked like a wall of clay: there it is made again on a fine grid, with the rills the rain has
-cut, clods, and a foot that runs out over the ground (rilled()). The simulation knows the flat strip only, so the ridges rise a few centimetres over it and no more. Where the strip's
-outer edge hangs over the ground, an apron of gravel closes the gap (aprons()).
-Beside the strips: shaped.npz, the points and normals of all that is not flat, on which road_place.py and scatter.py set their stones and tufts.
+cut, clods, and a foot that runs out over the ground (rilled()). The simulation knows the flat strip only, so the ridges rise a few centimetres over it and no more.
+Beside the strips: shaped.npz, the points and normals of all that is not flat, on which road_place.py and scatter.py set their stones and tufts, and level.npz, the heights of the rest.
 """
 import json
 import os
@@ -25,6 +27,9 @@ from glb import Writer
 STRIP = 2.6                                                                    # metres from the asphalt's edge to the strip's end
 COLUMNS = np.array([-0.16, 0.0, 0.5, 1.1, 1.8, STRIP])                          # metres out from the asphalt's edge; the first lies under it
 UNDER = 0.014
+HALF, HOLLOW, RISE = 5.5, 0.016, 0.40                                           # half the asphalt's width; how deep the strip lies at its edge, and within how many metres it has come up (road_shaders.py Hollow)
+UNDERNEATH = -0.66                                                              # the broken rim's furthest reach inwards is 0.55 (road_maps.py)
+COVER = 0.012
 DECKS = {"Final": (111.0, 161.0), "Stunt": (1719.5, 1809.0)}                    # metres along each road: steel_overpass.py's SITES
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
@@ -81,6 +86,26 @@ def waves(seed, x, y):
     return (at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v
 
 
+def side_of(made, quad):
+    """1 where a quad lies right of the road, -1 left of it."""
+    p = made["position"][quad]
+    return -1.0 if np.cross(p[1, 1] - p[0, 1], p[0, -1] - p[0, 1])[1] > 0.0 else 1.0
+
+
+def hollow(d):
+    """How much lower than the wheels' plane the strip's mesh lies d metres out from the asphalt's edge."""
+    return HOLLOW * (1.0 - even(0.0, RISE, d))
+
+
+def beneath(strip, side, s, d):
+    """Points on the asphalt's own surface d metres (negative) out from its edge, at s metres along the path: rows by columns by three."""
+    row = np.interp(s, strip.along, np.arange(strip.count))
+    low = np.clip(np.floor(row).astype(int), 0, strip.count - 2)
+    f = (row - low)[:, None, None]
+    at = lambda r: np.stack([strip.across(strip.points, np.full(len(r), side * (HALF + x)), r) for x in d], 1)
+    return at(low) * (1.0 - f) + at(low + 1) * f
+
+
 def runs(made, skip=()):
     """The strip's quads in rows: for each stretch of one side without a gap the numbers of its quads, one after the other along the road; those in skip are left out."""
     p = made["position"]
@@ -113,14 +138,58 @@ def finish(p, u, v, flat=None, keep=None):
                 colour=np.ones((len(points), 4)), uv0=np.stack([u, v], -1).reshape(-1, 2))
 
 
+ROWS = 0.25                                                                     # metres between two rows of a level stretch: a multiple of what Nanite's coordinates resolve (see FINE)
+INSIDE = np.array([UNDERNEATH, -0.30])
+ACROSS = np.array([0.0, 0.2, 0.4, 0.8, 1.2, 1.6, 2.0, 2.3, STRIP])
+BEYOND = np.array([0.10, 0.24, 0.42, 0.64, 0.84, 1.0])                          # shares of the way from there to where the strip has gone under the terrain
+
+
+def level(made, q, ground, strip, seed):
+    """The quads q of a stretch that is not steep, as one surface out to 2.9 to 3.7 m from the asphalt. The terrain (one-metre triangles) rises over the export's strip from 1.6 m on, by 9 cm at its
+    end: there the gravel lies on the terrain. Where the strip hangs over the ground instead, it falls to it as loose gravel lies. At both ends the strip is the export's again, for what joins on to it."""
+    rows, along = rows_of(made, q)
+    side = side_of(made, q[0])
+    s = np.arange(np.ceil(along[0] / ROWS + 0.3), np.floor(along[-1] / ROWS - 0.3) + 1.0) * ROWS
+    s = np.concatenate([along[:1], s, along[-1:]])
+    k = np.clip(np.searchsorted(along, s, side="right") - 1, 0, len(along) - 2)
+    t = ((s - along[k]) / (along[k + 1] - along[k]))[:, None]
+    inner, outer = (rows[k, c] * (1.0 - t) + rows[k + 1, c] * t for c in (1, -1))
+    out = (outer - inner) * (1, 0, 1)
+    out /= np.linalg.norm(out, axis=1, keepdims=True)
+    q2 = lambda p: p[..., [0, 2]]
+    hangs = np.maximum(outer[:, 1] - ground.facets(q2(outer + out * 0.3)), 0.0)
+    reach = STRIP + np.maximum(0.70 + 0.28 * waves(seed, s / 2.3, 0.0 * s) + 0.14 * waves(seed + 1, s / 0.8, 0.0 * s), hangs / 0.55 + 0.35)
+    d = np.concatenate([np.tile(ACROSS, (len(s), 1)), STRIP + (reach - STRIP)[:, None] * BEYOND], 1)
+    p = inner[:, None] + (outer - inner)[:, None] * np.minimum(d / STRIP, 1.0)[..., None] + out[:, None] * np.maximum(d - STRIP, 0.0)[..., None]
+    plain = p[..., 1].copy()
+    over = np.maximum(d - STRIP, 0.0)
+    plain -= 0.62 * over ** 2 / (over + 0.12)
+    facets = ground.facets(q2(p))
+    laid = np.maximum(ground.smooth(q2(p)), facets) + COVER * even(0.7, 1.3, d)
+    soft = 0.03                                                                 # metres over which the one surface goes over into the other
+    lift = np.clip(0.5 + 0.5 * (laid - plain) / soft, 0.0, 1.0)
+    made_ = plain * (1.0 - lift) + laid * lift + soft * lift * (1.0 - lift)
+    near = even(0.6, 1.1, d)                                                    # close to the asphalt the wheels' plane counts, whatever the terrain does
+    made_ = plain * (1.0 - near) + made_ * near
+    gone = even(0.55, 1.0, (d - STRIP) / (reach - STRIP)[:, None])
+    made_ = made_ * (1.0 - gone) + (facets - 0.05) * gone
+    end = even(0.0, 1.0, np.minimum(s - s[0], s[-1] - s))[:, None]
+    p[..., 1] = (plain * (1.0 - gone) + (facets - 0.05) * gone) * (1.0 - end) + made_ * end
+    under = beneath(strip, side, s, INSIDE)
+    p = np.concatenate([under, p], 1)
+    d = np.concatenate([np.tile(INSIDE, (len(s), 1)), d], 1)
+    p[..., 1] -= hollow(d)
+    return dict(finish(p, d / STRIP, np.broadcast_to(s[:, None], d.shape)), side=side)
+
+
 STEEP = (0.14, 0.40)                                                            # the strip's own slope across from which the rain cuts it, and at which the rills are at their deepest
 # Metres along the road between two rows of the rilled strip. Nanite keeps a texture coordinate as a float of 14 bits: between 1024 and 2048 m to a sixteenth of a metre. Rows that lie on the sixteenths
 # are kept exactly; at 0.055 two rows had one coordinate and the next was a leap, and the bank was a stack of slices (0.96). Beyond 2048 m it would have to be an eighth.
 FINE = 0.0625
-OUT = np.array([-0.16, 0.0, 0.10, 0.22, 0.36, 0.52, 0.70, 0.90, 1.10, 1.32, 1.55, 1.80, 2.05, 2.32, STRIP, 2.86, 3.12, 3.38, 3.64, 3.90, 4.20])
+OUT = np.array([UNDERNEATH, -0.16, 0.0, 0.10, 0.22, 0.36, 0.52, 0.70, 0.90, 1.10, 1.32, 1.55, 1.80, 2.05, 2.32, STRIP, 2.86, 3.12, 3.38, 3.64, 3.90, 4.20])
 
 
-def rilled(made, q, ground, seed):
+def rilled(made, q, ground, strip, seed):
     """The quads q of a banked stretch again on a fine grid."""
     from road_fork import unit
     rows, along = rows_of(made, q)
@@ -132,12 +201,13 @@ def rilled(made, q, ground, seed):
     k = np.clip(np.searchsorted(along, s, side="right") - 1, 0, len(along) - 2)
     t = (s - along[k]) / (along[k + 1] - along[k])
     between = lambda a: a[k] * (1.0 - t).reshape(-1, *[1] * (a.ndim - 1)) + a[k + 1] * t.reshape(-1, *[1] * (a.ndim - 1))
-    inner, outer, rim, w = between(rows[:, 1]), between(rows[:, -1]), between(rows[:, 0]), between(steep)[:, None]
+    inner, outer, w = between(rows[:, 1]), between(rows[:, -1]), between(steep)[:, None]
+    side = side_of(made, q[0])
     # From the strip's outer edge the slope runs on over the terrain, here further, there less far, and dips under it.
     reach = STRIP + w * (1.15 + 0.45 * waves(seed, s / 2.6, s * 0.0)[:, None] + 0.20 * waves(seed + 1, s / 0.7, s * 0.0)[:, None])
     d = np.where(OUT <= STRIP, OUT, STRIP + (OUT - STRIP) / (OUT[-1] - STRIP) * (reach - STRIP))
     p = inner[:, None] + (outer - inner)[:, None] * (d / STRIP)[..., None]
-    p[:, 0] = rim
+    p[:, OUT < 0.0] = beneath(strip, side, s, OUT[OUT < 0.0])
     x, y = s[:, None] + 0.0 * d, d
     beyond = d > STRIP + 1e-9
     smooth_ground, facets = ground.smooth(p[..., [0, 2]]), ground.facets(p[..., [0, 2]])
@@ -156,42 +226,22 @@ def rilled(made, q, ground, seed):
         aside = np.abs(line) / np.maximum(np.abs(np.gradient(line, s, axis=0)), 0.45 / spacing)
         half = (0.080 + 0.105 * way) * (1.0 if number == 0 else 0.7)
         cut = np.maximum(cut, depth * (1.0 - even(0.012, half, aside)) * np.clip(0.20 + 1.15 * waves(seed + 20 + number, x / 2.6, y / 2.4), 0.0, 1.0))
-    cut *= (0.35 + 0.65 * way) * foot * even(0.08, 0.50, y)
+    # Broken off every stride or two: whole from top to bottom they all ran one way, and in a moving picture the bank was combed hide (0.97).
+    cut *= (0.35 + 0.65 * way) * foot * even(0.08, 0.50, y) * even(-0.30, 0.30, waves(seed + 30, x / 1.2, y / 0.9))
     fan = even(0.10, 0.45, y) * even(1.10, 0.55, y) if up else even(2.5, 3.1, y) * even(4.1, 3.5, y)
     # Loose earth is lumps on lumps, as broad as they are long: single clods where a patch of the slope has slipped, and swells of an arm's length.
     clods = 0.046 * np.maximum(waves(seed + 6, x / 0.24, y / 0.24) + 0.5 * waves(seed + 5, x / 0.13, y / 0.13), -0.25) * even(-0.5, 0.5, waves(seed + 9, x / 1.4, y / 1.2)) + 0.045 * waves(seed + 7, x / 0.75, y / 0.75) + 0.050 * waves(seed + 4, x / 2.1, y / 1.7)
-    raised = 0.085 * even(0.20, 1.6, y) + 0.035 * fan * even(-0.2, 0.7, waves(seed + 8, x / 0.7, y / 3.0)) + clods * even(0.12, 0.6, y) - 0.095 * cut          # deeper and narrower, their walls stood at 70 degrees, as no loose gravel does
+    raised = 0.085 * even(0.20, 1.6, y) + 0.035 * fan * even(-0.2, 0.7, waves(seed + 8, x / 0.7, y / 3.0)) + clods * even(0.12, 0.6, y) - 0.055 * cut
     p[..., 1] += w * raised
     # Above the terrain as far as the slope reaches, and at its end under it. On the flat the terrain's lip covers the strip's outer edge; it comes out from under it as the bend steepens.
     p[..., 1] += np.where(y > 0.05, np.maximum(facets + 0.010 - p[..., 1], 0.0) * even(0.1, 0.5, w), 0.0)
     end = even(reach - 0.55, reach, y) * beyond
     p[..., 1] = p[..., 1] * (1.0 - end) + end * (facets - 0.07)
-    flat = unit(np.cross(np.gradient(p[:, 1], axis=0), outer - inner))
+    flat = unit(np.cross(np.gradient(p[:, 2], axis=0), outer - inner))
     flat *= np.where(flat[:, 1:2] < 0.0, -1.0, 1.0)
     keep = 1.0 - w * even(0.02, 0.30, y)
-    return finish(p, d / STRIP, x, flat[:, None], keep)
-
-
-def aprons(made, ground, taken):
-    """Slopes of gravel under the strip's outer edge where it hangs over the ground: seen from the road's other side the strip ended there as a slab with a black gap under it.
-    taken: quads that rilled() has made."""
-    for q in runs(made, taken):
-        rows, along = rows_of(made, q)
-        edge, out = rows[:, -1], (rows[:, -1] - rows[:, 1]) * (1, 0, 1)
-        out /= np.linalg.norm(out, axis=1, keepdims=True)
-        hangs = (edge[:, 1] - ground.facets(edge[:, [0, 2]])) > 0.012
-        for part in np.split(np.flatnonzero(hangs), np.flatnonzero(np.diff(np.flatnonzero(hangs)) > 2) + 1):
-            if not len(part):
-                continue
-            part = np.arange(max(part[0] - 1, 0), min(part[-1] + 2, len(edge)))
-            if len(part) < 2:
-                continue
-            away = np.array([0.0, 0.06, 0.15, 0.30, 0.50, 0.80, 1.15, 1.6])
-            p = edge[part][:, None] + out[part][:, None] * away[None, :, None]
-            uneven = 0.035 * waves(77, p[..., 0] / 0.5, p[..., 2] / 0.5) * np.minimum(away / 0.3, 1.0)
-            p[..., 1] = np.maximum(edge[part][:, None, 1] - 0.55 * away ** 2 / (away + 0.10) + uneven, ground.facets(p[..., [0, 2]]) - 0.06)
-            print(f"  an apron from {along[part[0]]:.1f} to {along[part[-1]]:.1f} m, {(edge[part][:, 1] - ground.facets(edge[part][:, [0, 2]])).max():.2f} m high")
-            yield finish(p, 1.0 + np.broadcast_to(away, p.shape[:2]) / STRIP, np.broadcast_to(along[part][:, None], p.shape[:2]))
+    p[..., 1] -= hollow(d)
+    return dict(finish(p, d / STRIP, x, flat[:, None], keep), side=side)
 
 
 def fan(line, out, ground, along, step):
@@ -215,6 +265,7 @@ def fan(line, out, ground, along, step):
     p[0, :len(d) - 7, 1] = top[:len(d) - 7, 1]
     # Past the end the shader is told of a place further out than it is: there it draws the soil that the ground draws too (road_shaders.py Outside), and the fan has no end to be seen.
     out_of = d + 1.5 * even(0.0, 0.9, away[:, None])
+    p[..., 1] -= hollow(d)
     return finish(p, out_of / STRIP, along + step * np.broadcast_to(away[:, None], x.shape))
 
 
@@ -237,10 +288,11 @@ def banks(name, made, ground, laid):
             continue
         quad, end = divmod(i, 2)
         along = made["uv0"][quad, end, 0, 1]
+        side = side_of(made, quad)
         level = max((abs(along - s) + 0.06 for s in DECKS.get(name, ()) if 0.1 < abs(along - s) < 1.5), default=0.0)
         step = np.sign(made["uv0"][quad, end, 0, 1] - made["uv0"][quad, 1 - end, 0, 1])
         if level == 0.0 and (line[1:4, 1] - ground((line + out * 4.5)[1:4][:, [0, 2]])).mean() < 0.45:
-            yield dict(fan(line, out, ground, along, step), shaped="fan")
+            yield dict(fan(line, out, ground, along, step), shaped="fan", side=side)
             print(f"  a fan at ({line[2, 0]:.1f}, {line[2, 2]:.1f}), {(line[:, 1] - ground(past[:, [0, 2]])).max():.2f} m high")
             continue
         away = np.array([0.0, 0.06, 0.16, 0.32, 0.55, 0.85, 1.2, 1.6, 2.1])         # metres past the end, or past the level piece
@@ -257,10 +309,11 @@ def banks(name, made, ground, laid):
         normal *= np.where(normal[:, 1:2] < 0, -1.0, 1.0)
         u = np.broadcast_to(made["uv0"][quad, end, :, 0], x.shape)
         v = made["uv0"][quad, end, :, 1][None] + step * np.where(away > 0, away + level, 0.0)[:, None]
+        p[..., 1] -= hollow(COLUMNS)
         points = p.reshape(-1, 3)
         ahead = np.broadcast_to(out * step, points.shape)
         yield dict(position=points, index=grid(len(away), len(COLUMNS), points), material="W_Road_Shoulder", normal=normal, tangent=tangents(normal, ahead),
-                   colour=np.ones((len(points), 4)), uv0=np.stack([u, v], -1).reshape(-1, 2), shaped="bank")
+                   colour=np.ones((len(points), 4)), uv0=np.stack([u, v], -1).reshape(-1, 2), shaped="bank", side=side)
         print(f"  a bank at ({line[2, 0]:.1f}, {line[2, 2]:.1f}), {(line[:, 1] - ground(past[:, [0, 2]])).max():.2f} m high, {level:.2f} m level before it")
 
 
@@ -270,7 +323,7 @@ def main():
     track, earth = Track(source, terrain), Ground(terrain)
     doc, accessor = track.doc, track.accessor
     parents = {c: i for i, n in enumerate(doc["nodes"]) for c in n.get("children", ())}
-    writer, strips = Writer(), []
+    writer, strips, grids = Writer(), [], []
     for number, node in enumerate(doc["nodes"]):
         if not node.get("name", "").startswith("Shoulder-"):
             continue
@@ -306,10 +359,20 @@ def main():
                     here = np.nonzero(j.within(side, made["uv0"][:, :, 0, 1].mean(1), j.verge[side]))[0]
                     x, _ = strip.place(made["position"][here].mean((1, 2))[:, [0, 2]], j.search(side))
                     keep[here[x * -side > 0.0]] = False
-                    for p in filter(None, (j.gravel(side), j.missing(side))):
-                        ahead = np.repeat(np.stack([strip.ahead[p["rows"], 0], np.zeros(len(p["rows"])), strip.ahead[p["rows"], 1]], 1), len(COLUMNS), 0)
-                        parts.append(dict(position=p["points"], index=grid(len(p["rows"]), len(COLUMNS), p["points"]), material="W_Road_Shoulder", normal=p["normal"],
-                                          tangent=tangents(p["normal"], ahead), colour=np.ones((len(p["points"]), 4)), uv0=np.stack([p["u"], p["along"]], 1)))
+                    for p, way in ((j.gravel(side), -side), (j.missing(side), 1.0)):
+                        if p is None:
+                            continue
+                        n, columns = len(p["rows"]), len(COLUMNS) + 1
+                        ahead = np.repeat(np.stack([strip.ahead[p["rows"], 0], np.zeros(n), strip.ahead[p["rows"], 1]], 1), columns, 0)
+                        points, normal, u, along = (p[k].reshape(n, len(COLUMNS), -1) for k in ("points", "normal", "u", "along"))
+                        # One column more, further in under the asphalt: on along its slope, which the first two columns have (the first lies UNDER lower).
+                        first = points[:, 1] + (points[:, 0] + (0.0, UNDER, 0.0) - points[:, 1]) * (UNDERNEATH / COLUMNS[0]) - (0.0, UNDER, 0.0)
+                        points, normal, along = np.concatenate([first[:, None], points], 1), np.concatenate([normal[:, :1], normal], 1), np.concatenate([along[:, :1], along], 1)
+                        u = np.concatenate([np.full((n, 1, 1), UNDERNEATH / STRIP), u], 1)
+                        points[..., 1] += UNDER * (u[..., 0] < 0.0) - hollow(u[..., 0] * STRIP)
+                        points, normal = points.reshape(-1, 3), normal.reshape(-1, 3)
+                        parts.append(dict(position=points, index=grid(n, columns, points), material="W_Road_Shoulder", normal=normal, tangent=tangents(normal, ahead),
+                                          colour=np.ones((len(points), 4)), uv0=np.stack([u.reshape(-1), along.reshape(-1)], 1), side=way))
                 made = {key: v[keep] for key, v in made.items()}
                 quads = int(keep.sum())
             made["position"][:, :, 0, 1] -= UNDER
@@ -325,31 +388,29 @@ def main():
                 steep = np.abs(across[:, 1]) / np.linalg.norm(across[:, [0, 2]], axis=1) > STEEP[0]
                 steep = np.flatnonzero(steep[1:] | steep[:-1])
                 for part in np.split(steep, np.flatnonzero(np.diff(steep) > 1) + 1) if len(steep) else ():
-                    parts.append(dict(rilled(made, q[part], earth, 1000 + int(along[part[0]])), shaped="slope"))
+                    parts.append(dict(rilled(made, q[part], earth, track.strips[name], 1000 + int(along[part[0]])), shaped="slope"))
                     taken.append(q[part])
                     print(f"  rills from {along[part[0]]:.0f} to {along[part[-1] + 1]:.0f} m on the {'outer' if across[part, 1].mean() > 0 else 'inner'} side")
-            taken = np.concatenate(taken)
-            flat = np.setdiff1d(np.arange(quads), taken)
-            n = len(COLUMNS)
-            c = np.arange(n - 1)
-            cells = np.concatenate([np.stack([c, c + n, c + n + 1], 1), np.stack([c, c + n + 1, c + 1], 1)])
-            faces = (cells[None] + (np.arange(len(flat)) * 2 * n)[:, None, None]).reshape(-1, 3)
-            p = made["position"][flat].reshape(-1, 3)
-            turn = np.cross(p[faces[:, 1]] - p[faces[:, 0]], p[faces[:, 2]] - p[faces[:, 0]])[:, 1] < 0
-            faces[turn] = faces[turn][:, ::-1]
-            parts.append(dict(position=p, index=faces, material="W_Road_Shoulder", **{k: v[flat].reshape(-1, v.shape[-1]) for k, v in made.items() if k != "position"}))
-            strips.append((node["name"], parts, made, taken))
-    laid = np.concatenate([q["position"] for parts in {id(p): p for _, p, _, _ in strips}.values() for q in parts])
-    for name, parts, made, taken in strips:
+            for number, q in enumerate(runs(made, np.concatenate(taken))):
+                parts.append(level(made, q, earth, track.strips[name], 5000 + 7 * number))
+                grids.append((name, parts[-1]))
+            strips.append((node["name"], parts, made))
+    laid = np.concatenate([q["position"] for parts in {id(p): p for _, p, _ in strips}.values() for q in parts])
+    for name, parts, made in strips:
         parts.extend(list(banks(name[9:], made, track.junctions[0].ground, laid)))
-        parts.extend(dict(q, shaped="apron") for q in aprons(made, earth, taken))
     # What is not flat, for the makers that set things on it: points, normals, metres along the road and out from the asphalt, and which kind of piece each point belongs to.
-    kinds = ("slope", "apron", "fan", "bank")
-    shaped = [(kinds.index(q["shaped"]), q) for _, parts, _, _ in strips for q in parts if "shaped" in q]
+    kinds = ("slope", "apron", "fan", "bank")                                   # of aprons there are none since 0.98: level() closes those gaps
+    shaped = [(kinds.index(q["shaped"]), q) for _, parts, _ in strips for q in parts if "shaped" in q]
     np.savez_compressed(os.path.join(os.path.dirname(os.path.abspath(out)), "shaped.npz"), kinds=kinds, kind=np.concatenate([np.full(len(q["position"]), k, np.uint8) for k, q in shaped]),
                         part=np.concatenate([np.full(len(q["position"]), i, np.uint16) for i, (_, q) in enumerate(shaped)]),
                         **{key: np.concatenate([q[name] for _, q in shaped]).astype(np.float32) for key, name in (("points", "position"), ("normals", "normal"), ("place", "uv0"))})
-    for name, parts in {name: parts for name, parts, _, _ in strips}.items():
+    # And the level stretches, for the same makers: per point its path and side, metres along and out, and its height.
+    np.savez_compressed(os.path.join(os.path.dirname(os.path.abspath(out)), "level.npz"), columns=len(INSIDE) + len(ACROSS) + len(BEYOND), names=[n for n, _ in grids], sides=[g["side"] for _, g in grids],
+                        ends=np.cumsum([len(g["position"]) for _, g in grids]), place=np.concatenate([g["uv0"] for _, g in grids]).astype(np.float32) * (STRIP, 1.0),
+                        height=np.concatenate([g["position"][:, 1] for _, g in grids]).astype(np.float32))
+    for name, parts in {name: parts for name, parts, _ in strips}.items():
+        for q in parts:                                                         # metres out from the asphalt, over STRIP, up to here
+            q["uv0"] = np.stack([0.5 + q["side"] * (HALF + q["uv0"][:, 0] * STRIP) / (2.0 * HALF), q["uv0"][:, 1]], 1)
         writer.mesh(name, parts)
         print(f"{name}: {sum(len(q['index']) for q in parts)} triangles")
     writer.save(out)

@@ -1,6 +1,7 @@
 """What a damaged car is drawn with: Import/World/Crash/crash_<key>.glb from the level's own car (Import/World/Cars/car_<key>.glb, cars_prepare.py).
 
 Usage: python crash_prepare.py [<key...>]     (without keys: every car whose file is newer than its crash file; truck and bus are keys too)
+       python crash_prepare.py trees          (Import/World/Crash/crash_trees.glb: the struck pine as the replay shows it, see trees())
 
 A sound car is drawn by Nanite from the model's own triangles, some of them half a metre long. A dent needs vertices to move, so the body is cut finer here (2.5 cm where
 cars get hit, more on the roof), nothing else about it changed: the same surface, the same shading, the same material names. The game (GlpDamage) shows these meshes from the
@@ -12,6 +13,7 @@ fold of its own), "innards" (what is seen under it, crash_innards.py), "rest", "
 "lens_front" and "lens_rear" (the lamps' glass). The traffic's truck and bus (Import/World/Heavy) have only "rest" and the lenses: eleven tons take a dent from a car, no more.
 """
 import glob
+import json
 import os
 import sys
 
@@ -54,6 +56,11 @@ def read(doc, blob, name, root):
                     "colour": read_accessor(doc, blob, a["COLOR_0"]) if "COLOR_0" in a else None, "index": read_accessor(doc, blob, p["indices"]).reshape(-1, 3).astype(np.int64),
                     "material": doc["materials"][p["material"]]["name"]})
     return out
+
+
+def windows(doc, blob, root):
+    """The body's glass: one mesh in the heavy vehicles, up to four in a car (prepare_model_car.py, Merger.by_side)."""
+    return [p for name in sorted({n.get("name", "") for n in doc["nodes"]}) if name.startswith("Mdl_Glass_Body") for p in read(doc, blob, name, root)]
 
 
 def pieces(primitives, weld=2e-4):
@@ -380,7 +387,7 @@ def prepare(key):
     for k in range(len(parts)):
         add(f"part_{k}", [fine(take(p, home[piece] == k)) for p, piece in zip(body, of) if (home[piece] == k).any()])
     # The panes: a piece of glass is told by its size and place; the windscreen is ahead of the eyes.
-    glass = read(doc, blob, "Mdl_Glass_Body", root)
+    glass = windows(doc, blob, root)
     eye = (root @ worlds[names.index("Eye")])[:3, 3]
     of, count = pieces(glass)
     sheets = measure(glass, of, count)
@@ -403,7 +410,7 @@ def prepare_heavy(key):
     """No bonnet to fold, no parts to lose: the body with its big panes, and the lamps' glass at either end."""
     doc, blob = load(model(key))
     root = np.linalg.inv(world_matrices(doc)[0][[n.get("name") for n in doc["nodes"]].index("PlayerCar")])
-    body, glass = read(doc, blob, "Mdl_Body", root), read(doc, blob, "Mdl_Glass_Body", root)
+    body, glass = read(doc, blob, "Mdl_Body", root), windows(doc, blob, root)
     box = (np.min([p["position"].min(0) for p in body], 0), np.max([p["position"].max(0) for p in body], 0))
     fine = lambda p: finer(p, box, length_heavy)
     lens = [p for p in glass if p["material"] == "GLP_Lens"]
@@ -451,8 +458,205 @@ def inside(under, shell, margin=0.045):
         p[:, axis] = sign * np.maximum(v, np.minimum(skin[at[:, 0], at[:, 1]] + margin, v.max()))
 
 
+# A tree that goes into the replay: from how high up nobody sees its boughs any more (m), how much of a bough is left, and the wood's slots.
+BOUGHS, LEFT, DEAD_WOOD = 7.0, (0.15, 0.35), "W_Conifer_BarkDead"
+
+
+def prisms(lines, radii, colour, sides=3):
+    """Thin wood: every line (n, k, 3) with its radii (n, k) as a prism that ends in a point."""
+    n, k = lines.shape[:2]
+    way = np.gradient(lines, axis=1)
+    way /= np.maximum(np.linalg.norm(way, axis=2, keepdims=True), 1e-9)
+    up = np.where(np.abs(way[:, :1, 1:2]) < 0.9, (0.0, 1.0, 0.0), (1.0, 0.0, 0.0))
+    u = np.cross(up, way)
+    u /= np.maximum(np.linalg.norm(u, axis=2, keepdims=True), 1e-9)
+    v = np.cross(way, u)
+    turn = 2.0 * np.pi * np.arange(sides + 1) / sides
+    out = u[:, :, None] * np.cos(turn)[None, None, :, None] + v[:, :, None] * np.sin(turn)[None, None, :, None]
+    position = (lines[:, :, None] + out * radii[:, :, None, None]).reshape(-1, 3)
+    along = np.concatenate([np.zeros((n, 1)), np.cumsum(np.linalg.norm(np.diff(lines, axis=1), axis=2), axis=1)], 1)
+    uv = np.stack([np.broadcast_to(np.arange(sides + 1) / sides * 0.08, (n, k, sides + 1)), np.broadcast_to(along[:, :, None], (n, k, sides + 1))], -1).reshape(-1, 2)
+    i, j = np.meshgrid(np.arange(k - 1), np.arange(sides), indexing="ij")
+    a = (i * (sides + 1) + j).ravel()
+    one = np.concatenate([np.stack([a, a + 1, a + sides + 2], 1), np.stack([a, a + sides + 2, a + sides + 1], 1)])
+    index = (one[None] + (np.arange(n) * k * (sides + 1))[:, None, None]).reshape(-1, 3)
+    shade = np.repeat(colour, k * (sides + 1), axis=0)
+    return {"position": position, "normal": out.reshape(-1, 3), "uv0": uv, "uv1": np.tile([0.5, 0.0], (len(position), 1)), "colour": shade, "index": index}
+
+
+def bare(name, chance):
+    """One conifer without its live boughs. Its wood's file holds the stem and one tube a bough, every one a piece of its own; needles and twigs are the leaves' file. With the leaves away the wreck stood
+    beside a hat stand of two dozen smooth rods (0.97). What leans over a car that has run into a pine are grey dead boughs, broken off short, that fork every hand's breadth: photographs
+    (ref/conifer/inat_lodge). So each bough is cut to a sixth or a third of its length, goes grey, and carries dead twigs."""
+    doc, blob = load(os.path.join(IMPORT, "World", "Conifer", "split", f"{name}.glb"))
+    p = doc["meshes"][0]["primitives"][0]
+    a = p["attributes"]
+    wood = {key: read_accessor(doc, blob, a[semantic]).astype(np.float64) for key, semantic in (("position", "POSITION"), ("normal", "NORMAL"), ("uv0", "TEXCOORD_0"), ("uv1", "TEXCOORD_1"), ("colour", "COLOR_0"))}
+    wood["index"], wood["material"] = read_accessor(doc, blob, p["indices"]).reshape(-1, 3).astype(np.int64), doc["materials"][p["material"]]["name"]
+    (piece,), count = pieces([wood])
+    position, index = wood["position"], wood["index"]
+    corners = position[index]
+    low, high = np.full(count, np.inf), np.full(count, -np.inf)
+    np.minimum.at(low, piece, corners[..., 1].min(1))
+    np.maximum.at(high, piece, corners[..., 1].max(1))
+    top = high.max()
+    stems = high - low > 0.35 * top
+    stem = np.unique(index[stems[piece]])
+    # The stem's middle and its thickness, by height.
+    at = np.arange(-0.3, top + 0.2, 0.2)
+    slot = np.clip(np.searchsorted(at, position[stem, 1]) - 1, 0, len(at) - 1)
+    full = np.bincount(slot, minlength=len(at)) > 0
+    line = np.stack([np.interp(at, at[full], (np.bincount(slot, position[stem, c], len(at))[full] / np.bincount(slot, minlength=len(at))[full])) for c in (0, 2)], 1)
+    from_line = lambda q: np.linalg.norm(q[:, [0, 2]] - np.stack([np.interp(q[:, 1], at, line[:, c]) for c in (0, 1)], 1), axis=1)
+    thick = np.interp(at, at[full], np.bincount(slot, from_line(position[stem]), len(at))[full] / np.bincount(slot, minlength=len(at))[full])
+    out = [{**{k: v for k, v in wood.items() if k != "index"}, "index": index[stems[piece]]}]
+    grey, live = [], []
+    lines, radii = [], []
+
+    def twig(foot, way, long, wide, forks):
+        """A dead twig: bent, thinning to a point, with smaller ones on it."""
+        steps, here, going = [foot], foot, way / np.linalg.norm(way)
+        for _ in range(3):
+            going = going + chance.normal(0.0, 0.32, 3) + (0.0, -0.06, 0.0)
+            going /= np.linalg.norm(going)
+            here = here + going * long / 3.0
+            steps.append(here)
+        lines.append(np.array(steps))
+        radii.append(wide * np.array([1.0, 0.72, 0.46, 0.12]))
+        for _ in range(forks):
+            k = chance.uniform(0.6, 2.8)
+            foot2 = steps[int(k)] + (steps[int(k) + 1] - steps[int(k)]) * (k % 1.0)
+            twig(foot2, going + chance.normal(0.0, 0.8, 3), long * chance.uniform(0.25, 0.60), wide * 0.55, 0)
+
+    for bough in np.flatnonzero(~stems):
+        mine = index[piece == bough]
+        used, back = np.unique(mine, return_inverse=True)
+        q = position[used]
+        away = from_line(q)
+        foot = q[away <= np.quantile(away, 0.06)].mean(0)
+        s = np.linalg.norm(q - foot, axis=1)
+        whole = s.max()
+        if whole < 0.02:
+            continue
+        inside = np.interp(foot[1], at, thick)
+        cut = inside + np.clip(chance.uniform(*LEFT) * whole, 0.07, 0.75)
+        if cut < whole - 0.02:
+            near = lambda lo, hi: q[(s >= lo) & (s <= hi)]
+            here, there = near(cut - 0.30, cut), near(cut, cut + 0.30)
+            way = (there.mean(0) if len(there) else q[s.argmax()]) - (here.mean(0) if len(here) else foot)
+            way /= max(np.linalg.norm(way), 1e-9)
+            beyond = s > cut
+            faces = back.reshape(-1, 3)
+            keep = ~beyond[faces].all(1)
+            rim = np.unique(faces[keep][beyond[faces[keep]]])
+            jag = chance.uniform(-0.012, 0.020, len(q))
+            q[rim] -= way * (s[rim] - cut - jag[rim])[:, None]
+            # A bough thins out: where it is broken off it is as thick as it was there.
+            faces = faces[keep]
+            part = {k: wood[k][used] for k in FIELDS}
+            part["position"], part["index"] = q, faces
+            if len(rim) > 2:
+                middle = q[rim].mean(0)
+                side = np.cross(way, (0.0, 1.0, 0.0) if abs(way[1]) < 0.9 else (1.0, 0.0, 0.0))
+                side /= np.linalg.norm(side)
+                order = rim[np.argsort(np.arctan2((q[rim] - middle) @ np.cross(way, side), (q[rim] - middle) @ side))]
+                n = len(q)
+                part = {k: np.concatenate([v, v[order], v[order[:1]]]) if k in FIELDS else v for k, v in part.items()}
+                part["position"][-1] = middle - way * 0.006
+                part["normal"][n:] = way
+                ring = n + np.arange(len(order))
+                part["index"] = np.concatenate([faces, np.stack([ring, np.roll(ring, -1), np.full(len(ring), n + len(order))], 1)])
+        else:
+            way = q[s.argmax()] - foot
+            way /= max(np.linalg.norm(way), 1e-9)
+            cut, part = whole, {**{k: wood[k][used] for k in FIELDS}, "index": back.reshape(-1, 3)}
+        (grey if foot[1] < BOUGHS else live).append(part)
+        if foot[1] > BOUGHS or cut < inside + 0.03:
+            continue
+        # Dead twigs: one a hand's breadth, and what is left of the bough beyond the break.
+        middle = lambda t: q[np.abs(s - t) <= max(0.06, np.partition(np.abs(s - t), min(5, len(s) - 1))[min(5, len(s) - 1)])].mean(0)
+        for t in np.arange(inside + 0.05, cut, 0.075):
+            t = min(t + chance.uniform(-0.03, 0.03), cut)
+            aside = chance.normal(0.0, 1.0, 3)
+            aside -= way * (aside @ way)
+            twig(middle(t), way * chance.uniform(0.2, 1.0) + aside / np.linalg.norm(aside) * chance.uniform(0.6, 1.3), chance.uniform(0.10, 0.46), chance.uniform(0.0026, 0.0044), int(chance.integers(1, 4)))
+        for _ in range(int(chance.integers(1, 3))):
+            twig(middle(cut), way + chance.normal(0.0, 0.35, 3), chance.uniform(0.12, 0.50), chance.uniform(0.0035, 0.0060), int(chance.integers(2, 4)))
+    # What broke off right at the stem.
+    for _ in range(int(9 * min(top - 1.0, BOUGHS))):
+        y, turn = chance.uniform(0.35, min(top - 0.6, BOUGHS)), chance.uniform(0.0, 2.0 * np.pi)
+        out_ = np.array([np.cos(turn), chance.uniform(-0.25, 0.35), np.sin(turn)])
+        foot = np.array([np.interp(y, at, line[:, 0]), y, np.interp(y, at, line[:, 1])]) + out_ * (1, 0, 1) * np.interp(y, at, thick) * 0.85
+        twig(foot, out_, chance.uniform(0.05, 0.24), chance.uniform(0.0030, 0.0075), int(chance.integers(0, 2)))
+
+    def joined(parts, material):
+        start = np.cumsum([0] + [len(q["position"]) for q in parts])
+        return [{**{k: np.concatenate([q[k] for q in parts]) for k in FIELDS}, "index": np.concatenate([q["index"] + o for q, o in zip(parts, start)]), "material": material}] if parts else []
+
+    n = len(lines)
+    lines, radii = np.array(lines), np.array(radii)
+    # Three sides a twig, and one set of coordinates: the bark reads no more, and fourteen trees go into the package.
+    shade = np.stack([chance.random(n), np.clip(lines[:, 0, 1] / top, 0.0, 1.0), np.zeros(n), chance.uniform(0.75, 1.0, n)], 1)
+    out += joined(live, wood["material"]) + joined(grey + [prisms(lines, radii, shade)], DEAD_WOOD)
+    for part in out:
+        part.pop("uv1", None)
+    return out, n
+
+
+LIMB_CELLS, LIMB_CELL, LIMB_BAND = 24, 0.40, (0.40, 1.50)      # GlpCrash.cpp, ChooseStand
+
+
+def limbs():
+    """Where the wood of a broadleaved tree stands at a car's height, for the place of the replay's camera: a low limb or a second stem of the very tree the car has met lay across bonnet, windscreen and
+    driver (0.97). Import/World/Crash/limbs.json: by the name of the wood a square of cells round the foot in the frame the engine gives the mesh, row by row along its x, and in each as a hex digit
+    the root of the share that the wood takes of a look through it (a quarter of its surface, as of all round things, over the cell's side). Trees with nothing but a stem there are left out."""
+    told = {}
+    for path in sorted(glob.glob(os.path.join(IMPORT, "World", "Woody", "split", "woody_*_wood.glb"))):
+        name = os.path.splitext(os.path.basename(path))[0]
+        if "_sapling_" in name or "_willow_" in name:      # they go like a bush
+            continue
+        doc, blob = load(path)
+        worlds, _ = world_matrices(doc)
+        cells = np.zeros((LIMB_CELLS, LIMB_CELLS))
+        for i, node in enumerate(doc["nodes"]):
+            for primitive in doc["meshes"][node["mesh"]]["primitives"] if "mesh" in node and i in worlds else ():
+                at = read_accessor(doc, blob, primitive["attributes"]["POSITION"]).astype(float) @ worlds[i][:3, :3].T + worlds[i][:3, 3]
+                corner = at[read_accessor(doc, blob, primitive["indices"]).reshape(-1, 3).astype(int)]
+                middle, area = corner.mean(1), 0.5 * np.linalg.norm(np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1)
+                cell = np.floor(middle[:, [0, 2]] / LIMB_CELL + LIMB_CELLS / 2).astype(int)
+                here = (middle[:, 1] > LIMB_BAND[0]) & (middle[:, 1] < LIMB_BAND[1]) & ((cell >= 0) & (cell < LIMB_CELLS)).all(1)
+                np.add.at(cells, (cell[here, 0], cell[here, 1]), area[here] / 4.0 / (LIMB_CELL * (LIMB_BAND[1] - LIMB_BAND[0])))
+        digit = np.round(15.0 * np.sqrt(np.minimum(cells, 1.0))).astype(int)
+        away = np.hypot(*((np.indices(digit.shape) + 0.5 - LIMB_CELLS / 2) * LIMB_CELL))
+        if (digit[away > 0.8] > 1).any():
+            told[name] = "".join(f"{d:x}" for d in digit.ravel())
+    with open(os.path.join(IMPORT, "World", "Crash", "limbs.json"), "w", encoding="utf-8") as out:
+        json.dump(told, out, indent=1)
+    print(f"low limbs: {', '.join(told)}", flush=True)
+
+
+def trees():
+    """The conifers as the replay shows the one that was run into (GlpCrash.cpp, ClearView), one mesh for each of the level's: <its wood's name>_bare. The level dresses them in the bark that the
+    standing trees wear (crash.py, trees)."""
+    writer = glb.Writer()
+    for path in sorted(glob.glob(os.path.join(IMPORT, "World", "Conifer", "split", "conifer_*_wood.glb"))):
+        name = os.path.splitext(os.path.basename(path))[0]
+        if "_young_" in name:      # it goes like a bush
+            continue
+        made, twigs = bare(name, np.random.default_rng(sum(name.encode())))
+        writer.mesh(f"{name}_bare", made)
+        print(f"{name}_bare: {sum(len(p['index']) for p in made):,} triangles, {twigs} dead twigs", flush=True)
+    writer.save(os.path.join(IMPORT, "World", "Crash", "crash_trees.glb"))
+    limbs()
+
+
 def main():
     keys = sys.argv[1:]
+    if "trees" in keys:
+        trees()
+        keys.remove("trees")
+        if not keys:
+            return
     if not keys:
         made = lambda k: os.path.join(IMPORT, "World", "Crash", f"crash_{k}.glb")
         cars = {k: model(k) for k in sorted({os.path.basename(p)[4:-4] for p in glob.glob(os.path.join(IMPORT, "World", "Cars", "car_*.glb")) + glob.glob(os.path.join(IMPORT, "car_*.glb"))})}

@@ -1,10 +1,12 @@
-"""The cars' own small maps: python car_maps.py <out folder> writes peel.png, film.png and beads.png.
+"""The cars' own small maps: python car_maps.py <out folder> writes peel.png, film.png, beads.png and run.png.
 
 peel.png: the waves of a sprayed clear coat ("orange peel"), slopes along x and y, 20 times too steep so that eight bits hold them (an ordinary normal map's step is
 as big as the whole wave), on a tile of 300 mm. Heights by wavelength from wave-scan measurements of car bodies (Konieczny and Meyer, J. Coat. Technol. Res. 2011):
 1-3 mm 1.6, 3-10 mm 5.0, 10-30 mm 11.8 micrometres, together a slope of about half a degree.
 film.png: where dust lies on a car that was driven today: soft clouds with fine streaks along x (R) and fine specks (G), on a tile of 1.6 m.
-beads.png: rain standing in beads on a clear coat: their slopes along x and y (R, G: 0.5 is flat, 0 and 1 are slopes of 2) and where one stands (B), on a tile of 200 mm."""
+beads.png: rain standing in beads on a clear coat: their slopes along x and y (R, G: 0.5 is flat, 0 and 1 are slopes of 2) and where one stands (B), on a tile of 200 mm.
+run.png: where the water runs off, for the look from three metres and more, at which the beads are finer than a pixel (0.98): tracks a finger wide and a hand to two feet long that go down the picture,
+and patches where it stands as a film. How the surface leans there along x and y (R, G: 0.5 is flat, 0 and 1 are 0.5), and how much of the sheet still stands in beads (B), on a tile of 900 mm."""
 import os
 import sys
 
@@ -78,6 +80,51 @@ def beads():
     return slopes, stands
 
 
+RUN_MM = 900.0
+
+
+def run():
+    """A height in millimetres: patches of standing water with a steep rim, and drops on their way down, each with the track it leaves. A track is swept clean: what beads stood there went with the drop;
+    small ones gather again in its upper part."""
+    step, rng = RUN_MM / SIZE, np.random.default_rng(71)
+    fy, fx = np.fft.fftfreq(SIZE)[:, None] * SIZE, np.fft.rfftfreq(SIZE)[None, :] * SIZE   # cycles per tile
+    def layer(seed, short, long, stretch):
+        """Smooth noise of the wavelengths between two lengths (mm), drawn out down the picture."""
+        f = np.hypot(fy * stretch, fx)
+        part = np.fft.irfft2(spectrum(seed) * np.where((f > RUN_MM / long) & (f < RUN_MM / short), 1.0 / np.maximum(f, 1.0), 0.0), s=(SIZE, SIZE))
+        return part / part.std()
+    def soft(field, mm):
+        return np.fft.irfft2(np.fft.rfft2(field) * np.exp(-2.0 * (np.pi * mm / RUN_MM) ** 2 * (fx ** 2 + fy ** 2)), s=(SIZE, SIZE))
+    height, swept = np.zeros((SIZE, SIZE)), np.zeros((SIZE, SIZE))
+    # Standing water: its rim is as steep as a drop's, its middle nearly level.
+    stands = 1.0 / (1.0 + np.exp(-14.0 * (layer(72, 22, 170, 1.6) - 1.05)))
+    height += 1.1 * soft(stands, 2.2)
+    swept = np.maximum(swept, stands)
+    for _ in range(58):
+        long, wide = rng.uniform(180.0, 640.0), rng.uniform(5.0, 11.0)                       # the track's length and half its width
+        n = int(long / step)
+        # Down, with a drift now and then: a drop goes round what holds it.
+        aside = np.cumsum(np.convolve(rng.normal(0.0, 1.0, n + 36), np.ones(37) / 37.0, "valid")[:n]) * 1.15 * step
+        x0, y0 = rng.random(2) * SIZE
+        along = np.arange(n) / n
+        breadth = wide * (0.55 + 0.45 * along) * (1.0 + 0.22 * np.interp(along, np.linspace(0, 1, 14), rng.normal(0.0, 1.0, 14)))
+        reach = int(2.2 * wide / step) + 3
+        off = np.arange(-reach, reach + 1)
+        rows = (int(y0) + np.arange(n)) % SIZE
+        middle = x0 + aside / step
+        cols = (np.floor(middle)[:, None] + off[None, :]).astype(int)
+        away = np.abs((cols + 0.5 - middle[:, None]) * step) / np.maximum(breadth, 2.0)[:, None]
+        thick = 0.16 + 0.10 * along + 0.95 * np.exp(-((1.0 - along) * long / 16.0) ** 2)        # a thin film, and the drop itself at its lower end
+        profile = np.clip(1.0 - away ** 2, 0.0, 1.0) * np.minimum(1.0, (n - np.arange(n)) * step / 6.0)[:, None]
+        at = (rows[:, None], cols % SIZE)
+        height[at] = np.maximum(height[at], profile * thick[:, None])
+        swept[at] = np.maximum(swept[at], np.clip(2.6 * (1.0 - away), 0.0, 1.0) * (np.minimum(1.0, 0.25 + 1.0 * along) * np.clip(0.85 + 0.25 * np.interp(along, np.linspace(0, 1, 9), rng.normal(0.0, 1.0, 9)), 0.2, 1.0))[:, None])
+    height = soft(height, 1.6) + 0.05 * layer(74, 14, 60, 1.0)
+    slopes = [-(np.roll(height, -1, axis) - np.roll(height, 1, axis)) / (2.0 * step) for axis in (1, 0)]      # the way the surface leans: down its height
+    beaded = (1.0 - np.clip(soft(swept, 1.5), 0.0, 1.0)) * np.clip(0.80 + 0.20 * layer(75, 16, 90, 1.0), 0.25, 1.0)
+    return slopes, beaded
+
+
 def main(folder):
     os.makedirs(folder, exist_ok=True)
     x, y = peel()
@@ -91,6 +138,9 @@ def main(folder):
     slopes, stands = beads()
     Image.fromarray(np.uint8(np.round(np.dstack([np.clip(slopes[0] / 4.0 + 0.5, 0, 1), np.clip(slopes[1] / 4.0 + 0.5, 0, 1), stands]) * 255.0))).save(os.path.join(folder, "beads.png"))
     print(f"beads: on {100.0 * stands.mean():.0f} % of it, slope deviation {np.hypot(*slopes)[stands > 0].std():.2f}")
+    slopes, beaded = run()
+    Image.fromarray(np.uint8(np.round(np.dstack([np.clip(slopes[0] + 0.5, 0, 1), np.clip(slopes[1] + 0.5, 0, 1), beaded]) * 255.0))).save(os.path.join(folder, "run.png"))
+    print(f"run: beads on {100.0 * beaded.mean():.0f} % of it, slope deviation {np.hypot(*slopes).std():.3f}, over 0.1 on {100.0 * (np.hypot(*slopes) > 0.1).mean():.0f} %")
 
 
 if __name__ == "__main__":

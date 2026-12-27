@@ -137,6 +137,34 @@ def delineator(name, colour, seed, kind=0):
     blank(a, face, (0, top - 0.075, 0.006), 0, 0.05 if kind % 2 else 0.012, 0.02, None, seed=seed, thick=0.004); fix(a, [(0, top - 0.075)], 0.007, 0.006, back=0.012, length=0.05); lean(a, seed, 3.2 if kind < 3 else 7.0, 8.0); return a
 
 
+def kinked(asset, y0, degrees, way):
+    """Whatever stands above y0 bent over within a quarter of a metre, as a bumper bends a post: away from the road's side `way` (degrees round the post)."""
+    q = np.linspace(-0.6, 1.6, 441); turn = np.radians(degrees) * np.clip((q - y0) / 0.24, 0, 1) ** 2 * (3 - 2 * np.clip((q - y0) / 0.24, 0, 1)); step = q[1] - q[0]
+    high, out = np.r_[q[0], q[0] + np.cumsum(np.cos(turn[1:]) * step)], np.r_[0, np.cumsum(np.sin(turn[1:]) * step)]; c, s = math.cos(math.radians(way)), math.sin(math.radians(way)); d = np.array([c, 0, s]); e = np.array([-s, 0, c])
+    for p, *_ in asset.parts:
+        t = np.interp(p.v[:, 1], q, turn); a, b = p.v @ d, p.v @ e; na, nb, ny = p.n @ d, p.n @ e, p.n[:, 1]
+        p.v = (np.interp(p.v[:, 1], q, out) + a * np.cos(t))[:, None] * d + b[:, None] * e + (np.interp(p.v[:, 1], q, high) - a * np.sin(t))[:, None] * UP
+        p.n = (na * np.cos(t) + ny * np.sin(t))[:, None] * d + nb[:, None] * e + (ny * np.cos(t) - na * np.sin(t))[:, None] * UP
+
+
+def odd_delineator(name, colour, seed, kind):
+    """The markers that were set later or have had a car against them: bent, a wooden post of the time before, a blade of white plastic, a short rusty one with two small reflectors."""
+    a = Asset(name, seed); face = "reflector_" + colour
+    if kind == 0:
+        channel_post(a, 0, 0, -0.35, 1.27, OLD_ZINC, 0.12); blank(a, face, (0, 1.195, 0.006), 0, 0.012, 0.02, corner(1, 1, 0.5, 0.6, 0.1, 0.1), seed=seed, thick=0.004); fix(a, [(0, 1.195)], 0.007, 0.006, back=0.012, length=0.05); kinked(a, 0.34, 27.0, 205.0)
+    elif kind == 1:
+        a.add(timber(0.092, 0.092, 1.42, seed, 0.04, crook=0.002).moved((0, -0.35, 0)), "W_Steel_Wood", (0.86, 0.84, 0.80)); blank(a, face, (0, 0.985, 0.0535), 0, 0.05, 0.02, None, seed=seed, thick=0.004); fix(a, [(0, 0.985)], 0.055, 0.006, back=0.004, length=0.05)
+    elif kind == 2:
+        ys = np.linspace(-0.35, 1.22, 40); x = np.linspace(-0.047, 0.047, 7); X, Y = np.meshgrid(x, ys, indexing="ij"); parts = []
+        for s in (1, -1):
+            Z = 0.0045 * np.cos(X / 0.047 * 1.3) + 0.0022 * s + 0.035 * np.clip(Y, 0, None) ** 2; v = np.stack([X, Y, Z], -1); k = len(ys); i = (np.arange(len(x) - 1)[:, None] * k + np.arange(k - 1)).ravel(); f = np.concatenate([np.stack([i, i + k, i + k + 1], 1), np.stack([i, i + k + 1, i + 1], 1)]); parts.append(Part(v, np.broadcast_to((0, 0, 1.0 * s), v.shape), np.stack([X, Y], -1), f if s > 0 else f[:, ::-1]))
+        a.add(join(parts), "W_Steel_Paint", (0.80, 0.79, 0.73)); blank(a, face, (0, 1.10, 0.053), 0, 0.012, 0.02, None, seed=seed, thick=0.003)
+    else:
+        channel_post(a, 0, 0, -0.35, 1.03, (0.62, 0.50, 0.42), 0.42)
+        for y in (0.965, 0.855): blank(a, face, (0, y, 0.006), 0, 0.05, 0.02, None, seed=seed + int(y * 100), thick=0.004); fix(a, [(0, y)], 0.007, 0.006, back=0.012, length=0.05)
+    lean(a, seed, 2.6, 8.0); return a
+
+
 # ---- gantries ----------------------------------------------------------------------------------------------------------------------
 def gantry(name, span, post_r, panels, truss_y, truss_h, post_top, seed, lamps=(), signal=False, depth=0.86, base=0.0):
     """A galvanised box truss on two tubular posts, its feet where the old posts stood. panels: (face, x, centre y, side)."""
@@ -254,6 +282,43 @@ def barricade(name, face, seed, bags=1, lamp=False, broken=False):
     return a
 
 
+def turned(asset, axis, degrees, about=(0.0, 0.0, 0.0)):
+    """The whole asset turned about a line through `about`."""
+    x, y, z = unit(axis); c, q = math.cos(math.radians(degrees)), math.sin(math.radians(degrees)); o = np.asarray(about, float)
+    M = np.array([[c + x * x * (1 - c), x * y * (1 - c) - z * q, x * z * (1 - c) + y * q], [y * x * (1 - c) + z * q, c + y * y * (1 - c), y * z * (1 - c) - x * q], [z * x * (1 - c) - y * q, z * y * (1 - c) + x * q, c + z * z * (1 - c)]]).T
+    for p, *_ in asset.parts: p.v = (p.v - o) @ M + o; p.n = p.n @ M
+    asset.sources = [np.c_[(k[:, :3] - o) @ M + o, k[:, 3:]] for k in asset.sources]
+    return asset
+
+
+SAND = [(0.95, 0.90, 0.78), (0.80, 0.68, 0.50), (0.90, 0.90, 0.86)]
+
+
+# The last letter of a barricade's name says how many sandbags fly when a car goes through it (GlpRoadside.cpp, BreakHorse): A 1, B 2, C 0, D 1, E 2.
+def tipped(name, face, seed, bags):
+    """Blown or driven over: it lies on its two front legs and the plank's edge, the hind ones in the air; the sandbag stayed where the brace was."""
+    a = turned(barricade(name, face, seed, 0), (1, 0, 0), 89.0 + math.degrees(math.atan2(0.43 - 0.044, 1.13)), (0, 0.0, 0.43)); low = min(p.v[:, 1].min() for p, *_ in a.parts)
+    for p, *_ in a.parts: p.v[:, 1] -= low + 0.012
+    for i in range(bags): a.add(sandbag(seed + 5 + i).yaw(35 + 100 * i, (0.62 - 0.5 * i, -0.115, -0.42 - 0.3 * i)), "W_Steel_Concrete", SAND[(seed + i) % 3], 0.0, dirt=1.6)
+    return a
+
+
+def weary(name, face, seed, bags):
+    """The oldest of them: the stripes chalked away, one end gone down into the gravel."""
+    a = barricade(name, face, seed, bags); a.parts = [(p, m, t * np.array([0.60, 0.57, 0.53]) if m == "W_Steel_SignFace" else t * np.array([0.72, 0.72, 0.74]) if m == "W_Steel_Wood" else t, *r) for p, m, t, *r in a.parts]
+    turned(a, (0, 0, 1), 4.6, (0.92, 0.0, 0.0)); return turned(a, (0, 1, 0), 3.0)
+
+
+def remains(name, face, seed):
+    """What a truck left of one: half the plank, a pair of legs, and the two sandbags that held it."""
+    a = Asset(name, seed); b = barricade(name, face, seed + 1, 0, False, True)
+    for j, (p, m, *_) in enumerate(b.parts):
+        if j < 6: a.add(Part(p.v - np.array([0.15, 1.0, 0.0]), p.n, p.uv, p.f, p.e).moved((0.10, 0.030, 0.55), unit((0.94, 0.012, 0.34)), unit((0.34, 0.02, -0.94)), unit(np.cross(unit((0.94, 0.012, 0.34)), unit((0.34, 0.02, -0.94))))), m, (0.92, 0.90, 0.86) if m == "W_Steel_SignFace" else (0.9, 0.88, 0.82), keep=m == "W_Steel_SignFace", flat=True)
+    for i, (x, z, turn) in enumerate(((-0.55, 0.10, 20.0), (0.05, -0.36, -48.0))): a.add(timber(0.089, 0.038, 1.18 - 0.42 * i, seed + 20 + i, 0.05).moved((x, 0.022, z), unit((math.cos(math.radians(turn)), 0, math.sin(math.radians(turn)))), unit((-math.sin(math.radians(turn)), 0.035, math.cos(math.radians(turn)))), (0, 1, 0)), "W_Steel_Wood", TIMBER)
+    for i, (x, z, turn) in enumerate(((0.12, -0.30, 42.0), (-0.72, -0.46, 110.0))): a.add(sandbag(seed + 7 + i).yaw(turn, (x, -0.115, z)), "W_Steel_Concrete", SAND[(seed + i) % 3], 0.0, dirt=1.6)
+    return a
+
+
 # ---- what there is ---------------------------------------------------------------------------------------------------------------------
 def everything():
     g = {}
@@ -279,11 +344,18 @@ def everything():
     g["SM_Crossbuck_B"] = lambda n: crossbuck(n, "b", 131)
     for i in range(4):
         for c, l in (("w", "White"), ("a", "Amber")): g[f"SM_Delineator_{l}_{'ABCD'[i]}"] = lambda n, i=i, c=c: delineator(n, c, 140 + i, i)
+        for c, l in (("w", "White"), ("a", "Amber")): g[f"SM_Delineator_{l}_{'EFGH'[i]}"] = lambda n, i=i, c=c: odd_delineator(n, c, 146 + i, i)
     g["SM_Gantry_Start"] = lambda n: gantry(n, 16.0, 0.20, [("start", 0, 5.60, 1), ("start_b", 0, 5.60, -1)], 5.42, 0.94, 6.12, 150, lamps=[(-1.3, 4.66, 1.62), (1.3, 4.66, 1.62)])
     g["SM_Gantry_SpeedStunt"] = lambda n: gantry(n, 13.0, 0.17, [("speed", -2.95, 5.80, 1), ("stunt", 2.95, 5.80, 1)], 5.62, 0.94, 6.32, 151, lamps=[(-4.2, 4.70, 1.62), (-1.7, 4.70, 1.62), (1.7, 4.70, 1.62), (4.2, 4.70, 1.62)], signal=True)
     g["SM_Gantry_Checkpoint_A"] = lambda n: gantry(n, 14.0, 0.17, [("checkpoint", 0, 5.32, 1)], 5.22, 0.86, 5.86, 152)
     g["SM_Gantry_Checkpoint_B"] = lambda n: gantry(n, 14.0, 0.17, [("checkpoint_b", 0, 5.32, 1)], 5.22, 0.86, 5.86, 153)
     for i, (b, l, k) in enumerate(((1, False, False), (2, True, False), (0, False, True), (1, True, False), (2, False, False))): g[f"SM_Barricade_{'ABCDE'[i]}"] = lambda n, i=i, b=b, l=l, k=k: barricade(n, "stripe_" + "abcde"[i], 160 + i, b, l, k)
+    # Those that are no longer as they were set out (steel_barricades.py says which stands where).
+    g["SM_Barricade_Tipped_A"] = lambda n: tipped(n, "stripe_b", 171, 1)
+    g["SM_Barricade_Tipped_C"] = lambda n: tipped(n, "stripe_d", 172, 0)
+    g["SM_Barricade_Weary_A"] = lambda n: weary(n, "stripe_c", 173, 1)
+    g["SM_Barricade_Weary_E"] = lambda n: weary(n, "stripe_e", 174, 2)
+    g["SM_Barricade_Remains_B"] = lambda n: remains(n, "stripe_a", 175)
     return g
 
 

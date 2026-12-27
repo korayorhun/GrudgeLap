@@ -12,7 +12,9 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
 {
     /// <summary>Points worked out from the shader's own arithmetic (unreal/Scripts/world/road_water.py say).</summary>
     [Theory]
-    [InlineData(-4.51f, 2897.6f, 0.271f)]
+    [InlineData(-4.74f, 393.9f, 0.43f)]
+    [InlineData(4.96f, 530.2f, 0.718f)]
+    [InlineData(4.63f, 2042.8f, 0.458f)]
     [InlineData(0.06f, 685.0f, 0.087f)]
     [InlineData(1.35f, 1091.9f, 0.515f)]
     [InlineData(2.13f, 2458.1f, 0.105f)]
@@ -22,9 +24,9 @@ public sealed class RoadWaterTests(ITestOutputHelper output)
         Assert.Equal(depth, RoadWater.Road.At(lateral, 5.5f, distance), 0.01f);
 
     [Fact]
-    public void About_a_sixth_of_the_road_stands_under_water_and_more_of_the_wheel_tracks()
+    public void About_a_ninth_of_the_road_stands_under_water_and_more_of_the_wheel_tracks()
     {
-        Assert.InRange(Share(-5.4f, 5.4f), 0.12f, 0.24f);
+        Assert.InRange(Share(-5.4f, 5.4f), 0.08f, 0.16f);
         var tracks = (Share(1.8f, 2.1f) + Share(-2.1f, -1.8f)) / 2f;
         var between = (Share(0.6f, 0.9f) + Share(-0.9f, -0.6f)) / 2f;
         Assert.True(tracks > between * 1.4f, $"{tracks:P0} of the wheel tracks, {between:P0} between them");

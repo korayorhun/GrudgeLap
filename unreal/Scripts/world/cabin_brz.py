@@ -162,7 +162,7 @@ def radio_face():
     r = Picture(car, "radio", 0.1290, 0.0745, 2048, "#0a0d14", 0.22, 0.003)
     grey, blue, white = "#8fa3b8", "#2f6fb4", "#dfe8f0"
     r.shape(box2(0.1290, 0.0110, 0).__add__((0, 0.03175)), "#16202e")
-    r.words("FM1", -0.0555, 0.0318, 0.0042, white, "seguisb").words("11:24", 0.0545, 0.0318, 0.0042, white, "seguisb").words("RADIO", 0.0, 0.0318, 0.0040, grey, "seguisb", spacing=0.0006)
+    r.words("FM1", -0.0555, 0.0318, 0.0042, white, "seguisb").words("RADIO", 0.0, 0.0318, 0.0040, grey, "seguisb", spacing=0.0006)
     r.words("98.5", -0.0060, 0.0105, 0.0135, white, "seguisb").words("MHz", 0.0265, 0.0070, 0.0050, grey, "seguisb").words("ST", -0.0420, 0.0065, 0.0040, blue, "seguisb")
     for i in range(6):
         x = -0.0525 + i * 0.0210
@@ -227,6 +227,7 @@ def face_parts():
     h = shell_.drop([tuple(f[:3, 3] + f[:3, 0] * a + f[:3, 1] * b) for a, b in hole], f[:3, 2])
     left, right = clip2(o, (cut - 0.0003, 0), (-1, 0)), clip2(o, (cut + 0.0003, 0), (1, 0))
     car.add("Cabin_Dash", panel(shell_, left, [Hole(h, 0.008, 0.0010)], 0.0011, 0.006, 0.010, mat="C_Trim") + panel(shell_, right, (), 0.0011, 0.006, 0.010, mat="C_Trim") + made.at(shifted(f, z=0.0030)), 0.012)
+    car.live("clock", shifted(f, 0.0545, 0.0318 + 0.0035, 0.0030 - 0.0009 + 0.0003), 0.0180, 0.0060)
     # The bright line under it.
     line = [(x, 0.0500 + 0.004 * (x / 0.53) ** 2) for x in np.linspace(0.155, 0.527, 40)]
     q = bare.at(thrown(line), 0.0008)

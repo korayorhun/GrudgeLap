@@ -21,6 +21,7 @@ MATERIALS = {
     "W_Rural_Wood": dict(set="wood", tile=(1.0, 2.0)),          # split, round and sawn weathered timber, grain along v
     "W_Rural_Bark": dict(set="bark", tile=(0.6, 0.6)),
     "W_Rural_Rust": dict(set="rust", tile=(0.6, 0.6)),
+    "W_Rural_Barb": dict(set="rust", tile=(0.6, 0.6)),          # barbed wire: the same, but it ends where it is thinner than a pixel (built.py, SURFACES)
     "W_Rural_Paint": dict(set="paint", tile=(1.6, 1.6)),        # neutral painted, galvanised or plastic surface: its colour is the vertex colour
     "W_Rural_Wire": dict(set="paint", tile=(1.6, 1.6)),         # the power line's conductors: the same, kept from being drawn thinner than a pixel (shaders/wire.hlsl)
     "W_Rural_Steel": dict(set="steel", tile=(0.4, 0.4)),        # worn bright steel (metal): rail head, wheel treads

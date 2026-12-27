@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from prepare_car_model import load, world_matrices  # noqa: E402
 from prepare_model_car import read_accessor  # noqa: E402
 sys.path.insert(0, HERE)
-from cars_join import lie_in  # noqa: E402
+from cars_join import lie_in, pieces  # noqa: E402
 
 IMPORT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "Import")
 CABIN = os.path.join(IMPORT, "Cabin")
@@ -40,8 +40,10 @@ SPAN = 0.250, 0.180          # metres of outer glass a picture covers, more than
 FINE = 3                     # each pixel's samples each way
 CABIN_LIGHT = 0.3 * 1.5      # what M_MirrorView gives these pictures of the day outside: CabinFill (GlpGame.h) and half as much again
 OUTDOORS = 0.65 / CABIN_LIGHT                                 # what stands outside is lit by the whole day
-# Left out of the inner mirror: pieces of these materials that lie altogether in a box. The Delta's rear wiper, seen edge on, was a pile of slabs with daylight between them; the window's heating wires stay.
+# Left out of the inner mirror: pieces of these materials that lie altogether in a box. The Delta's rear wiper, seen edge on, was a pile of slabs with daylight between them.
 LEFT_OUT = {"five": (("detail_1", "Chrome_Detail"), (-0.50, 0.30, 1.88), (0.25, 0.43, 2.08))}
+SMALL = 0.30                 # metres: what is shorter and wears no paint (a handle, a vent, a lamp's rim) is left out of the outer mirrors, where it was a black crumb on the car's side, a few pixels large
+CLEAN = 9                    # pixels of a strip: what is narrower than half of that (a chink between two panels, the teeth where two of them run through each other) goes under in what is round it
 EVEN = ("v8",)                                                # cars whose old roof hangs in coarse pieces under the new header: its edge is drawn as one curve (even_top)
 
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
@@ -308,6 +310,13 @@ def outer(car, side):
     fit, *_ = np.linalg.lstsq(np.c_[U, np.ones(len(U))], P, rcond=None)      # the place of a texture coordinate on the glass
     middle, half = fit[2], np.ptp(U, axis=0) / 2
     drawn = ~glass & ~car.part("Mirror") & ((car.P[car.T][:, :, 2] - middle[2]) > 0.12).all(1) & (np.abs(car.P[car.T][:, :, 0]) > 0.35).all(1)
+    bare = np.flatnonzero(drawn & ~car.among("paint") & ~car.among("clear"))
+    piece = pieces(car.P[car.T[bare]])
+    low, high = np.full((piece.max() + 1, 3), 9.0), np.full((piece.max() + 1, 3), -9.0)
+    for corner in range(3):
+        np.minimum.at(low, piece, car.P[car.T[bare][:, corner]])
+        np.maximum.at(high, piece, car.P[car.T[bare][:, corner]])
+    drawn[bare[np.linalg.norm(high - low, axis=1)[piece] < SMALL]] = False
     T, pick = car.T[drawn], np.flatnonzero(drawn)
     rays = car.P - middle
     back, down = unit(np.array([0, -math.sin(0.03), math.cos(0.03)])), np.array([0, -math.cos(0.03), -math.sin(0.03)])      # the game's camera looks a touch down
@@ -347,6 +356,8 @@ def outer(car, side):
     out[seen, 1] = np.where(paint, light, light * tone)
     out[seen, 2] = np.where(paint | clear, 0.04 + 0.96 * (1 - facing) ** 5, 0.02)
     strip = shrunk(out, WIDE // 2, TALL)
+    around = np.pad(strip, ((CLEAN // 2,) * 2, (CLEAN // 2,) * 2, (0, 0)), "edge")
+    strip = np.median(np.lib.stride_tricks.sliding_window_view(around, (CLEAN, CLEAN), axis=(0, 1)).reshape(TALL, WIDE // 2, 4, -1), axis=-1)
     hue = np.median(colour[paint], axis=0) if paint.any() else np.array([0.05, 0.05, 0.05])
     return strip, turn, hue, f"{'left' if side < 0 else 'right'} turned out {turn:.3f} rad, {100 * share(turn):.0f} % of it the car's side"
 

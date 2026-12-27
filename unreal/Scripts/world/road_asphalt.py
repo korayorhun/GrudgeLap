@@ -10,7 +10,7 @@ ladder. The points stay the export's, for the wheels stand on them; only the nor
 a degree of each other (a crest, a ramp's lip and the loop keep theirs).
 
 The asphalt's points say in their colours how much of the shoulder's cinder wheels drag onto it: red at the right edge, green at the left, the same all across; an edge line's blue is its own
-side's (dragged(); road_shaders.py Dusted), its red the shade, its green the same on the right of the road and 0 on its left. For the farms' drives it reads World/Plan/drives.json beside the folder it writes into; without that file only the bends count.
+side's (dragged(); road_shaders.py Dusted), its red the shade, its green the same on the right of the road and 0 on its left. The outer cells of the asphalt are a part of their own (rimmed()). For the farms' drives it reads World/Plan/drives.json beside the folder it writes into; without that file only the bends count.
 """
 import json
 import os
@@ -25,6 +25,7 @@ from road_fork import LIFT, LINE, Track, even, grid, smooth, tangents, unit
 ALONG = 14.0                      # metres, the smoothing's standard deviation: a wave of 24 m is gone, one of 100 m stays
 CLOSE, FAR = 0.25, 0.7            # degrees between the two courses: up to the first the smoothed one counts, from the second on the export's
 ENDS = 20.0                       # metres to a strip's end, where the next one begins with the export's normals
+RIM_FROM = 4.93                   # metres from the road's middle: the asphalt is broken off nowhere further in (road_maps.py)
 CORNER, ROUND = 2.0, 2.5          # degrees from one row to the next that no bend has (the loop's two feet stand ten askew); metres over which a line is rounded there
 
 
@@ -95,6 +96,17 @@ def strip(track, name, made, told):
     index = number[had["index"][kept[had["index"]].all(1)]]
     parts.append(dict(position=points[kept], normal=normal[kept], tangent=tangent[kept], colour=np.repeat(told, s.columns, 0)[kept], uv0=had["uv0"][kept], index=index))
     return parts
+
+
+def rimmed(parts):
+    """Each part of the asphalt in two: the lanes, and the cells that reach out past RIM_FROM, which have a material slot of their own. There the engine sinks the surface where the old asphalt has
+    broken off, and the gravel strip that runs on beneath it comes to light (road_shaders.py RIM_HLSL); inside of RIM_FROM the surface does not move, so the two parts meet."""
+    for p in parts:
+        outer = (np.abs(p["uv0"][:, 0] - 0.5) * 11.0 > RIM_FROM)[p["index"]].any(1)
+        for material, mine in (("W_Road_Asphalt", ~outer), ("W_Road_Rim", outer)):
+            if mine.any():
+                used, index = np.unique(p["index"][mine], return_inverse=True)
+                yield dict({k: v[used] for k, v in p.items() if k != "index"}, index=index.reshape(-1, 3), material=material)
 
 
 def rounded(s, run, x):
@@ -199,7 +211,7 @@ def main():
         calmer[name] = made
         turned = np.degrees(np.arccos(np.clip((made * s.normal).sum(-1), -1.0, 1.0)))
         parts = strip(track, name, made, told[name])
-        writer.mesh(f"Road-{name}", [dict(p, material="W_Road_Asphalt") for p in parts])
+        writer.mesh(f"Road-{name}", list(rimmed(parts)))
         print(f"Road-{name}: {s.count} rows of {s.columns}, {sum(len(p['index']) for p in parts)} triangles; normals turned by {turned.mean():.3f} degrees on average, {turned.max():.2f} at most; "
               f"{100.0 * (share > 0.5).mean():.0f} % of the way on the calm course; cinder dragged onto {100.0 * (told[name][:, 0] > 0.3).mean():.0f} % of its right edge, {100.0 * (told[name][:, 1] > 0.3).mean():.0f} % of its left")
     lines(track, writer, told, calmer)

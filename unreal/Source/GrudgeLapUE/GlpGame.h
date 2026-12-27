@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Async/Future.h"
+#include "UObject/StrongObjectPtr.h"
 #include "GameFramework/Actor.h"
 #include "GlpCamera.h"
 #include "GlpCarView.h"
@@ -61,8 +62,7 @@ class UMaterialInstanceDynamic;
  * -GlpShowroomPaint=<paint> chooses a paint there (a preset's name or number, or "#RRGGBB:finish", which opens the
  * colour picker on it), and -GlpPaint=<paint> puts the driven car in a paint for this run without keeping it. The
  * scripted keys and the scripted mouse (-GlpMouse, with :down and :up for a drag) reach the showroom too.
- * -GlpSelfTest runs the paints', the showroom's and the windscreen's own checks (GlpPaint::SelfTest,
- * FGlpShowroom::SelfTest, GlpWindscreen::SelfTest), logs "self test: N checks, M failed" and quits with 0 when all held.
+ * -GlpSelfTest runs the paints', the showroom's and the windscreen's own checks (GlpPaint::SelfTest, FGlpShowroom::SelfTest, GlpWindscreen::SelfTest), logs "self test: N checks, M failed" and quits with 0 when all held.
  *
  * The windscreen from the seat (0.80, SyncWindscreen): -GlpWindscreen=0 leaves the glass clear, for comparisons;
  * -GlpWindscreen=<film>,<lens>,<check> tries the water film's strength (0.55) and the drops' lens (2.2), and with a
@@ -277,6 +277,8 @@ private:
 	/** The chosen car's best-lap file in Saved/GrudgeLap (0.74: one per car). */
 	FString BestLapFile() const;
 	void ShowSideMirrors(bool bInside);
+	/** The inner mirror's picture, from the seat: every frame, or every other one where the card has no time to spare (0.98). */
+	void TakeMirror(float DeltaSeconds);
 	void ApplyFrameCap();
 	/** The refresh rate the frame cap goes by: the primary screen's, or -GlpRefresh's. */
 	float ScreenRefresh() const;
@@ -423,8 +425,11 @@ private:
 	 * The seat's picture (ApplyViewLook). A cabin in the shade stands four or five stops under the sunlit road; the eye
 	 * sees both at once, a fixed exposure does not. Local exposure (the engine's local tone mapping) lifts the shade
 	 * towards the eye's picture: its contrast below middle grey scaled by CabinShadow, above it by CabinHighlight.
+	 * It lifts the land outside too, whose woods and sage must stay dark: at 0.62 with a quarter of a stop more exposure (until 0.97) the country seen through the windscreen was one pale
+	 * middle tone. So the lift is small now and the cabin's own light (CabinFill), which nothing outside gets, twice as strong: the land's darkest tenth went from 0.39 to 0.33 of white,
+	 * photographs with a road have 0.23, and a black dashboard stayed where it was, 0.07 before, 0.06 now (0.98).
 	 */
-	float CabinShadow = 0.62f;
+	float CabinShadow = 0.70f;
 	float CabinHighlight = 0.9f;
 	float CabinDetail = 1.f;
 	/**
@@ -434,22 +439,25 @@ private:
 	float LocalBlend = 0.2f;
 	/** The same for the views from outside (0.90): a camera's file of a sunlit scene keeps the shaded side of a barn readable; until then the shade was nearly black. */
 	static constexpr float OpenShadow = 0.82f;
+	float LookOpenShadow = -1.f;   // the hour's own (FGlpLook::OpenShadow)
+	float LookContrast = 1.f;
+	float LookShadowContrast = 1.f;
 	static constexpr float OpenHighlight = 0.94f;
 	static constexpr float SunriseHighlight = 0.64f;   // what stands upright has all of the low sun behind the camera, the ground a tenth of it
 	/** The night's own, gentler: a camera set for a sky this blue keeps its shades at a tenth, not at nothing, and lifted as far as the day's they turn to grey (0.91). */
 	static constexpr float NightCabinShadow = 0.78f;
 	static constexpr float NightOpenShadow = 0.88f;
-	/** Stops more exposure from the seat by day: the cabin frames the picture and the eye opens to it a little. */
-	float CabinEv = 0.25f;
+	/** Stops more exposure from the seat by day; none since 0.98 (see above). */
+	float CabinEv = 0.f;
 	/**
 	 * The daylight that reaches a cabin's surfaces through its windows, as a share of the light outside (0.90, M_Cabin): the engine's bounced light loses most
 	 * of it on the way in, and a black dashboard in the shade was a black hole. A desk by a large window gets a tenth to a fifth. Less seen from outside.
 	 */
-	float CabinFill = 0.3f;
+	float CabinFill = 0.6f;
 	static constexpr float ShutCabinFill = 0.08f;
 	/** The night's fill, times CabinFill: the dials' and the sky's light on the dashboard's edge, the pillars and the wheel, which the moonlit air alone left black. */
-	static constexpr float NightCabinFill = 5.f;
-	static constexpr float DuskCabinFill = 2.f;      // at dusk under a deck, which gives a tenth of the grey day's light (0.93)
+	static constexpr float NightCabinFill = 3.5f;
+	static constexpr float DuskCabinFill = 1.4f;     // at dusk under a deck, which gives a tenth of the grey day's light (0.93)
 	static constexpr float SunriseCabinFill = 1.3f;
 	float SkyIntensity = -1.f;                       // the level's own sky light
 	/** The film view's shutter by day, the share of a thirtieth of a second (0.91): a film's, about 1/85 s, under which the road streaks and the car stays sharp. */
@@ -485,6 +493,11 @@ private:
 	bool bGlassPicture = true;
 	/** The glass's picture for this frame (after the camera is placed). */
 	void SyncWindscreen(float DeltaSeconds);
+	/** The finished picture as a small wide-angle camera records it (0.98, the setting LENS: DASHCAM; world/lens.py): on the camera's own blendables while it is chosen. */
+	TStrongObjectPtr<UMaterialInstanceDynamic> DashLens;
+	bool bDashLensShown = false;
+	void SyncLens();
+	float LensOpened(float Fov) const;   // a view's angle as the camera must have it for the picture's middle to keep its size through the dash camera's barrel
 	FGlpScores Scores;
 	bool bScoreOffered = false;   // the credit's end has been put to the high-score table
 	// A first start (no settings yet) shows the hot hatch (0.74): its own cabin is the best of the line-up's, where the
@@ -495,6 +508,7 @@ private:
 	bool bFrameRate = false;   // the HUD's frame rate counter (0.81, the Godot version's F6); the choice is kept
 	double PictureAt = -100.0;
 	bool bHands = true;   // the driver's arms on the wheel, seen from the seat (0.92); the choice is kept, -GlpHands=0 and =1 set it for a run
+	bool bDashcam = false;   // LENS: DASHCAM (SyncLens); the choice is kept, -GlpLens=dashcam and =natural set it for a run
 	bool bAttract = false;
 	bool bTraffic = true;
 	bool bSpeedRoute = false;
@@ -505,6 +519,10 @@ private:
 	FVector GhostLast = FVector::ZeroVector;
 	bool bInsideShown = false;   // the player's car is drawn for the driver's seat (FGlpCarView::SetInside)
 	uint32 MirrorFrame = 0;
+	uint32 MirrorEvery = 2;                       // frames from one picture to the next (TakeMirror)
+	FIntPoint MirrorSize = FIntPoint::ZeroValue;   // zero: as the window needs it; -GlpMirror=<width>,<height>,<every so many frames> fixes both
+	bool bMirrorFixed = false;
+	float CardMs = 100.f;                         // the card's time for a frame, evened over a second
 
 	// The weather (ApplyWeather): the level's own values, kept for a clear day, and the rain's streaks (FallRain).
 	UPROPERTY()
@@ -551,6 +569,7 @@ private:
 	EGlpHour Hour = EGlpHour::Day;
 	TOptional<FRotator> DayRotation;   // the level's sun, Godot's SunDirection, which the day keeps bit for bit
 	TOptional<FLinearColor> SkyFactor; // the level's sky and aerial perspective luminance
+	TOptional<float> SkyAir;           // the level's scale of the aerial perspective's distances
 	float DayBloom = -1.f;
 	float DayFlare = -1.f;
 	float DayGrain = -1.f;
@@ -594,8 +613,9 @@ private:
 	TWeakObjectPtr<UStaticMeshComponent> TrainGlow;
 	struct FYardLamp
 	{
-		TWeakObjectPtr<class USpotLightComponent> Light;
+		TWeakObjectPtr<class UPointLightComponent> Light;   // a spot light is one of these too
 		TWeakObjectPtr<UStaticMeshComponent> Glow;
+		bool bIndoors = false;   // its light would come through the walls without shadows
 	};
 	TArray<FYardLamp> YardLamps;
 	UPROPERTY()
@@ -603,7 +623,7 @@ private:
 	bool bStarsShown = false;
 	TArray<int32> TrafficModels;   // each drone's catalogue car, for its lamps' era
 	bool bRetroShown = false;      // MPC_Night holds the player's lit beams
-	/** The train's headlamp and windows and the yards' lamps (BeginPlay), made once. */
+	/** The train's headlamp and windows, the yards' lamps and the buildings' own (BeginPlay), made once. */
 	void BuildNightLamps();
 	/** The session's hour on them: lit dusk to dawn, their shadows with MegaLights. */
 	void ShowNightLamps();

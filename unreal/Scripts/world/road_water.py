@@ -15,9 +15,9 @@ def even(a, b, t):
     k = np.clip((t - a) / (b - a), 0, 1); return k * k * (3 - 2 * k)
 def puddle(x, s):
     one = np.array(((0.825, -0.565), (0.565, 0.825))) / 67; two = np.array(((0.454, 0.891), (-0.891, 0.454))) / 19
-    p, q = one @ (x, s), two @ (x, s); x = abs(x)
+    p, q = one @ (x, s), two @ (x, s); torn = tap(2, x / 5.3, s / 23) - 0.5; x = abs(x)
     rut = min(np.exp(-(x - 1.95) ** 2 / 0.12) + np.exp(-(x - 3.55) ** 2 / 0.12), 1)
-    field = 0.95 * (tap(0, *p) - 0.5) + 0.75 * (tap(1, *q) - 0.5) + 0.35 * (tap(2, *q) - 0.5) + 0.15 * rut + 0.20 * even(4.3, 4.9, x) - 0.45 * even(5.05, 5.4, x)
+    field = 0.95 * (tap(0, *p) - 0.5) + 0.75 * (tap(1, *q) - 0.5) + 0.35 * (tap(2, *q) - 0.5) + 0.15 * rut + even(4.3, 4.9, x) * (0.05 + 0.65 * torn) - 0.45 * even(5.05, 5.4, x)
     return np.clip((field - 0.25) * 18, 0, 1)
 if len(sys.argv) > 3:
     rng = np.random.default_rng(5); found = []

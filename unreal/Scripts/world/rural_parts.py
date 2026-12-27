@@ -666,7 +666,7 @@ def slack(rng, strands):
             if d.min() > 0.011 and np.abs(p[:, 2]).max() < 0.60 and 0.0 < p[:, 0].min() and p[:, 0].max() < 3.0:
                 break
         laid = np.concatenate([laid, p])
-        fences.strand(m, rng, p, tone=np.array((0.62, 0.55, 0.52)) * rng.uniform(0.85, 1.1), step=0.0185)
+        fences.strand(m, rng, p, tone=np.array((0.62, 0.55, 0.52)) * rng.uniform(0.85, 1.1), step=0.0185, slot="W_Rural_Rust")      # torn wire has no line that goes on where a strand ends
     return m
 
 

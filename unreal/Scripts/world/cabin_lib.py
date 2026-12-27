@@ -2366,7 +2366,8 @@ class Cabin:
         self.scales[gauge] = [[float(v), float(d)] for v, d in scale]
 
     def live(self, name, f, w, h, colour=""):
-        """A picture the game draws: odo (7 : 1), trip (4 : 1), gear (1 : 1), speed, lcd (2 : 1); f the face frame of its middle. colour: "", amber, red, green, blue, white, dark."""
+        """A picture the game draws: odo (7 : 1), trip (4 : 1), gear (1 : 1), speed, lcd (2 : 1), clock (3 : 1); f the face frame of its middle. colour: "", amber, red, green, blue, white, dark (on a
+        reflecting display's grey-green); a clock takes those of the display it stands on (cars.py's CLOCKS)."""
         quad = Geo([(-w / 2, -h / 2, 0), (w / 2, -h / 2, 0), (w / 2, h / 2, 0), (-w / 2, h / 2, 0)], [(0, 1, 2), (0, 2, 3)], [(0, 1), (1, 1), (1, 0), (0, 0)], "C_Live").aged(0, 0)
         self._single(f"Live_{name}", f, quad, False, size=1.0)
         self.pictures[name] = colour

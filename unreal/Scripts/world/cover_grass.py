@@ -336,6 +336,10 @@ SPECIES = {
     "timothy": dict(row="brome", blade=(0.12, 0.22), width=(0.0040, 0.0060), rise=0.22, first=(0.08, 0.36), amount=(0.10, 0.75), many=(3, 6), ring=0.035, per=(3, 4), culm=0.34, height=(0.46, 0.66), head="timothy", u=0.16),
     "june": dict(row="fescue", blade=(0.09, 0.18), width=(0.0018, 0.0026), rise=0.02, first=(0.04, 0.55), amount=(0.10, 0.80), many=(10, 18), ring=0.026, per=(2, 3), culm=0.12, height=(0.28, 0.44), head="june", u=0.40),
     "redtop": dict(row="bluegrass", blade=(0.13, 0.24), width=(0.0032, 0.0050), rise=0.20, first=(0.05, 0.30), amount=(0.05, 0.75), many=(4, 7), ring=0.045, per=(3, 4), culm=0.42, height=(0.46, 0.68), head="redtop", u=0.30),
+    # The blue-green kinds with a bloom on their leaves, which stand in patches of their own beside the yellow-green ones (0.98), and the red-brown cheatgrass.
+    "bluebrome": dict(row="glaucous", blade=(0.16, 0.30), width=(0.0046, 0.0068), rise=0.27, first=(0.06, 0.32), amount=(0.10, 1.05), many=(4, 7), ring=0.060, per=(3, 5), culm=0.30, height=(0.54, 0.78), head="brome", u=0.20),
+    "bluewheat": dict(row="glaucous", blade=(0.14, 0.26), width=(0.0028, 0.0044), rise=0.26, first=(0.05, 0.36), amount=(0.05, 0.70), many=(5, 9), ring=0.050, per=(3, 4), culm=0.26, height=(0.50, 0.82), head="wheat", u=0.24),
+    "cheat": dict(row="cheat", blade=(0.07, 0.15), width=(0.0018, 0.0030), rise=0.10, first=(0.05, 0.45), amount=(0.30, 1.40), many=(6, 11), ring=0.036, per=(2, 3), culm=0.55, height=(0.26, 0.46), head="cheat", u=0.45),
 }
 
 
@@ -397,6 +401,10 @@ def heads(m, kind, stems, i, u, vigour, lee):
         long = r.uniform(0.04, 0.085, k) * vigour
         share = 1 - long / L
         cob(m, stems, i, share, "timothy_head", u, 0.0034, 40, (0.0045, 0.0014))
+    elif kind == "cheat":                                                                # russet, long-bristled, bowed right over
+        long = r.uniform(0.06, 0.11, k) * vigour
+        share = 1 - long / L
+        nodding(m, stems, i, share, "cheat_head", u, lee, 15, (0.021, 0.0032, 0.0018), thin=0.5)
     elif kind == "june":
         long = r.uniform(0.045, 0.085, k) * vigour
         share = 1 - long / L
@@ -404,8 +412,9 @@ def heads(m, kind, stems, i, u, vigour, lee):
     return share
 
 
-def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4, broken=0.045, limp=1.0):
-    """All clumps of one species: shoots, their leaves, the flowering stems and heads. clumps (n, 2), vigour (n) height factor, tone (n) shift along the palette, lean (n, 2)."""
+def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4, broken=0.045, limp=1.0, cap=(0.62, 0.74), astray=0.8, bow=1.0):
+    """All clumps of one species: shoots, their leaves, the flowering stems and heads. clumps (n, 2), vigour (n) height factor, tone (n) shift along the palette, lean (n, 2).
+    cap: metres no stem stands higher than; astray: radians the heads stray from the way the meadow leans; bow: how far they bend over."""
     r, s = m.rng, SPECIES[kind]
     n = len(clumps)
     if n == 0:
@@ -419,7 +428,7 @@ def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4,
     root = np.stack([x, y, np.zeros(k)], 1)
     out = 0.02 + 0.11 * q * r.uniform(0.3, 1.5, k)                                       # shoots lean away from the clump's middle
     push = np.stack([np.cos(a), np.sin(a)], 1) * out[:, None] + lean[c] + r.normal(0, 0.035, (k, 2))
-    size = np.clip(vigour[c] * np.exp(r.normal(0, 0.16, k)), 0.22, 1.40)
+    size = np.clip(vigour[c] * np.exp(r.normal(0, 0.16, k)), 0.22, 1.40 * cap[1] / 0.74)
     shade = s["u"] + tone[c] + r.normal(0, 0.06, k)
     limp = limp * np.exp(r.normal(0, 0.32, n))[c]                                        # one tuft stands, the next one has given way
     plane = r.uniform(0, 2 * np.pi, k)
@@ -450,15 +459,15 @@ def sward(m, clumps, kind, vigour, tone, lean, dryness=0.0, culms=1.0, ripe=0.4,
     i = np.flatnonzero(flowers)
     if len(i) == 0:
         return
-    tall = np.minimum(r.uniform(*s["height"], len(i)) * vigour[c[i]] ** 0.7, r.uniform(0.62, 0.74, len(i)))
+    tall = np.minimum(r.uniform(*s["height"], len(i)) * vigour[c[i]] ** 0.7, r.uniform(*cap, len(i)))
     age = np.clip(ripe + 0.7 * tone[c[i]] + r.normal(0, 0.18, len(i)), 0.02, 1.0)
-    nod = {"brome": (0.55, 1.45), "bluegrass": (0.05, 0.45), "fescue": (0.10, 0.60), "wheat": (0.03, 0.35), "timothy": (0.02, 0.20), "june": (0.02, 0.25), "redtop": (0.03, 0.40)}[kind]
-    wind = np.arctan2(lean[c[i], 1], lean[c[i], 0]) + r.normal(0, 0.8, len(i))           # heads nod with the lean of the meadow
-    stems = Stems(m, root[i], wind, r.uniform(0.0, 0.06, len(i)), r.uniform(*nod, len(i)), tall, power=3.4 if kind == "brome" else 2.6, lean=push[i] * 0.45 + r.normal(0, 0.03, (len(i), 2)))
+    nod = {"brome": (0.55, 1.45), "bluegrass": (0.05, 0.45), "fescue": (0.10, 0.60), "wheat": (0.03, 0.35), "timothy": (0.02, 0.20), "june": (0.02, 0.25), "redtop": (0.03, 0.40), "bluebrome": (0.60, 1.60), "bluewheat": (0.05, 0.45), "cheat": (0.90, 1.90)}[kind]
+    wind = np.arctan2(lean[c[i], 1], lean[c[i], 0]) + r.normal(0, astray, len(i))        # heads nod with the lean of the meadow
+    stems = Stems(m, root[i], wind, r.uniform(0.0, 0.06, len(i)), r.uniform(*nod, len(i)) * bow, tall, power=3.4 if kind in ("brome", "bluebrome") else 2.6, lean=push[i] * 0.45 + r.normal(0, 0.03, (len(i), 2)))
     share = heads(m, s["head"], stems, np.arange(len(i)), age, np.clip(vigour[c[i]], 0.7, 1.2), wind)
-    stems.draw(np.full(len(i), {"brome": 0.00120, "timothy": 0.0011, "wheat": 0.0010, "redtop": 0.0010}.get(kind, 0.0008)), "culm", np.clip(0.05 + 0.5 * age ** 1.5, 0, 1), u_top=np.clip(0.1 + 0.75 * age, 0, 1), segments=3)
+    stems.draw(np.full(len(i), {"brome": 0.00120, "timothy": 0.0011, "wheat": 0.0010, "redtop": 0.0010, "bluebrome": 0.00120, "bluewheat": 0.0010}.get(kind, 0.0008)), "culm", np.clip(0.05 + 0.5 * age ** 1.5, 0, 1), u_top=np.clip(0.1 + 0.75 * age, 0, 1), segments=3)
     # leaves on the stem, from its nodes, smaller upwards
-    nodes = {"brome": (0.20, 0.38, 0.56), "wheat": (0.16, 0.38), "timothy": (0.16, 0.36, 0.54), "bluegrass": (0.24, 0.45), "fescue": (0.25,), "june": (0.2,), "redtop": (0.20, 0.42)}[kind]
+    nodes = {"brome": (0.20, 0.38, 0.56), "wheat": (0.16, 0.38), "timothy": (0.16, 0.36, 0.54), "bluegrass": (0.24, 0.45), "fescue": (0.25,), "june": (0.2,), "redtop": (0.20, 0.42), "bluebrome": (0.20, 0.38, 0.56), "bluewheat": (0.16, 0.38), "cheat": (0.25, 0.5)}[kind]
     for q, at in enumerate(nodes):
         p, d = stems.at(np.arange(len(i)), np.minimum(at + r.normal(0, 0.03, len(i)), share - 0.04))
         length = r.uniform(*s["blade"], len(i)) * (1.05 - 0.17 * q) * size[i]
@@ -522,8 +531,9 @@ def small_forbs(m, centres, vigour=1.0):
                   "forb", np.clip(tone + r.normal(0, 0.06, n * e) + 0.35 * (q < 0.25), 0, 1), ([0, 0.2, 0.5, 0.8, 1], [0.3, 0.8, 1.0, 0.6, 0.0]), K=4, crease=0.1)
 
 
-def tall_patch(palette, seed, mix, straw=1.0, height=1.0, ripe=0.4, tone=0.0, clumps=385, forbs=16, wind=0.08, culms=1.0, mat=1100, gaps=0.0, bare=0.0):
-    """A nominal 2 x 2 m of mixed meadow. mix: species -> share of the clumps; gaps: how much of it stays open (roadsides)."""
+def tall_patch(palette, seed, mix, straw=1.0, height=1.0, ripe=0.4, tone=0.0, clumps=385, forbs=16, wind=0.17, culms=1.0, mat=1100, gaps=0.0, bare=0.0, uneven=1.6, limp=1.25, lodged=0.0, cap=(0.66, 0.92), pebbles=0, sticks=0, leaves=0):
+    """A nominal 2 x 2 m of mixed meadow. mix: species -> share of the clumps; gaps: how much of it stays open (roadsides). The meadow leans to the mesh's +x: scatter.py turns every patch so that this is the
+    lee side, and the whole stand is blown one way. uneven: how far the heights spread; lodged: how flat the wind and the rain have laid it (0 standing, 1 lying); pebbles, sticks, leaves: what lies between the tufts."""
     m = Mesh(palette, seed)
     r, w = m.rng, Window(2.0)
     c = spread(r, w, clumps, 0.055)
@@ -539,13 +549,20 @@ def tall_patch(palette, seed, mix, straw=1.0, height=1.0, ripe=0.4, tone=0.0, cl
     hollow = tuft + 0.35 * r.normal(0, 1, len(x)) < -1.05
     c, x, y, tuft = c[~hollow], x[~hollow], y[~hollow], tuft[~hollow]
     kind = kind[~hollow]
-    vigour = np.minimum(height * np.clip(np.exp(0.20 * tuft + 0.10 * waves(r, x, y, 1.1) + r.normal(0, 0.13, len(x))), 0.42, 1.36), 1.34)
+    # From the ankle to the hip in one stand: photographs of the valley's meadows have it, a mown lawn of one height does not (0.98).
+    vigour = np.minimum(height * np.clip(np.exp(uneven * (0.20 * tuft + 0.10 * waves(r, x, y, 1.1)) + r.normal(0, 0.10 + 0.05 * uneven, len(x))), 0.30, 1.36 + 0.20 * (uneven - 1.0)), 1.10 * cap[1] / 0.62)
     shift = tone - 0.03 + 0.075 * waves(r, x, y, 0.45) + r.normal(0, 0.060, len(x))
-    a = r.uniform(0, 2 * np.pi)
-    lean = np.stack([np.cos(a) * wind + 0.055 * waves(r, x, y, 1.3), np.sin(a) * wind + 0.055 * waves(r, x, y, 1.3)], 1)
+    a = 0.0
+    lean = np.stack([np.cos(a) * wind * np.exp(r.normal(0, 0.5, len(x))) + 0.055 * waves(r, x, y, 1.3), np.sin(a) * wind + 0.055 * waves(r, x, y, 1.3)], 1)
+    if lodged:
+        # Rain and gusts lay a stand down in one direction, swirled, some tufts still up: the stems lie at a hand's height, on each other.
+        turn = 0.55 * waves(r, x, y, 1.6) + r.normal(0, 0.16, len(x))
+        flat = lodged * np.clip(1.9 + 0.7 * waves(r, x, y, 0.9) + r.normal(0, 0.35, len(x)), 0.15, 3.4)
+        lean += np.stack([np.cos(turn), np.sin(turn)], 1) * flat[:, None]
+        c = c - np.array([0.22 * lodged, 0.0])                                           # they fall to the lee: the patch's middle stays in its place
     for i, k in enumerate(names):
         on = kind == i
-        sward(m, c[on], k, vigour[on], shift[on], lean[on], ripe=ripe, culms=culms)
+        sward(m, c[on], k, vigour[on], shift[on], lean[on], ripe=ripe, culms=culms, limp=limp, cap=cap, astray=0.45, bow=1.15, broken=0.06 + 0.10 * lodged)
     # Under the green lies what died in other years, grey to rotten brown; only a few pale leaves of the last one still stand.
     dead_leaves(m, c, int(1400 * straw), tone=0.74, long=(0.08, 0.10 + 0.16 * height), spread_=0.075)
     dead_leaves(m, c, int(620 * straw), tone=0.40, low=0.10, long=(0.16 * height, 0.36 * height), width=(0.0012, 0.0030), segments=4, spread_=0.03)
@@ -553,7 +570,21 @@ def tall_patch(palette, seed, mix, straw=1.0, height=1.0, ripe=0.4, tone=0.0, cl
     thatch(m, w, mat, a, tone=0.86 if not gaps else 0.66, bare=bare, height=0.012)
     if forbs:
         small_forbs(m, spread(r, w, forbs, 0.12))
+    strewn(m, w, pebbles, sticks, leaves)
     return m.finish(period=2.0)
+
+
+def strewn(m, window, pebbles=0, sticks=0, leaves=0, dung=0, size=(0.006, 0.045)):
+    """What lies on the soil between the tufts: pebbles, bits of dead stalks, small dry leaves, a cow's dropping. Without it tussocks stand on a smooth brown sheet (0.97)."""
+    import cover_forbs as forbs                                                           # it is built on this module
+    if pebbles:
+        forbs.stones(m, pebbles, window, size=size)
+    if sticks:
+        forbs.stalk_bits(m, sticks, window)
+    if leaves:
+        forbs.fallen(m, leaves, window, kinds=("willow", "forb"))
+    if dung:
+        forbs.droppings(m, dung, window)
 
 
 # ---------------------------------------------------------------------------------------------------------------- dry ground: bunchgrass
@@ -654,8 +685,9 @@ def wisps(m, c, radius, lean, height=(0.30, 0.50), many=(9, 20)):
     blades(m, p, r.uniform(0, 6.28, len(j)), r.uniform(0.4, 1.0, len(j)), r.uniform(0.4, 1.8, len(j)), r.uniform(0.08, 0.18, len(j)), r.uniform(0.0014, 0.0024, len(j)), "straw", np.clip(r.normal(0.32, 0.12, len(j)), 0, 0.8), segments=3, broken=0.0, brown=0.0, twist=1.2, thin=0.6, kind="straw")
 
 
-def dry_patch(palette, seed, plants=48, big=(0.024, 0.072), tone=0.16, dryness=0.30, old=0.24, long=(0.15, 0.28), mat=4200, per_stalk=3.0, height=(0.26, 0.46), ripe=0.55, head=("fescue", "wheat", "june"), forbs=10, seedlings=36, bare=0.18, leaves=1.0, plumes=4):
-    """A nominal 2 x 2 m of bunchgrass on bare ground, with the pressed straw of former years between the bunches."""
+def dry_patch(palette, seed, plants=48, big=(0.024, 0.072), tone=0.16, dryness=0.30, old=0.24, long=(0.15, 0.28), mat=4200, per_stalk=3.0, height=(0.26, 0.46), ripe=0.55, head=("fescue", "wheat", "june"), forbs=10, seedlings=36, bare=0.18, leaves=1.0, plumes=4, cheats=0, pebbles=0, sticks=0, bits=0, dung=0, wind=0.15):
+    """A nominal 2 x 2 m of bunchgrass on bare ground, with the pressed straw of former years between the bunches, pebbles, bits of stalks and a dropping on the soil. cheats: tufts of red-brown cheatgrass between.
+    It leans to the mesh's +x, as tall_patch does."""
     m = Mesh(palette, seed)
     r, w = m.rng, Window(2.0)
     c = spread(r, w, plants, 0.17)
@@ -663,9 +695,12 @@ def dry_patch(palette, seed, plants=48, big=(0.024, 0.072), tone=0.16, dryness=0
     radius = np.exp(r.uniform(np.log(big[0]), np.log(big[1]), len(c)) + 0.12 * waves(r, x, y, 1.2))
     colour = np.clip(tone + r.normal(0, 0.12, len(c)) + 0.06 * waves(r, x, y, 1.0), 0, 0.8)
     dry = np.clip(dryness * r.uniform(0.2, 1.8, len(c)), 0, 1.2)
-    a = r.uniform(0, 2 * np.pi)
-    lean = np.stack([np.cos(a) * 0.07 + 0.06 * waves(r, x, y, 1.2), np.sin(a) * 0.07 + 0.06 * waves(r, x, y, 1.2)], 1)
+    a = 0.0
+    lean = np.stack([np.cos(a) * wind * np.exp(r.normal(0, 0.45, len(c))) + 0.06 * waves(r, x, y, 1.2), np.sin(a) * wind + 0.06 * waves(r, x, y, 1.2)], 1)
     tussocks(m, c, radius, colour, dry, lean, long=long, old=old, leaves=leaves)
+    if cheats:
+        t = spread(r, w, cheats, 0.05)
+        sward(m, t, "cheat", np.clip(np.exp(r.normal(-0.1, 0.25, len(t))), 0.5, 1.3), r.normal(0.05, 0.15, len(t)), np.stack([wind + r.normal(0, 0.08, len(t)), r.normal(0, 0.08, len(t))], 1), ripe=0.55, astray=0.5)
     kinds = r.integers(0, len(head), len(c))
     for q, h in enumerate(head):
         on = kinds == q
@@ -681,6 +716,7 @@ def dry_patch(palette, seed, plants=48, big=(0.024, 0.072), tone=0.16, dryness=0
     thatch(m, w, mat, a, tone=0.68, long=(0.09, 0.34), width=(0.0012, 0.0034), bare=bare, height=0.022, around=c)
     if forbs:
         small_forbs(m, spread(r, w, forbs, 0.15), 0.75)
+    strewn(m, w, pebbles, sticks, bits, dung)
     return m.finish(period=2.0)
 
 
@@ -718,7 +754,79 @@ def mown_patch(palette, seed, shoots=4300, tone=0.30, high=(0.05, 0.14), stubs=2
 
 
 # ---------------------------------------------------------------------------------------------------------------- the same meadows for 60 to 300 m
-def far_patch(palette, seed, rows, shoots, wide, long, tone, straw, heads_, head_rows, ripe, top, height=1.0, lean=0.10, plants=None, first=(0.03, 0.42), amount=(0.10, 0.90), mat=500, head_size=(0.07, 0.13, 0.011, 0.020)):
+def barley_patch(palette, seed, culms=860, height=0.74, ripe=0.38, wind=0.22, nod=1.0, lodged=0.0, thin=0.0, ruts=(), weeds=0, rows=12):
+    """A nominal 2 x 2 m of a barley field in the milk, drilled along the mesh's y in `rows` rows: long-awned ears that hang over to the lee, side by side but never at one height or one angle, with gaps where the drill
+    skipped. The wind comes from the mesh's -x side by default (lee = +x; scatter.py turns a patch by half turns only, so that the rows meet: `wind` may be negative). ripe: 0 green, 1 straw; lodged: how flat rain has laid
+    it; thin: the share that never came up; ruts: metres across the rows where the sprayer's wheels run. Up to 0.97 the field was ankle-high green blades in rows, which read as planted rice."""
+    m = Mesh(palette, seed)
+    r, w = m.rng, Window(2.0)
+    pitch = 2.0 / rows
+    p = w.sample(r, int(culms * 1.5))
+    line = np.round(p[:, 0] / pitch - 0.5) + 0.5
+    x = line * pitch + r.normal(0, 0.020, len(p)) + 0.010 * np.sin(p[:, 1] * 3.1 + line * 2.0)
+    y = p[:, 1]
+    # Along a row the seed lay unevenly: tufts of tillers, and gaps of a hand to half a metre.
+    row_noise = np.sin(y * 7.3 + line * 41.7) + 0.8 * np.sin(y * 3.1 + line * 17.3) + 0.6 * np.sin(y * 13.7 + line * 7.9)
+    keep = r.random(len(p)) < np.clip(0.74 + 0.20 * row_noise, 0.03, 1.0)
+    poor = waves(r, x, y, 0.9)
+    if thin:
+        keep &= poor + 0.5 * r.normal(0, 1, len(p)) > 1.6 * (thin - 0.5) - 0.2
+    for a in ruts:
+        keep &= np.abs(x - a) > 0.17 + 0.05 * r.normal(0, 1, len(p))
+    x, y, poor = x[keep][:culms], y[keep][:culms], poor[keep][:culms]
+    n = len(x)
+    c = np.stack([x, y], 1)
+    tall = height * np.clip(1.0 + 0.10 * waves(r, x, y, 1.3) + 0.05 * poor + r.normal(0, 0.075, n), 0.45, 1.25)
+    turn = r.normal(0, 0.55, n) + (0.0 if wind >= 0 else np.pi)
+    lean = np.stack([wind * np.exp(r.normal(0, 0.45, n)) + 0.05 * waves(r, x, y, 1.1), 0.06 * waves(r, x, y, 1.0) + 0.05 * r.normal(0, 1, n)], 1)
+    if lodged:
+        way = 0.5 * waves(r, x, y, 1.7) + r.normal(0, 0.15, n)
+        flat = lodged * np.clip(1.9 + 0.8 * waves(r, x, y, 0.8) + r.normal(0, 0.3, n), 0.1, 3.4)
+        lean += np.stack([np.cos(way), np.sin(way)], 1) * (flat * (1 if wind >= 0 else -1))[:, None]
+        c = c - np.array([0.24 * lodged * (1 if wind >= 0 else -1), 0.0])
+    tone = np.clip(ripe + 0.16 * waves(r, x, y, 0.7) + r.normal(0, 0.11, n), 0, 1)
+    root = np.stack([c[:, 0], c[:, 1], np.full(n, 0.002)], 1)
+    st = Stems(m, root, turn, np.abs(r.normal(0.05, 0.05, n)), nod * np.clip(r.normal(0.85, 0.42, n), 0.05, 2.1), tall, power=5.0, lean=lean, broken=0.03 + 0.05 * lodged)
+    st.draw(np.full(n, 0.0014), "barley_leaf", np.clip(tone + 0.15, 0, 1), segments=5, to=np.full(n, 0.93), u_top=np.clip(tone + 0.28, 0, 1))
+    # The ear: a flat body of two rows, and its brush of awns, as long again and more.
+    i = np.arange(n)
+    base, axis = st.at(i, np.full(n, 0.90))
+    tip, out = st.at(i, np.full(n, 0.995))
+    e, f = frame(out)
+    a = r.uniform(0, np.pi, n)
+    flat = e * np.cos(a)[:, None] + f * np.sin(a)[:, None]
+    long = r.uniform(0.060, 0.092, n)
+    axis = unit(axis + out)
+    ear = np.clip(tone + r.normal(0.02, 0.08, n), 0, 1)
+    m.spindle(base, axis, flat, long, 0.0125, 0.0078, "barley_head", ear, st.phase, thin=0.25, sides=5, at=(0.10, 0.45, 0.85), full=(0.75, 1.0, 0.62), kind="head", u_tip=np.clip(ear + 0.12, 0, 1))
+    per = 11
+    j = np.repeat(i, per)
+    q = np.tile((np.arange(per) + 0.5) / per, n) + r.normal(0, 0.03, len(j))
+    hand = np.where(np.arange(len(j)) % 2, 1.0, -1.0)
+    wide = np.cross(axis, flat)
+    seat = base[j] + axis[j] * (q * long[j])[:, None] + wide[j] * (hand * 0.0045)[:, None]
+    fan = unit(axis[j] + wide[j] * (hand * r.uniform(0.04, 0.26, len(j)))[:, None] + flat[j] * r.normal(0, 0.10, len(j))[:, None])
+    reach = r.uniform(0.085, 0.135, len(j)) * (1.0 - 0.25 * q)
+    end = seat + fan * reach[:, None] - UP * (0.10 * reach)[:, None]
+    m.ribbon(np.stack([seat, end], 1), np.full((len(j), 1), 0.0013), unit(np.cross(fan, r.normal(size=fan.shape))), "barley_head", np.clip(ear[j] + 0.16, 0, 1), st.phase[j], thin=0.6, fold=0.6, kind="awn")
+    # Leaves: the flag under the ear, two or three lower ones, and those of the foot, dead or dying, which close the view of the soil.
+    k = np.repeat(i, 5)
+    which = np.tile(np.arange(5), n)
+    ok = r.random(len(k)) < np.array([0.75, 0.95, 0.9, 0.8, 0.6])[which]
+    k, which = k[ok], which[ok]
+    at, up = st.at(k, np.array([0.72, 0.48, 0.24, 0.34, 0.12])[which] + r.normal(0, 0.05, len(k)))
+    dying = np.clip(tone[k] + np.array([-0.08, 0.10, 0.45, 0.20, 0.55])[which] + r.normal(0, 0.12, len(k)), 0, 1)
+    blades(m, at, np.where(r.random(len(k)) < 0.65, turn[k] + r.normal(0, 0.7, len(k)), r.uniform(0, 6.28, len(k))), r.uniform(0.25, 0.75, len(k)), r.uniform(0.5, 1.9, len(k)), r.uniform(0.10, 0.21, len(k)), r.uniform(0.0065, 0.0105, len(k)), "barley_leaf", dying, segments=4, broken=0.15, brown=0.45, lean=lean[k] * 0.4, thin=0.95)
+    dead_leaves(m, c, 420, tone=0.55, low=0.8, long=(0.07, 0.20), spread_=0.05)
+    if ruts or thin:
+        strewn(m, w, 10, 12, 0, size=(0.008, 0.05))
+        thatch(m, w, 260, 1.57, tone=0.50, long=(0.05, 0.18), height=0.010)
+    if weeds:
+        small_forbs(m, spread(r, w, weeds, 0.15), vigour=1.5)
+    return m.finish(period=2.0)
+
+
+def far_patch(palette, seed, rows, shoots, wide, long, tone, straw, heads_, head_rows, ripe, top, height=1.0, lean=0.10, plants=None, first=(0.03, 0.42), amount=(0.10, 0.90), mat=500, head_size=(0.07, 0.13, 0.011, 0.020), stalk=(0.0034, 0.0030, 0.35)):
     """A nominal 4 x 4 m with few, broad blades: the leaf area at every height, the colours and the outline of the near patch, for a view where a pixel is wider than any of them.
     rows, head_rows: palette row -> share."""
     m = Mesh(palette, seed)
@@ -771,7 +879,7 @@ def far_patch(palette, seed, rows, shoots, wide, long, tone, straw, heads_, head
     names = list(head_rows)
     kind = r.choice(len(names), heads_, p=np.array(list(head_rows.values())) / sum(head_rows.values()))
     side = unit(np.cross(way, r.normal(size=way.shape)))
-    m.ribbon(np.stack([root[j] + way * (tall * 0.25)[:, None], root[j] + way * tall[:, None]], 1), np.array([[0.0034, 0.0030]]), side, "culm", np.clip(0.35 + 0.6 * age, 0, 1), phase, thin=0.2, fold=0.7, tip=False, kind="stem")
+    m.ribbon(np.stack([root[j] + way * (tall * 0.25)[:, None], root[j] + way * tall[:, None]], 1), np.array([stalk[:2]]), side, "culm", np.clip(stalk[2] + 0.6 * age, 0, 1), phase, thin=0.2, fold=0.7, tip=False, kind="stem")
     for q in range(4):
         d = unit(way + np.stack([push[j, 0] * 3 + r.normal(0, 0.40, heads_), push[j, 1] * 3 + r.normal(0, 0.40, heads_), r.uniform(-0.5, 0.2, heads_)], 1))
         long_ = 0.62 * r.uniform(*head_size[:2], heads_)

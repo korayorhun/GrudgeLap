@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GlpArms.h"
+#include "GlpCarShade.h"
 #include "GlpLamps.h"
 #include "grudgelap_physics.h"
 
@@ -79,6 +80,16 @@ public:
 	/** The body's box in the root's frame (cm: x right, the nose at -y, z up) and the ground under the wheels there. */
 	const FBox& BodyBox() const { return Body; }
 	float GroundZ() const { return Ground; }
+
+	/**
+	 * What the road does to the body (0.98). The simulation's road is as smooth as glass, and from the seat the land went by as if on rails. No real one is level: the body heaves by some millimetres and
+	 * leans by a tenth of a degree on its springs, twice a second, with a finer tremble from the tyres on top, all of it growing with the speed and on rough ground. The wheels stay on the road. For the
+	 * pose SetPose gives next. Share: how much of it, 0 for a car that stands, flies or is wrecked; it follows in a fifth of a second.
+	 */
+	void Ride(float Speed, float Roughness, float Share, float DeltaSeconds);
+
+	/** The car's pose without that: what a camera that is carried after it follows. */
+	const FTransform& Carried() const { return Pose; }
 
 	/** Places the body: the simulation pose of its centre of gravity. */
 	void SetPose(const float Position[3], const float Orientation[4]);
@@ -259,6 +270,12 @@ private:
 	FVector LampRest[4] = {};   // head left, head right, tail left, tail right
 	FBox Body = FBox(ForceInit);
 	float Ground = -60.f;
+	FGlpCarShade Shade;   // the sky the car takes from the road round it (0.98)
+	FTransform Pose = FTransform::Identity;    // the simulation's, in the world
+	FTransform Swing = FTransform::Identity;   // the body on its springs, in the root's frame (Ride)
+	double SwingTime = 0.0;
+	double SwingOwn = -1.0;                    // where this car's stretch of the noise begins; below zero: not looked up yet
+	float SwingShare = 0.f;
 	void MeasureLamps();
 	void BuildLamps(const FGlpLampAssets& Assets, bool bPlayer, const FLinearColor& BeamColour);
 	void ShowLamps();

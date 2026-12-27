@@ -87,7 +87,8 @@ CARS = {
     "five": {"lean": 20.4, "slouch": 8.0, "sink": (0.088, 0.004), "protract": 13.0, "look_of": "red"},
     "fleet": {"lean": 22.2, "slouch": 14.0, "sink": (0.020, 0.004), "protract": 13.0, "look_of": "red"},
     "hothatch": {"lean": 18.3, "slouch": 8.0, "sink": (0.064, 0.020), "protract": 8.0, "look_of": "blue"},
-    "turbohatch": {"lean": 16.2, "slouch": 14.0, "sink": (0.051, 0.004), "protract": 13.0, "look_of": "stone"},
+    # He sits up: leaning back like the others he did not reach this wheel (his arms were 29 and 24 mm too short), and his fingers closed in front of the rim, through its spoke.
+    "turbohatch": {"lean": 7.0, "slouch": 20.0, "sink": (0.051, 0.004), "protract": 13.0, "look_of": "stone"},
     "saloon": {"lean": 17.5, "slouch": 8.0, "sink": (0.020, 0.016), "protract": 8.0, "look_of": "stone"},
 }
 USUAL = {"lean": None, "tuck": 14.0, "slouch": 10.0, "nod": -4.0, "look": (4.0, 1.5), "hands": (15.0, 12.0), "elbows": (24.0, 28.0), "sink": (0.020, 0.016), "knees": (9.0, 5.0)}
@@ -1522,6 +1523,9 @@ def make(key, draft=False, pose_only=False):
     P = figure.skin(full, at)
     log(key, f"rim {car.rim:.4f} a {car.rim_a:.4f} b {car.rim_b:.4f}, backrest {car.lean:.1f} deg, seat x {car.seat_x:.3f}, hips {hips.round(3).tolist()}, eyes {((at['eye.L'] + at['eye.R']) / 2).round(3).tolist()} (the car's {car.eye.round(3).tolist()})")
     log(key, json.dumps(notes))
+    short = max(notes["short L"], notes["short R"])
+    if short > 0.003:
+        log(key, f"HIS ARMS ARE {1000 * short:.0f} mm TOO SHORT for the wheel: the fingers close beside the rim. Lean him forward (CARS).")
     steer = car.T[car.top == "Steering"]
     around = {"seat_P": car.seat_T.reshape(-1, 3), "seat_F": np.arange(len(car.seat_T) * 3).reshape(-1, 3), "wheel_P": steer.reshape(-1, 3), "wheel_F": np.arange(len(steer) * 3).reshape(-1, 3)}
     H, middle = full["head"], helmet_middle(full["head"], at)

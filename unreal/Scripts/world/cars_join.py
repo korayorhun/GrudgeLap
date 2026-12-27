@@ -215,6 +215,45 @@ def settle_wheels(key, doc):
     print(f"{key}: wheels set {said}")
 
 
+# Outer mirrors that stand too far out on their necks (nearer_mirrors), by the name of their nodes in the old model. step: how far each comes towards the car and, positive, back (metres); from, to: between
+# these distances from the car's middle line lies the neck, which gives the length for it: what is farther out moves whole, what is nearer in stays; neck: whose paint nearer in than this (as the old model
+# has it) turns into the foot's black plastic.
+NEARER = {
+    # The Golf's: from the seat there was a glossy blue neck and no glass at all; in a photograph (cabin/turbohatch/ref/lhd) the glass stands right beside the window's black triangle, on a black foot.
+    "turbohatch": dict(node="WingMirror", step=(0.047, -0.030), start=0.742, end=0.800, neck=0.806, paint="GLP_Paint", black="PlasticBlack"),
+}
+
+
+def nearer_mirrors(key, doc, blob):
+    said = NEARER.get(key)
+    if not said:
+        return
+    worlds, parents = world_matrices(doc)
+    b = Builder(doc, blob)
+    black = next(i for i, m in enumerate(doc["materials"]) if m.get("name") == said["black"])
+    moved = 0
+    for i in worlds:
+        node = doc["nodes"][i]
+        if "mesh" not in node or not any(said["node"] in n for n in names_up(doc, parents, i)):
+            continue
+        made = []
+        for primitive in doc["meshes"][node["mesh"]]["primitives"]:
+            at, index, middle = middles(doc, blob, primitive, worlds[i])
+            share = np.clip((np.abs(at[:, 0]) - said["start"]) / (said["end"] - said["start"]), 0, 1)
+            place = at + np.stack([-np.sign(at[:, 0]) * said["step"][0], np.zeros(len(at)), np.full(len(at), said["step"][1])], 1) * share[:, None]
+            local = (place - worlds[i][:3, 3]) @ np.linalg.inv(worlds[i][:3, :3]).T
+            primitive = dict(primitive, attributes=dict(primitive["attributes"], POSITION=b.accessor(local.astype(np.float32), "VEC3", 5126, 34962, True)))
+            moved += int((share > 0).sum())
+            material = doc["materials"][primitive["material"]].get("name", "")
+            inner = (np.abs(middle[:, 0]) < said["neck"]) & material.startswith(said["paint"])
+            for mine, dress in ((~inner, primitive["material"]), (inner, black)):
+                if mine.any():
+                    made.append(dict(primitive, material=dress, indices=b.accessor(index[mine].astype(np.uint32).reshape(-1, 1), "SCALAR", 5125, 34963)))
+        doc["meshes"].append({"name": doc["meshes"][node["mesh"]].get("name", ""), "primitives": made})
+        node["mesh"] = len(doc["meshes"]) - 1
+    print(f"{key}: outer mirrors {1000 * said['step'][0]:.0f} mm nearer, {moved} points moved")
+
+
 def outside(key, doc, blob, folder="outside"):
     """Import/Cars/outside/<key>.glb and .json (car_outside.py: number plates, exhausts, tyres), Import/Cars/wipers (car_wipers.py): their rules drop the old parts ("wheels": true: on the wheels alone,
     "triangles": a part of exactly so many, "beyond": farther than so many metres from the axle); a top node Wheel<n>_<what> hangs on that wheel, any other on the body. With "painted": true in it the old
@@ -260,6 +299,7 @@ def join(key):
     if strange:
         sys.exit(f"{key}: top nodes with names the game does not know: {strange}")
     gone = drop(doc, blob, said.get("drop", []))
+    nearer_mirrors(key, doc, blob)
     outside(key, doc, blob)
     outside(key, doc, blob, "wipers")
     settle_wheels(key, doc)

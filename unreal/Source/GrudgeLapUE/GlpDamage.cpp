@@ -1061,7 +1061,7 @@ void FGlpDamage::Shed(const FGlpBlow& Blow, const FFrame& B, bool bTell)
 				Piece->bGone = true;
 			}
 		}
-		else if (Moves > 2.5f || (Blow.bCrash && Blow.Speed > 24.f && Behind < 40.f && Chance.FRand() < 0.35f))
+		else if (Moves > 2.5f || (Blow.bCrash && Blow.Speed > 24.f && Behind < 40.f && Chance.FRand() < 0.35f) || (Blow.Boughs & 1 && Piece->Name == TEXT("pane_left")) || (Blow.Boughs & 2 && Piece->Name == TEXT("pane_right")))
 		{
 			// Toughened glass is gone at once, in crumbs.
 			Piece->bGone = true;

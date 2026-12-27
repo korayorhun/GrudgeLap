@@ -68,7 +68,9 @@ car.material("C_Carpet", "carpet", 0.042)
 car.material("C_Thread", "thread", 0.050)
 car.material("C_Plate", "carbon", 0.9, rough=1.5)
 car.material("C_Belt", "cloth_a", 0.050, fuzz=0.1)
-car.material("C_Needle", "plain", (0.86, 0.46, 0.07), rough=0.45, lit=(0.45, 0.30, 0.12))
+# The dials' yellow print by night: twice a white print's glow, or its thin strokes stay a third darker than the other cars', and with less blue, or they pale.
+YELLOW = (1.8, 1.75, 0.9)
+car.material("C_Needle", "plain", (0.86, 0.46, 0.07), rough=0.45, lit=(0.9, 0.6, 0.15))
 car.material("C_Legend", "plain", (0.62, 0.61, 0.57), rough=0.55, lit=(0.05, 0.05, 0.045))
 
 LEAN = math.radians(10)
@@ -285,7 +287,7 @@ def instruments():
     small_dial(fine, *cell["volts"], VOLTS, ("9", "12", "15"), "volt", "battery", (0, 2))
     small_dial(fine, *cell["fuel"], FUEL, ("0", "1/2", "1"), "fuel", "fuel", (0,))
     small_dial(fine, *cell["water"], WATER, ("50", "90", "130"), "\u00b0C", "temp", (2,))
-    fine.done(lit=0.9)
+    fine.done(lit=YELLOW)
     dim = "#7c6c46"
     for i, (x, signs) in enumerate(((-0.0640, ("lamp", "dip", "beam")), (-0.0372, (None, "fog", "fog")), (0.0372, (None, "park", "rear")), (0.0640, ("hazard", "belt", None)))):
         for j, sign in enumerate(signs):
@@ -295,7 +297,7 @@ def instruments():
                 d.icon(sign, x, y, 0.0068, dim, 0.00050)
     for x, y in ((-0.0790, -0.0385), (0.0780, -0.0385)):
         d.disc(x, y, 0.0064, "#28282b", 0.30)
-    d.done(lit=0.9)
+    d.done(lit=YELLOW)
     rounds = {n: (BIG if n in ("speed", "revs") else SMALL) for n in PLACES}
     plate_ = d.face(rect(-w / 2, -h / 2, w / 2, h / 2, 0.004), [circle(r, 96, *PLACES[n]) for n, r in rounds.items()]).split(0.012)
     deep = 0.0032
@@ -324,7 +326,7 @@ def oil_dials(place):
     at = {"oil_pressure": (-0.0255, 0.0), "oil_temp": (0.0255, 0.0)}
     small_dial(d, *at["oil_pressure"], OIL, ("0", "4", "8"), "bar", "oil", (0,), k)
     small_dial(d, *at["oil_temp"], HEAT, ("60", "110", "160"), "\u00b0C", "oil", (2,), k)
-    d.done(lit=0.9)
+    d.done(lit=YELLOW)
     r, deep = SMALL * k, 0.0022
     g = d.face(None, [circle(r, 80, *p) for p in at.values()]) + Geo.join([d.face(circle(r + 0.0005, 80, *p), z=-deep) + tube(r, deep, ring="C_Tunnel", ring_w=0.0008, proud=0.0007, lip=0.001).move(*p) for p in at.values()])
     car.add("Cabin_Dash", g.at(place), 0.04)

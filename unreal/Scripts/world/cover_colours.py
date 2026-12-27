@@ -55,4 +55,13 @@ ROWS = {
     # ---- on the ground
     "litter": {"what": "fallen leaves of trees and forbs", "stops": [(0.0, (0.340, 0.225, 0.110)), (0.4, (0.230, 0.140, 0.075)), (0.75, (0.150, 0.095, 0.060)), (1.0, (0.200, 0.170, 0.135))]},
     "pebble": {"what": "river pebbles", "columns": "u: single stones, no order: light grey, grey, rosy, tan, dark", "stops": [(0.0, (0.350, 0.340, 0.315)), (0.25, (0.210, 0.208, 0.200)), (0.5, (0.300, 0.220, 0.180)), (0.75, (0.350, 0.285, 0.200)), (1.0, (0.120, 0.120, 0.122))]},
+    # ---- added in 0.98, at the end: a mesh stores the place of its row
+    "glaucous": {"what": "leaves and stems of intermediate wheatgrass, blue-green with a bloom (photographs of the highway's shoulder near Moose: R/G 0.65, B/G 0.6 to 0.75)", "stops": [(0.0, (0.070, 0.112, 0.082)), (0.25, (0.104, 0.162, 0.114)), (0.5, (0.150, 0.215, 0.140)), (0.7, (0.228, 0.258, 0.140)), (0.85, (0.360, 0.312, 0.160)), (1.0, (0.420, 0.330, 0.190))]},
+    "dead_foot": {"what": "dead leaves at the foot of roadside grasses: orange, rusty, dark", "stops": [(0.0, (0.430, 0.270, 0.125)), (0.4, (0.340, 0.190, 0.085)), (0.75, (0.215, 0.120, 0.062)), (1.0, (0.110, 0.070, 0.045))]},
+    "needle_dead": {"what": "fallen pine needles: orange-brown, brown, grey", "stops": [(0.0, (0.330, 0.165, 0.070)), (0.4, (0.255, 0.140, 0.070)), (0.75, (0.190, 0.130, 0.085)), (1.0, (0.230, 0.190, 0.145))]},
+    "cone": {"what": "pine cones and bark scales: weathered ends, brown, the dark inside", "stops": [(0.0, (0.250, 0.195, 0.145)), (0.4, (0.220, 0.145, 0.090)), (0.75, (0.150, 0.095, 0.060)), (1.0, (0.060, 0.040, 0.028))]},
+    "whortle": {"what": "grouse whortleberry: bright small leaves, old ones red", "stops": [(0.0, (0.070, 0.120, 0.022)), (0.35, (0.110, 0.170, 0.032)), (0.7, (0.200, 0.215, 0.050)), (0.85, (0.260, 0.110, 0.045)), (1.0, (0.280, 0.070, 0.040))]},
+    "clod": {"what": "clods of the dry meadow's soil", "stops": [(0.0, (0.265, 0.195, 0.130)), (0.5, (0.205, 0.148, 0.098)), (1.0, (0.140, 0.100, 0.066))]},
+    "barley_head": {"what": "ears and awns of barley: green, green-gold, golden, bleached", "stops": [(0.0, (0.190, 0.225, 0.085)), (0.35, (0.285, 0.270, 0.112)), (0.7, (0.400, 0.315, 0.145)), (1.0, (0.500, 0.385, 0.200))]},
+    "barley_leaf": {"what": "leaves and stems of barley, green to straw", "stops": [(0.0, (0.072, 0.118, 0.036)), (0.3, (0.120, 0.172, 0.050)), (0.6, (0.220, 0.235, 0.075)), (0.8, (0.360, 0.305, 0.130)), (1.0, (0.440, 0.340, 0.180))]},
 }

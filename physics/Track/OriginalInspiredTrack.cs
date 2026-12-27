@@ -270,13 +270,17 @@ public static class OriginalInspiredTrack
         Beside(stunt, 126f, -13f, PropKind.Cow, cow, "", 60f);
         Beside(stunt, 98f, -15f, PropKind.Cow, cow, "", -30f);
         // Sawhorses on both sides of the drawbridge's approach, and before the loop and on its exit hump: kept 20 m
-        // clear of the loop itself, whose descending half sits behind its entry and beside its exit.
-        foreach (var d in new[] { 300f, 316f, 332f, 642f, 654f, 812f, 826f, 840f })
+        // clear of the loop itself, whose descending half sits behind its entry and beside its exit. A road crew sets
+        // them down by eye: the left row stands some paces off the right one, and none is quite square to the road
+        // (0.98; until then they stood in mirrored pairs at equal steps, and the 60 sign grew out of one of them).
+        var row = new[] { 300f, 316f, 332f, 642f, 654f, 812f, 826f, 840f };
+        var turned = new[] { 8f, -12f, 5f, -9f, 14f, -6f, 10f, -15f };
+        for (var i = 0; i < row.Length; i++)
         {
-            Beside(stunt, d, 8.6f, PropKind.Barrier, barrier);
-            Beside(stunt, d, -8.6f, PropKind.Barrier, barrier);
+            Beside(stunt, row[i], 8.6f + 0.05f * turned[(i + 3) % 8], PropKind.Barrier, barrier, "", turned[i]);
+            Beside(stunt, row[i] + (row[i] < 700f ? -3.5f : 4f), -8.6f - 0.04f * turned[(i + 5) % 8], PropKind.Barrier, barrier, "", -turned[(i + 2) % 8]);
         }
-        Beside(stunt, 812f, 9f, PropKind.Sign, sign, "60");
+        Beside(stunt, 858f, 9f, PropKind.Sign, sign, "60");
         // The gas station inside the bend after the bridge, its pumps towards the road; the hut across the road.
         Beside(stunt, 586f, 32f, PropKind.Shop, new Vector3(14f, 5f, 10f), "GAS", -90f);
         Beside(stunt, 580f, 21f, PropKind.Pump, new Vector3(1.0f, 1.8f, 0.6f), "", -90f);

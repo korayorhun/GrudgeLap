@@ -673,10 +673,11 @@ def console():
     face.disc(-0.022, 0.050, 0.0245, "#0b0b0c", rim="#2a2a2c")
     clock = swing(0, 12, 0, 360)
     face.ticks(-0.022, 0.050, 0.0195, 0.0230, clock(np.arange(12)), 0.0009, ORANGE).figures(-0.022, 0.050, 0.0152, (3, 6, 9, 12), clock, 0.0036, ORANGE, "digital")
-    face.line([(-0.022, 0.050), (-0.022 + 0.0100 * math.sin(math.radians(clock(10.2))), 0.050 + 0.0100 * math.cos(math.radians(clock(10.2))))], 0.0013, "#e8e2d2").line([(-0.022, 0.050), (-0.022 + 0.0165 * math.sin(math.radians(66)), 0.050 + 0.0165 * math.cos(math.radians(66)))], 0.0010, "#e8e2d2").disc(-0.022, 0.050, 0.0022, "#1a1a1a")
     face.shape(rect(-0.050, -0.074, 0.050, 0.012, 0.003), "#101011")
-    for y, digits in ((-0.008, "10:12"), (-0.030, "21.5")):
-        face.shape(rect(-0.042, y - 0.0065, -0.006, y + 0.0065, 0.0012), "#160605", rough=0.12).words(digits, -0.024, y, 0.0072, "#ff4a26", "digital")
+    for y, digits in ((-0.008, ""), (-0.030, "21.5")):
+        face.shape(rect(-0.042, y - 0.0065, -0.006, y + 0.0065, 0.0012), "#160605", rough=0.12)
+        if digits:
+            face.words(digits, -0.024, y, 0.0072, "#ff4a26", "digital")
     face.words("CLOCK", 0.008, -0.008, 0.0022, PALE).words("TEMP", 0.007, -0.030, 0.0022, PALE)
     for k in range(4):
         face.shape(moved2(box2(0.0170, 0.0080, 0.0012), -0.0345 + 0.0230 * k, -0.0560), "#1d1d1f", rough=0.5).words(("H", "M", "SET", "AC")[k], -0.0345 + 0.0230 * k, -0.0560, 0.0024, PALE)
@@ -689,6 +690,11 @@ def console():
     parts.append(_well(rect(-0.0515, 0.104, 0.0515, 0.285), 0.060, "C_Tunnel", True, 0.004).at(LADDER))
     parts.append((sheet2(rect(-0.0515, 0.004, 0.0515, 0.104), mat="C_Tunnel", z=-0.0100) + face.face(rect(-0.0500, -0.0760, 0.0500, 0.0140, 0.002)).move(0, 0.0855, -0.0060)).at(LADDER))
     parts.append(tube(0.0262, 0.004, ring="C_Gloss", ring_w=0.0030, proud=0.0030).at(shifted(LADDER, -0.0220, 0.144, -0.0140)) + face.face(circle(0.0258, 64, -0.022, 0.050)).move(0, 0.094, -0.0170).at(LADDER))
+    # The clock's hands and the figures below it show the game's own hour.
+    dial = shifted(LADDER, -0.0220, 0.144, -0.0170)
+    car.needle("clock_hour", dial, needle(0.0105, 0.0, 0.0016, 0.0010, 0.0003, 0.0, 0.0, 0.0004, mat="C_Legend"), [[0, 0], [12, 360]])
+    car.needle("clock_minute", dial, needle(0.0168, 0.0, 0.0012, 0.0008, 0.0003, 0.0022, 0.0012, 0.0008, mat="C_Legend"), [[0, 0], [60, 360]])
+    car.live("clock", shifted(LADDER, -0.0240, 0.0855 - 0.0080, -0.0060 + 0.0003), 0.0330, 0.0110)
     for x, y in ((0.034, 0.078), (0.034, 0.050)):
         parts.append((knob(0.0062, 0.0125, 20, 0.0003, 0.0009, 0.95, None, mat="C_Shroud", cap="C_Chrome").geo.move(x, y, -0.0058)).at(LADDER))
     # The tan sides from the floor to the dash; the bulge that carries the gate.

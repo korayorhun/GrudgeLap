@@ -149,7 +149,8 @@ def sagebrush(seed, height, width, stems=9, years=14, stalks=0.10, tone=0.30, de
         LL.append(le); WW.append(le * rng.uniform(0.17, 0.25, len(i)) + 0.0007); t = warm[T[i]] + 0.09 * rng.standard_normal(len(i)) - 0.10 * (dist[i] < 0.012); dry = rng.random(len(i)) < 0.010 + 0.05 * np.clip((dist[i] - 0.05) / 0.03, 0, 1) * ~long[T[i]]; TT.append(np.where(dry, rng.uniform(0.93, 1.0, len(i)), np.clip(t, 0.01, 0.86)))
     B, DD, NN, LL, WW, TT = (np.concatenate(x) for x in (B, DD, NN, LL, WW, TT)); N = len(B)
     out = np.concatenate(SEEN) > shell; rn, be, tw = rng.random(N), rng.normal(-0.10, 0.14, N), rng.normal(0, 0.35, N)      # leaves of the outer shell are folded, those in its shade plain wedges
-    for shape, k in (("kite", out), ("chip", ~out)): leaves(p.leaf, shape, B[k], DD[k], NN[k], LL[k], WW[k], TT[k], row_v("sage_leaf"), rn[k], bend=be[k], fold=0.45, round_=0.2, twist=tw[k], thin=0.16)
+    # As much leaf as with kites and single triangles, from as many triangles: inside, every second leaf stands for two.
+    for k, long_, broad in ((out, 0.93, 0.84), (~out & (np.arange(N) % 2 == 0), 1.15, 1.26)): leaves(p.leaf, "tooth", B[k], DD[k], NN[k], LL[k] * long_, WW[k] * broad, TT[k], row_v("sage_leaf"), rn[k], bend=be[k], fold=0.45, round_=0.2, twist=tw[k], thin=0.16)
     # last year's flower stalks
     pick = live[(rng.random(len(live)) < stalks) & (light[live] > 0.35) & ~long]; stalk(p, sk, pick, rng, height)
     occ = Occlusion(np.concatenate([B + DD * LL[:, None] * 0.5, sk.pos[~sk.removed]]), np.concatenate([0.55 * LL * WW, np.full((~sk.removed).sum(), 6e-5)]), 0.03, k=0.8)
@@ -510,6 +511,9 @@ SPECIES = {
     "sagebrush_l": lambda: sagebrush(34, 0.58, 1.20, stems=7, stalks=0.0, leafarea=0.0026, arms=(0.9, 2.6, 4.1, 5.7), broken=0.30, dead=(0.0, -9.0), shape=(0.3, 1.35, 0.15, 0.5), bark="sage_old"),
     "sagebrush_m": lambda: sagebrush(36, 0.70, 1.30, stems=10, stalks=0.08, tone=0.30, leafarea=0.0026, broken=0.10, dead=(None, 0.62), shape=(4.0, 1.25, 0.25, 0.55)),
     "sagebrush_n": lambda: sagebrush(35, 0.16, 0.26, stems=4, years=6, stalks=0.0, tone=0.36, leafarea=0.0016),
+    # Skeletons that still stand (0.98): one tall and twisted, one low and broken; with a single dead model it lay and stood everywhere in the same shape.
+    "sagebrush_o": lambda: sagebrush(47, 0.98, 1.10, stems=6, stalks=0.0, leafarea=0.0026, arms=(0.3, 2.1, 4.3), bare=0.55, broken=0.26, dead=(0.0, -9.0), shape=(1.2, 1.25, 0.45, 0.60), bark="sage_old"),
+    "sagebrush_p": lambda: sagebrush(52, 0.44, 1.30, stems=8, stalks=0.0, leafarea=0.0026, arms=(0.0, 1.3, 2.7, 3.9, 5.2), broken=0.42, dead=(0.0, -9.0), shape=(2.9, 1.5, 0.30, 0.65), bark="sage_old"),
     "aspen_a": lambda: aspen(91, 13.0, 4.6, 0.110, ndens=0.03, stand=0.0, minq=0.04, shed=0.025, spur=(0.85, 6.0), most=70000, crown=dict(foot=0.16, boughs=23)),
     "aspen_b": lambda: aspen(24, 11.2, 4.4, 0.088, lean=(0.012, 0.004), tone=0.46, crook=0.065, grove=3, ndens=0.05, spur=(0.85, 6.0), dead=4, most=85000, crown=dict(foot=0.10, boughs=20, ragged=0.42)),
     "aspen_c": lambda: aspen(63, 13.8, 5.0, 0.130, gap=0.6, grove=5, tone=0.36, hurt=3, ndens=0.03, stand=0.0, minq=0.04, shed=0.025, spur=(0.80, 5.0), most=103000, crown=dict(foot=0.20, boughs=24, ragged=0.45)),

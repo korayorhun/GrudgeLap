@@ -34,6 +34,29 @@ namespace
 			}
 			UE_LOG(LogGlpStills, Log, TEXT("glp.Material: %s = %s on %d mesh(es) of %s"), *Words[1], *Words[2], Meshes, *Words[0]);
 		}));
+
+	// For measuring what a group of things costs the card (exec=glp.Show:Plants-mat*|Plants-floor*:0): every actor whose label matches one of the patterns is hidden or shown again.
+	FAutoConsoleCommandWithWorldAndArgs ShowTrial(TEXT("glp.Show"), TEXT("<labels, with wildcards, parted by |> <0 or 1>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Words, UWorld* World)
+		{
+			if (Words.Num() != 2 || !World)
+			{
+				return;
+			}
+			TArray<FString> Labels;
+			Words[0].ParseIntoArray(Labels, TEXT("|"));
+			const bool bShown = FCString::Atoi(*Words[1]) != 0;
+			int32 Actors = 0;
+			for (TActorIterator<AActor> Actor(World); Actor; ++Actor)
+			{
+				if (Labels.ContainsByPredicate([&Actor](const FString& Label) { return Actor->GetActorLabel().MatchesWildcard(Label); }))
+				{
+					Actor->SetActorHiddenInGame(!bShown);
+					++Actors;
+				}
+			}
+			UE_LOG(LogGlpStills, Log, TEXT("glp.Show: %d actor(s) of %s %s"), Actors, *Words[0], bShown ? TEXT("shown") : TEXT("hidden"));
+		}));
 }
 #endif
 

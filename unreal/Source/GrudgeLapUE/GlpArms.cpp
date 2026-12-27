@@ -16,20 +16,29 @@ namespace
 	// one o'clock, as until 0.94, it drew its sleeve across the dials and the road's foot.
 	constexpr float MostOver = 46.f * Degree;
 	constexpr float MostDown = 72.f * Degree;
-	// Once so much of the rim has slipped through it the turn is a long one: it lets go and takes hold on the other side of its place, to go with the rim once more, but only some twenty degrees
-	// beyond it either way: farther up, the one from below would come under the other, which is at the top just then. Letting go at the limit itself, a hand was off and on again twice in every bend.
+	// Once so much of the rim has slipped through it the turn is a long one: it lets go and takes a new hold, to go with the rim once more: the one from below some twenty degrees over its place, no
+	// farther, or it would come under the other, which is at the top just then; the one from the top a little short of its own place. Beyond that, twenty degrees below it (until 0.98), it was under
+	// the seat's picture in some cars, with the other at its lowest: the wheel stood there turned with nobody holding it for as long as the bend lasted. Letting go at the limit itself, a hand was off
+	// and on again twice in every bend.
 	constexpr float MostSlip = 45.f * Degree;
-	constexpr float NewHoldBelow = 20.f * Degree;
+	constexpr float NewHoldBelow = -8.f * Degree;
 	constexpr float NewHoldAbove = 18.f * Degree;
 	constexpr float RegripSeconds = 0.26f;
 	// With the wheel this near the middle a hand goes back to its place: along the rim, that many radians a second, or, from a hold it took in a long turn, by letting go.
 	constexpr float NearMiddle = 25.f * Degree;
 	constexpr float SlideHome = 70.f * Degree;
+	// How far beyond its own place the wheel's way back may carry a hand.
+	constexpr float HomeSlack = 3.f * Degree;
+	// So long before the place where it stays a hand begins to let the rim slip, and so many seconds after a stand it goes with the whole of the rim's way again: stopped and started dead, it moved like a machine's.
+	constexpr float SoftStop = 12.f * Degree;
+	constexpr float TakeUp = 0.15f;
 
 	// A change of gear, seconds: the hand's way to the lever, its stay there, its way back.
 	constexpr float ToLever = 0.20f;
 	constexpr float AtLever = 0.14f;
 	constexpr float FromLever = 0.32f;
+	// With the wheel turned further than this both hands stay on it, and the gear changes without them.
+	constexpr float LeverWithin = 40.f * Degree;
 
 	// An open hand: how far each joint has turned from its hold of the rim, from the root to the tip; the thumb needs less, it only lies on the rim.
 	constexpr float FingerOpens[3] = { 38.f * Degree, 30.f * Degree, 12.f * Degree };
@@ -159,7 +168,7 @@ void FGlpArms::SetGear(int32 Gear)
 		return;
 	}
 	// Not for the gear it is found in; one change after another (a gate's neutral in between) keeps the hand there.
-	if (LastGear != MIN_int32)
+	if (LastGear != MIN_int32 && FMath::Abs(Motion.Angle) < LeverWithin)
 	{
 		LeverUntil = Posed->GetWorld()->GetTimeSeconds() + ToLever + AtLever;
 	}
@@ -171,47 +180,62 @@ float FGlpArms::Turn(int32 Side, float Angle, float Passed)
 	FHold& Hand = Motion.Hands[Side];
 	const FHold& Other = Motion.Hands[1 - Side];
 	const float Over = Side == 0 ? 1.f : -1.f;
+	// On the wheel's way back a hand goes with the rim as far as its own place and lets it run home through it from there, as a driver does. Until 0.98 it went with it to the end, and one that had taken a
+	// new hold in the bend sank under the seat's picture while the other was still on its way up: the wheel turned back by itself, for two seconds out of a bend that was left slowly.
+	const bool bHome = Motion.Rate * Angle < 0.f;
 	if (Hand.Step >= 1.f)
 	{
+		const float Was = (Before.Angle + Hand.Grip) * Over;
 		const float Gone = (Angle + Hand.Grip) * Over;
-		const float Past = FMath::Max(Gone - MostOver, -Gone - MostDown);
+		const float Up = bHome ? FMath::Clamp(Was, HomeSlack, MostOver) : MostOver;
+		const float Down = bHome ? FMath::Clamp(-Was, HomeSlack, MostDown) : MostDown;
+		// A hand that holds the rim at its own place comes home with it to the last degree.
+		const float Soft = FMath::Max(bHome ? FMath::Min(SoftStop, FMath::Abs(Hand.Grip)) : SoftStop, 1.e-4f);
+		Hand.Taken = FMath::Min3(1.f, FMath::Max(0.f, Gone > Was ? Up - Was : Was + Down) / Soft, Hand.Taken + Passed / TakeUp);
+		const float Goes = FMath::Clamp(Was + (Gone - Was) * Hand.Taken, -Down, Up);
+		const float Past = FMath::Abs(Gone - Goes);
 		// Never both off the rim at once; the right hand at the gear lever holds nothing either.
-		const float OtherHolds = Side == 0 && Motion.Away > 0.3f ? 0.f : Other.Step;
-		const bool bBack = Motion.Rate * Angle < 0.f && FMath::Abs(Motion.Rate) > 20.f * Degree;
-		auto LetGo = [&Hand, Gone, Over](float Grip)
+		const bool bOtherHolds = Other.Step >= 1.f && !(Side == 0 && Motion.Away > 0.3f);
+		auto LetGo = [&Hand, Goes, Over](float Grip)
 		{
-			Hand.From = FMath::Clamp(Gone, -MostDown, MostOver) * Over;
+			Hand.From = Goes * Over;
 			Hand.Grip = Grip;
 			Hand.Step = Hand.Slid = 0.f;
 		};
-		if (Past > 0.f)
+		if (Past > 1.e-5f)
 		{
-			Hand.Slid += Past;
-			if (Hand.Slid > MostSlip && OtherHolds >= 0.7f && !bBack)
+			Hand.Slid = bHome ? 0.f : Hand.Slid + Past;
+			if (Hand.Slid > MostSlip && bOtherHolds)
 			{
 				LetGo((Gone > 0.f ? -NewHoldBelow : NewHoldAbove) * Over - Angle);
 			}
 			else
 			{
-				Hand.Grip = (Gone > 0.f ? MostOver : -MostDown) * Over - Angle;
+				Hand.Grip = Goes * Over - Angle;
 			}
 		}
 		if (Hand.Step >= 1.f && FMath::Abs(Hand.Grip) > MostSlip + Degree)
 		{
-			// Where the wheel will be when a hand that lets go now takes hold again. One after the other, the one that is further off its place first.
-			const float Coming = bBack ? Angle + Motion.Rate * RegripSeconds : Angle;
-			const float Ahead = Coming * Angle < 0.f ? 0.f : Coming;
+			// The wheel was put straight at once, without a way back. One after the other, the one that is further off its place first.
 			const bool bFirst = FMath::Abs(Hand.Grip) >= FMath::Abs(Other.Grip) || FMath::Abs(Other.Grip) <= MostSlip;
-			if (bFirst && OtherHolds >= 1.f && (Motion.Calm > 0.3f || (bBack && FMath::Abs(Ahead) < NearMiddle)))
+			if (bFirst && bOtherHolds && Motion.Calm > 0.3f)
 			{
 				LetGo(0.f);
 			}
 		}
 		else if (Hand.Step >= 1.f && Motion.Calm > 0.15f)
 		{
-			Hand.Grip = FMath::FInterpConstantTo(Hand.Grip, 0.f, Passed, SlideHome);
+			// Along the rim to its own place, setting off and arriving softly.
+			const float Pace = FMath::Min3(SlideHome, 6.f * FMath::Abs(Hand.Grip) + 3.f * Degree, (Motion.Calm - 0.15f) * 5.f * SlideHome);
+			Hand.Grip = FMath::FInterpConstantTo(Hand.Grip, 0.f, Passed, Pace);
 			Hand.Slid = Hand.Grip == 0.f ? 0.f : Hand.Slid;
 		}
+	}
+	else
+	{
+		// On its way while the wheel comes back it takes hold where it meant to: a place that went with the rim had sunk out of the picture before the hand was there. It lands on a rim that slips through it.
+		Hand.Taken = bHome ? 0.f : 1.f;
+		Hand.Grip += bHome ? Before.Angle - Angle : 0.f;
 	}
 	const float Holds = FMath::Clamp((Angle + Hand.Grip) * Over, -MostDown, MostOver) * Over;
 	if (Hand.Step >= 1.f)

@@ -146,6 +146,16 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 		{
 			View->Arms.Take(Part);
 		}
+		if (HasTag(Part, TEXT("GLP.Civilian")))
+		{
+			// The man in everyday clothes is there for the traffic's copies of this car (Clone).
+			TArray<UStaticMeshComponent*> Civilian;
+			Part->GetComponents<UStaticMeshComponent>(Civilian);
+			for (UStaticMeshComponent* Mesh : Civilian)
+			{
+				Mesh->SetVisibility(false);
+			}
+		}
 		for (const FName& Name : Part->Tags)
 		{
 			FString Gauge, Scale;
@@ -191,6 +201,10 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 	View->MeasureLamps();
 	for (const AActor* Part : Parts)
 	{
+		if (HasTag(Part, TEXT("GLP.Civilian")))
+		{
+			continue;
+		}
 		const bool bOutside = Ancestor(Part, Root, [](const AActor* A)
 		{
 			if (HasTag(A, TEXT("GLP.OutsideOnly")))
@@ -223,6 +237,7 @@ TUniquePtr<FGlpCarView> FGlpCarView::FromLevel(UWorld* World, FName RootTag)
 			View->OutsideOnly.Append(Meshes);
 		}
 	}
+	View->Shade.Lay(*Root, View->Body, View->Ground, View->WheelRest);
 	return View;
 }
 
@@ -269,6 +284,11 @@ TUniquePtr<FGlpCarView> FGlpCarView::Clone(UWorld* World, const FString& Name, c
 		View->Wheels[i] = Frame(FString::Printf(TEXT("Wheel%d"), i), CopyRoot, WheelRest[i]);
 		View->Spinners[i] = Frame(FString::Printf(TEXT("Spin%d"), i), View->Wheels[i].Get(), SpinnerRest[i]);
 	}
+	if (!Override)
+	{
+		// Not the ghost, which takes no light from anything.
+		View->Shade.Lay(*Copy, Body, Ground, WheelRest);
+	}
 
 	// The wipers and the wheels go back to their rest first: a credit that ended in the middle of a sweep or of a bend left them turned, and the copy's front wheels
 	// would have rolled about an axle askew by that angle. The next frame puts this car's own wheels where they belong.
@@ -288,9 +308,15 @@ TUniquePtr<FGlpCarView> FGlpCarView::Clone(UWorld* World, const FString& Name, c
 	const FTransform SourceRoot = Source->GetActorTransform();
 	TArray<AActor*> Parts;
 	Source->GetAttachedActors(Parts, true, true);
+	// Who sits at the wheel: overall and helmet are the player's and his ghost's. Everybody else on the road wears what he put on in the morning, where the level has such a man for this car.
+	const bool bCivilian = !Override && Parts.ContainsByPredicate([](const AActor* Part) { return HasTag(Part, TEXT("GLP.Civilian")); });
 	int32 Count = 0;
 	for (const AActor* Part : Parts)
 	{
+		if (HasTag(Part, bCivilian ? TEXT("GLP.Racer") : TEXT("GLP.Civilian")))
+		{
+			continue;
+		}
 		int32 WheelIndex = INDEX_NONE;
 		int32 SpinIndex = INDEX_NONE;
 		for (int32 i = 0; i < 4; i++)
@@ -330,6 +356,7 @@ TUniquePtr<FGlpCarView> FGlpCarView::Clone(UWorld* World, const FString& Name, c
 			CopyMesh->SetupAttachment(Parent);
 			CopyMesh->SetRelativeTransform(Mesh->GetComponentTransform().GetRelativeTransform(ParentRest));
 			CopyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			CopyMesh->bReceivesDecals = SpinIndex == INDEX_NONE && WheelIndex == INDEX_NONE;   // as on the level's own cars (FromLevel): the car's shade lay on its rims
 			for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); Slot++)
 			{
 				UMaterialInterface* Material = Mesh->GetMaterial(Slot);
@@ -697,16 +724,48 @@ const USpotLightComponent* FGlpCarView::BeamLight(int32 Index) const
 	return Beams[Index].Get();
 }
 
+void FGlpCarView::Ride(float Speed, float Roughness, float Share, float DeltaSeconds)
+{
+	// Below some 90 km/h the road's waves pass more slowly than the springs would swing.
+	const float Wanted = Share * FMath::Clamp(FMath::Abs(Speed) / 25.f, 0.f, 1.f) * (1.f + 2.f * Roughness);
+	SwingShare += (Wanted - SwingShare) * FMath::Clamp(DeltaSeconds * 6.f, 0.f, 1.f);
+	if (SwingShare < 0.002f)
+	{
+		Swing = FTransform::Identity;
+		return;
+	}
+	SwingTime += DeltaSeconds;
+	// Smooth noise that swings about half as often as it is asked for new values; it repeats after 256 of them. Every car has a stretch of its own.
+	if (SwingOwn < 0.0)
+	{
+		// By its name: a pointer's hash is another in every run, and a staged drive must come out twice alike.
+		SwingOwn = 7.0 * (GetTypeHash(RootActor.IsValid() ? RootActor->GetFName().GetPlainNameString() : FString()) % 97);
+	}
+	const auto Noise = [this](double PerSecond, int32 Row)
+	{
+		const double Own = 17.0 * Row + SwingOwn;
+		return FMath::PerlinNoise1D(static_cast<float>(FMath::Fmod(SwingTime * PerSecond + Own, 256.0)));
+	};
+	const float Heave = SwingShare * (1.3f * Noise(3.4, 1) + 0.12f * Noise(21.0, 2));      // cm
+	const float Pitch = SwingShare * (0.34f * Noise(3.9, 3) + 0.035f * Noise(21.0, 4));    // degrees
+	const float Roll = SwingShare * (0.30f * Noise(4.3, 5) + 0.030f * Noise(19.0, 6));
+	Swing = FTransform(FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Pitch)) * FQuat(FVector::YAxisVector, FMath::DegreesToRadians(Roll)), FVector(0.0, 0.0, Heave));
+}
+
 void FGlpCarView::SetPose(const float Position[3], const float Orientation[4])
 {
 	if (AActor* Root = RootActor.Get())
 	{
-		Root->SetActorLocationAndRotation(GlpSpace::SimToUnreal(Position), GlpSpace::SimRotation(Orientation), false, nullptr, ETeleportType::TeleportPhysics);
+		Pose = FTransform(GlpSpace::SimRotation(Orientation), GlpSpace::SimToUnreal(Position));
+		const FTransform Rides = Swing * Pose;
+		Root->SetActorLocationAndRotation(Rides.GetLocation(), Rides.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 	}
 }
 
 void FGlpCarView::SetWheels(const glp_state& State)
 {
+	const FTransform Level = Swing.Inverse();   // the wheels do not swing with the body
+	int32 Standing = 0;
 	for (int32 i = 0; i < 4; i++)
 	{
 		if (USceneComponent* Wheel = Wheels[i].Get())
@@ -717,13 +776,16 @@ void FGlpCarView::SetWheels(const glp_state& State)
 			FVector Hub = WheelRest[i].GetLocation();
 			Hub.Z = (State.hub_height - (State.suspension_rest - State.wheel_compression[i])) * 100.f;
 			const FQuat Steer = i < 2 ? FQuat(FVector::ZAxisVector, State.steer_angle) : FQuat::Identity;
-			Wheel->SetRelativeLocationAndRotation(Hub, Steer * WheelRest[i].GetRotation());
+			Wheel->SetRelativeLocationAndRotation(Level.TransformPosition(Hub), Level.GetRotation() * Steer * WheelRest[i].GetRotation());
 		}
+		// A car that has been set down and not moved yet has no contacts, but the springs' sag.
+		Standing += State.wheel_contact[i] || State.wheel_compression[i] > 0.f ? 1 : 0;
 		if (USceneComponent* Spinner = Spinners[i].Get())
 		{
 			Spinner->SetRelativeRotation(FQuat(FVector::XAxisVector, State.wheel_spin[i]) * SpinnerRest[i].GetRotation());
 		}
 	}
+	Shade.Show(Standing >= 3);
 	if (State.transmission != GLP_AUTOMATIC)
 	{
 		Arms.SetGear(State.gear);
@@ -756,6 +818,9 @@ void FGlpCarView::PlaceWheel(int32 Index, const FVector& Hub, const FQuat& Turn,
 void FGlpCarView::AdvanceWheels(float Distance, float SteerAngle, float WheelRadius)
 {
 	RollAngle += Distance / FMath::Max(WheelRadius, 0.05f);
+	// A drone's car on its side or on its roof stands on no wheels.
+	Shade.Show(!RootActor.IsValid() || RootActor->GetActorUpVector().Z > 0.8);
+	const FTransform Level = Swing.Inverse();
 	for (int32 i = 0; i < 4; i++)
 	{
 		if (USceneComponent* Spinner = Spinners[i].Get())
@@ -765,7 +830,7 @@ void FGlpCarView::AdvanceWheels(float Distance, float SteerAngle, float WheelRad
 		if (USceneComponent* Wheel = Wheels[i].Get())
 		{
 			const FQuat Steer = i < 2 ? FQuat(FVector::ZAxisVector, SteerAngle) : FQuat::Identity;
-			Wheel->SetRelativeRotation(Steer * WheelRest[i].GetRotation());
+			Wheel->SetRelativeLocationAndRotation(Level.TransformPosition(WheelRest[i].GetLocation()), Level.GetRotation() * Steer * WheelRest[i].GetRotation());
 		}
 	}
 }
@@ -786,6 +851,7 @@ void FGlpCarView::SetWheelsAtRest(const glp_car_spec& Spec)
 			Spinner->SetRelativeRotation(SpinnerRest[i].GetRotation());
 		}
 	}
+	Shade.Show(true);   // the last game may have ended on the roof or in the air (SetWheels)
 	// At once, wheel and hands: a car on show is set to rest a single time, and no later call turns its wheel the rest of the way.
 	WheelTime = -1.0;
 	Arms.Rest();
@@ -1040,7 +1106,8 @@ void FGlpCarView::MarkGlass(UMaterialInterface* Pane)
 			{
 				// A part Nanite draws: its unseen copy stands in the pass for it (the header's note).
 				UStaticMeshComponent* Stand = Stands.FindRef(Mesh).Get();
-				if (bSeen && !Stand)
+				// Not for a part that is hidden itself (the man in everyday clothes, who is there for the traffic's copies, and the still arms): the copy is a component of its own and would show.
+				if (bSeen && !Stand && Mesh->GetVisibleFlag())
 				{
 					Stand = UnseenCopy(Mesh, CabinStencil);
 					for (int32 Index = 0; Index < Mesh->GetNumMaterials(); Index++)

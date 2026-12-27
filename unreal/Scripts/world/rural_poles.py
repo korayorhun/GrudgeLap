@@ -201,7 +201,8 @@ def transformer(m, rng, axis, radius):
         box(m, "W_Rural_Steel", (0.09, 0.016, 0.022), q, 0.003, 0.6, tag="contact")
     # The arrester on the can's flank.
     lathe(m, "W_Rural_Glaze", [(0.012, 0)] + sum([[(0.018, h), (0.036, h + 0.009), (0.034, h + 0.014), (0.018, h + 0.02)] for h in np.arange(0.02, 0.17, 0.032)], []) + [(0.012, 0.20), (0.0005, 0.202)], 14, (c[0] + 0.12, y1 + 0.03, c[2] + 0.13), c=(0.16, 0.17, 0.18), tag="arrester")
-    lead = lambda pts, rr=0.0045, col=(0.07, 0.07, 0.07): tube(m, "W_Rural_Paint", curve(pts, step=0.03), rr, 6, col, tag="lead")
+    # Two and a half times as thick as they are: at nine millimetres a lead was thinner than a rendered pixel from ten metres on, and in motion it blinked between a whole curve and two scraps (0.98).
+    lead = lambda pts, rr=0.012, col=(0.07, 0.07, 0.07): tube(m, "W_Rural_Paint", curve(pts, step=0.03), rr, 6, col, tag="lead")
     lead([(0.02, WIRE_Y - 0.004, ACROSS - 0.10), (0.10, WIRE_Y - 0.10, 0.82), (0.17, 9.52, 0.55), top + fuse * 0.6 + (0, 0.02, 0)])
     lead([low + fuse * 0.8, low + (0.10, -0.12, -0.10), tip + (0.02, 0.20, 0.10), tip])
     lead([tip, tip + (0.05, 0.05, 0.05), (c[0] + 0.12, y1 + 0.26, c[2] + 0.13)])
@@ -211,7 +212,7 @@ def transformer(m, rng, axis, radius):
     for i, z in enumerate((-0.10, 0.0, 0.10)):
         b0 = np.array([c[0] + np.sqrt(r * r - (0.085 + z * 0.4) ** 2) * 0.55, y1 - 0.13, c[2] + r * 0.80]) + (z * 0.9, 0, -abs(z) * 0.25)
         lathe(m, "W_Rural_Glaze", [(0.022, 0), (0.024, 0.03), (0.016, 0.045), (0.014, 0.06), (0.0005, 0.062)], 10, b0, (0, 0, 1), c=GREY_GLAZE, tag="lv")
-        lead([b0 + (0, 0, 0.055), b0 + (-0.02, -0.12, 0.12), (axis(7.5)[0] + 0.10, 7.45, 0.33 - 0.03 * i), q + n * 0.04 + (0, 0.16 + 0.02 * i, 0.0), q + (0, 0.05, 0)], 0.0055)
+        lead([b0 + (0, 0, 0.055), b0 + (-0.02, -0.12, 0.12), (axis(7.5)[0] + 0.10, 7.45, 0.33 - 0.03 * i), q + n * 0.04 + (0, 0.16 + 0.02 * i, 0.0), q + (0, 0.05, 0)])
     ys = np.linspace(1.75, 7.0, 40)
     pipe = np.array([on_pole(axis, radius, y, riser, 0.034)[0] for y in ys])
     dirty = 1 + 0.12 * noise(np.stack([ys, 0 * ys], 1), 0.9, 3, 3)

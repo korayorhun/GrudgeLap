@@ -35,7 +35,8 @@ def main():
     trees = np.array([(t["x"], -t["z"]) for t in json.load(open(os.path.join(WORLD, "Plan", "trees.json")))["trees"]]); things = [(p["position"][0], -p["position"][2], 0.5 * math.hypot(p["size"][0], p["size"][2]) if p["kind"] != "Field" else 0.0) for p in world["props"] if p["kind"] not in ("Field",)]; rows = []
     scattered = os.path.join(WORLD, "Scatter"); poles = np.zeros((0, 2))      # rows: x, height, z south, yaw, scale, ...
     for name in sorted(os.listdir(scattered)):
-        if not name.endswith(".f32") or not name.startswith(("fence", "poles", "railway", "crossing", "hay", "field", "small", "cow", "willow", "tree", "wood", "rock")): continue
+        # Not what was laid for these very buildings (0.98): the earth at their walls and what lies about them. As obstacles they drove eleven of the sixteen outbuildings to other places.
+        if name.startswith(("small_ground", "small_left")) or not name.endswith(".f32") or not name.startswith(("fence", "poles", "railway", "crossing", "hay", "field", "small", "cow", "willow", "tree", "wood", "rock")): continue
         a = np.fromfile(os.path.join(scattered, name), np.float32)
         if a.size % 9: print("other rows than nine numbers, left out:", name); continue
         a = a.reshape(-1, 9); rows.append(a[:, [0, 2]]); poles = a[:, [0, 2]] if name == "poles.f32" else poles

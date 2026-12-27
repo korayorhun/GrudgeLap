@@ -73,6 +73,7 @@ private:
 		float From = 0.f;
 		float Step = 1.f;
 		float Slid = 0.f;      // how much of the rim has slipped through it at its limits
+		float Taken = 1.f;     // how much of the rim's way it went along with in the last frame, 0 to 1
 	};
 	struct FMotion
 	{

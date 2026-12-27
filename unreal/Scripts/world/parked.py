@@ -7,6 +7,8 @@ import unreal
 
 import built
 import cars
+import heavy
+import shade
 import ue
 from ue import SOURCES, log, mel, scene
 
@@ -27,7 +29,10 @@ def worn(material, key, number, entry):
         else:
             colours["Paint"] = (*entry["paint"], 1.0)
     if "Dust" in scalars:
-        values["Dust"] = entry["dust"] * (entry.get("coat", 1.0) if "Paint" in vectors else 1.0)
+        values["Dust"] = entry["dust"] * (entry.get("coat", 1.0) if "Paint" in vectors or "Runs" in scalars else 1.0)
+    for name in ("Worn", "Runs"):                                                          # the heavy ones' own (heavy.py): scratches and rust, dirt that ran down the walls
+        if name in scalars and name.lower() in entry:
+            values[name] = entry[name.lower()]
     if not values and not colours:
         return material
     return ue.instance(PARKED, f"MI_{number}_{material.get_name().removeprefix('MI_')}", material, scalars=values, vectors=colours)
@@ -54,8 +59,9 @@ def parked():
     level = [a for a in ue.actor_sub.get_all_level_actors() if a is not None]
     posts = []
     for number, entry in enumerate(json.load(open(table, encoding="utf-8"))):
-        index = cars.KEYS.index(entry["car"])
-        car = next((a for a in level if a.actor_has_tag("GLP.Car" + (str(index) if index else ""))), None)
+        index = cars.KEYS.index(entry["car"]) if entry["car"] in cars.KEYS else 0
+        tag = heavy.TAGS.get(entry["car"], "GLP.Car" + (str(index) if index else ""))                   # the traffic's truck and bus stand about like the cars
+        car = next((a for a in level if a.actor_has_tag(tag)), None)
         if car is None:
             log(f"parked: {entry['car']} is not in the level")
             continue
@@ -102,6 +108,7 @@ def parked():
             copy.set_static_mesh(mesh)
             copy.set_mobility(unreal.ComponentMobility.STATIC)
             copy.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+            copy.set_editor_property("receives_decals", "Mdl_Wheel" not in label)                # the shade under the car is the ground's, not its rims' (GlpCarView.cpp, Clone)
             for slot in range(component.get_num_materials()):
                 worn_there = component.get_material(slot)
                 name = worn_there.get_path_name() if worn_there else ""
@@ -117,14 +124,22 @@ def parked():
             count += 1
         # Solid as a car: posts that never give way round its outline, closer than another car is wide (GlpRoadside.cpp, Pole). Nobody sees them.
         body = next((mesh_place for label, _, mesh, mesh_place in ((l, c, m, (m, p)) for l, c, m, p in parts) if label.startswith("Mdl_Body")), None)
-        half_long, half_wide, off = 210.0, 75.0, 0.0
+        half_long, half_wide, off, floor, roof = 210.0, 75.0, 0.0, 16.0, 130.0
         if body is not None:
             box = body[0].get_bounding_box()
             corners = [maths.transform_location(maths.compose_transforms(body[1], maths.compose_transforms(onto, spin)), unreal.Vector(x, y, z)) for x in (box.min.x, box.max.x) for y in (box.min.y, box.max.y) for z in (box.min.z, box.max.z)]
             along = [c.x * math.cos(a) + c.y * math.sin(a) for c in corners]
             half_long, off = (max(along) - min(along)) / 2.0 - 15.0, (max(along) + min(along)) / 2.0
-            half_wide = 70.0                                                                # its box counts the mirrors
-        for along in [half_long * (k / 2.5 - 1.0) for k in range(6)]:
+            half_wide = 125.0 if entry["car"] in heavy.TAGS else 70.0                       # its box counts the mirrors
+            floor, roof = min(c.z for c in corners), max(c.z for c in corners)
+        # The sky it takes from the ground (shade.py).
+        track = math.hypot(middle[1].x - middle[0].x, middle[1].y - middle[0].y) / 200.0
+        base = math.hypot(ahead.x, ahead.y) / 200.0
+        shade.stand(f"Parked-{number}-Shade", "World/Parked", PARKED, unreal.Vector(entry["x"] * 100.0 + math.cos(a) * off, entry["z"] * 100.0 + math.sin(a) * off, entry["height"] * 100.0), nose, right,
+                    half_long / 100.0 + 0.15, track + 0.14, track, (base - off / 100.0, -base - off / 100.0), (wheels[2][1].z - wheels[2][0].z) / 200.0,
+                    min(max(floor / 100.0 + 0.02, 0.10), 0.32), max(roof * 0.0065, 0.5))
+        gaps = max(5, math.ceil(half_long / 60.0))
+        for along in [half_long * (2.0 * k / gaps - 1.0) for k in range(gaps + 1)]:
             for across in ((-half_wide, half_wide) if abs(along) < half_long - 1.0 else (-half_wide * 0.8, 0.0, half_wide * 0.8)):
                 s = along + off
                 posts.append(unreal.Transform(unreal.Vector(entry["x"] * 100.0 + math.cos(a) * s - math.sin(a) * across, entry["z"] * 100.0 + math.sin(a) * s + math.cos(a) * across, entry["height"] * 100.0),

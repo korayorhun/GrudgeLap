@@ -103,6 +103,7 @@ private:
 		int32 Look = 0;                                    // the variant: the number its mesh's name ends with, 0 without one
 		bool bWhite = false, bSteel = false, bSign = false;      // a white marker; a steel gate, a fence on steel posts; a road sign, which gives way as a marker does
 		FBox Box = FBox(ForceInit);                        // cm
+		TWeakObjectPtr<UInstancedStaticMeshComponent> Lines;     // a fence's wires as lines, as many pieces for every bay and in the bays' order (built.py, fence_lines): they come and go with it
 	};
 	/** One of them; its place in Things is its place in the simulation's list. */
 	struct FThing

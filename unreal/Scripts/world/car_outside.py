@@ -12,6 +12,7 @@ cars_join.py hangs on the car (the number plates come from car_plates.py, the ta
   bars       the wide bars of a grille in a material of their own, so that paint.py can give them another finish than the rest of the black trim
   door gaps  a matt black ribbon over slits narrower than a pixel (car_gaps.py)
   fins       plates that stand on edge in the air under the tail, made thicker and dull: as thin as a pixel and as bright as a mirror they flickered
+  rods       an aerial as thick as a pixel of the chase view: the model's own, thinner towards its end, had a gap in every picture, each time at another height
   shield     a black dish behind a steel wheel's holes, through which the day shone
   window     the upright pane behind the seats with the black rubber round it (car_window.py)
   belly      the underside's faces once more, looking up: the engine's sun passes the backs of faces, and what fell in at a lamp's edge lay in the car's shadow as light dashes
@@ -61,13 +62,16 @@ CARS = {
                       (False, (-0.730, -0.130, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"}), (False, (0.130, 0.730, -0.440, -0.245), {"node": "^InnerShell$", "material": "^DiffuseBlockers"})]),
     "brz": dict(tips=[((x, -0.322, 2.130), 0.0440, 0.22, "steel", (0, -0.05, 1)) for x in (-0.312, 0.312)], tyre={"material": "^tyre$"}, grow=1.15, disc=dict(x=(0.0110, 0.0110), inner=0.080, outer=0.1580), valve=True, arches=(0.3135, 0.120)),
     "hothatch": dict(tips=[((-0.480, -0.352, 2.030), 0.0250, 0.34, "aged", (0.0, -0.10, 1))], drop=[{"material": "^uv_2$", "box": [[-0.57, -0.44, 1.45], [-0.28, -0.285, 2.02]]}], tyre={"material": "^uv_2$", "triangles": 9216}, rim=dict(old="^rims$", edge=0.2125, back=-0.095), valve=True),
-    "five": dict(tyre={"material": "^Tire$"}, valve=True),
+    # The rear window's heating wires, 2.7 mm wide, go without another in their place: half a pixel wide they were dark dashes that stood elsewhere in every picture.
+    "five": dict(tyre={"material": "^Tire$"}, valve=True, rods=[((-0.0002, 0.7300, 0.7424), (-0.0002, 1.1044, 0.9548), 0.0050, "rubber")],
+                 drop=[{"node": "^Heating threads", "material": "^Chrome_Detail$"}, {"material": "^detail_1$", "box": [[-0.02, 0.7392, 0.73], [0.02, 1.12, 0.97]]}]),
     "turbohatch": dict(tyre={"material": "^Tyre(Wall|Tread)$"}, valve=True, gaps=[(-0.36, 0.36, -0.435, -0.335), (0.51, 0.66, -0.435, -0.325), (-0.66, -0.51, -0.435, -0.325)]),
     "estate": dict(tips=[((-0.455, -0.428, 2.335), 0.0185, 0.36, "aged", (0.0, -0.07, 1))], tyre={"material": "^Pneu$", "beyond": 0.14},     # nearer the axle the same black stands behind the rim's holes
                    drop=[{"node": "^Object_13_FL@13$"}],                  # a second black disc at the left rear wheel, which does not turn
                    shield=dict(inner=0.030, edge=(0.150, 0.1595), back=0.0050, lip=0.0310), belly=dict(node="^Object_46$", material="^GLP_Paint$", low=(-0.80, -0.45, -1.70), high=(0.80, -0.12, 2.40), lift=0.015)),
     "fleet": dict(throats=[((x, -0.352), 0.18, dict(material="^mat_chrome$")) for x in (0.57, -0.57)], belly=dict(material="^mat_bottom$")),
-    "clio": dict(tyre={"material": "^Material.002$"}, finish={"Enjoliveurs": ((0.37, 0.375, 0.38), 0.8, 0.36)}),
+    "clio": dict(tyre={"material": "^Material.002$"}, finish={"Enjoliveurs": ((0.37, 0.375, 0.38), 0.8, 0.36)}, rods=[((0.0136, 0.8070, 1.4443), (0.0099, 1.0085, 1.6748), 0.0050, "rubber")],
+                 drop=[{"material": "^Dchet$", "box": [[-0.03, 0.812, 1.43], [0.06, 1.03, 1.70]]}]),
 }
 
 
@@ -102,9 +106,10 @@ def small_maps(size=1024):
             height[cut] = tall(u, v, g, c, l)
 
     one = lambda c, like: np.ones(like.shape + (3,), np.float32) * np.array(c, np.float32)
-    # v runs from the lip (0) into the car (1): the tip's own heat has tinted it towards the back, rain and soot spotted it.
+    # v runs from the lip (0) into the car (1): the tip's own heat has tinted it towards the back, rain and soot spotted it. Smoother than 0.3 its rolled lip, a few millimetres of it in the sun, was a
+    # white spark on the bumper in single pictures of the chase view.
     put("steel", lambda u, v, g, c, l: mix(mix(mix(one((0.60, 0.595, 0.585), v), (0.42, 0.335, 0.235), step(v, 0.45, 1.0) * 0.6), DUST, np.clip(0.07 + 0.06 * c, 0, 0.3)), (0.05, 0.045, 0.04), step(0.05 - v + 0.012 * c, 0.0, 0.03) * 0.5),
-        lambda u, v, g, c, l: 0.20 + 0.05 * c + 0.03 * g + 0.10 * v, lambda u, v, g, c, l: 1.0 - np.clip(0.07 + 0.06 * c, 0, 0.3))
+        lambda u, v, g, c, l: 0.32 + 0.05 * c + 0.03 * g + 0.10 * v, lambda u, v, g, c, l: 1.0 - np.clip(0.07 + 0.06 * c, 0, 0.3))
     rust = lambda v, g, c: step(0.55 * c + 0.45 * g + 0.8 * v, 0.55, 1.35)
     put("aged", lambda u, v, g, c, l: mix(mix(one((0.34, 0.325, 0.305), v), (0.105, 0.052, 0.026), rust(v, g, c) * 0.9), DUST, np.clip(0.16 + 0.10 * c, 0, 0.5)),
         lambda u, v, g, c, l: 0.48 + 0.30 * rust(v, g, c) + 0.05 * g, lambda u, v, g, c, l: (1.0 - 0.85 * rust(v, g, c)) * (1 - np.clip(0.16 + 0.10 * c, 0, 0.5)), lambda u, v, g, c, l: 0.05 * g + 0.10 * rust(v, g, c))
@@ -239,6 +244,16 @@ def tip(at, r, length, finish, axis):
     mesh = Mesh()
     turned(mesh, profile, places, 56, 1.0, shade)
     return mesh.placed(frame(at, axis))
+
+
+def rod(foot, top, r, finish):
+    """A round rod of one thickness from foot to top, rounded at its end."""
+    way = np.subtract(top, foot)
+    long = float(np.linalg.norm(way))
+    profile = [(r, 0.0), (r, long / 2), (r, long - r)] + [(r * math.cos(t), long - r + r * math.sin(t)) for t in np.linspace(0, math.pi / 2, 5)[1:]]
+    mesh = Mesh()
+    turned(mesh, profile, [(finish, 0.02 + 0.96 * z / long) for _, z in profile], 14)
+    return mesh.placed(frame(foot, way))
 
 
 def throat(car, at, reach, part):
@@ -656,6 +671,8 @@ def body_parts(key, car, said):
     join = lambda m: mesh.add(*[m.arrays()[i] for i in (0, 1, 2, 4, 3)])
     for at, r, length, finish, axis in said.get("tips", ()):
         join(tip(at, r, length, finish, axis))
+    for foot, top, r, finish in said.get("rods", ()):
+        join(rod(foot, top, r, finish))
     for x0, x1, y0, y1 in said.get("gaps", ()):
         # A sheet of black mesh a hand's breadth behind an opening.
         _, _, z = car.skin(x0 - 0.03, x1 + 0.03, y0 - 0.02, y1 + 0.02, True)

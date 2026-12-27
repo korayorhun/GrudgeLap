@@ -9,6 +9,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Algo/Find.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
@@ -35,12 +36,14 @@
 #include "HAL/PlatformProcess.h"
 #include "GlpAudio.h"
 #include "GlpBirds.h"
+#include "GlpCarShade.h"
 #include "GlpCrash.h"
 #include "GlpRoadside.h"
 #include "GlpHud.h"
 #include "GlpInstance.h"
 #include "GlpInstruments.h"
 #include "GlpLibrary.h"
+#include "GlpMist.h"
 #include "GlpSpace.h"
 #include "GlpStorm.h"
 #include "GlpStructures.h"
@@ -406,6 +409,15 @@ void AGlpGame::BeginPlay()
 			RainAir = FVector2f(static_cast<float>(V[0]), static_cast<float>(V[1]));
 		}
 	}
+	if (FString Text; FParse::Value(FCommandLine::Get(), TEXT("GlpMirror="), Text, false))
+	{
+		if (const TArray<double> V = GlpSpace::Numbers(Text); V.Num() == 3)
+		{
+			MirrorSize = FIntPoint(FMath::Clamp(static_cast<int32>(V[0]), 64, 4096), FMath::Clamp(static_cast<int32>(V[1]), 32, 2048));
+			MirrorEvery = static_cast<uint32>(FMath::Max(V[2], 1.0));
+			bMirrorFixed = true;
+		}
+	}
 	// The driver's seat (0.78, see the class comment).
 	FParse::Value(FCommandLine::Get(), TEXT("GlpFov="), FixedFov);
 	FParse::Value(FCommandLine::Get(), TEXT("GlpDrop="), FixedDrop);
@@ -477,6 +489,15 @@ void AGlpGame::BeginPlay()
 	else
 	{
 		UE_LOG(LogGlpGame, Warning, TEXT("no picture on the glass (M_Windscreen, M_Pane): build the level again with this module"));
+	}
+	FGlpCarShade::Adopt(*GetWorld());
+	if (UMaterialInterface* Lens = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/World/Lens/Materials/M_DashLens.M_DashLens"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		DashLens.Reset(UMaterialInstanceDynamic::Create(Lens, this));
+	}
+	else
+	{
+		UE_LOG(LogGlpGame, Warning, TEXT("no dash camera's lens (M_DashLens): dress the level's step look again"));
 	}
 	if (FString Text; FParse::Value(FCommandLine::Get(), TEXT("GlpWindscreen="), Text, false))
 	{
@@ -705,6 +726,10 @@ void AGlpGame::BeginPlay()
 		bHands = Hands != 0;
 	}
 	ShowHands();
+	if (FString Chosen; FParse::Value(FCommandLine::Get(), TEXT("GlpLens="), Chosen))
+	{
+		bDashcam = Chosen == TEXT("dashcam");
+	}
 	// The picture's preset (0.92): the player's (the settings), -GlpGraphics for a run.
 	if (FString Preset; FParse::Value(FCommandLine::Get(), TEXT("GlpGraphics="), Preset))
 	{
@@ -868,7 +893,7 @@ static void HoldSky(const TArray<AActor*>& Domes, const AActor* Shown)
  * The light of a photographed sky round its horizon as the cube the height fog looks its colour up in: for some heights in degrees (a dome's tags GLP.SkyRound<height>) red,
  * green and blue of each step from the picture's left side on, the dome turned to zero. Below the lowest and above the highest it goes on as it is there.
  */
-static UTextureCube* SkyRoundCube(const TSortedMap<double, TArray<double>>& Round)
+static UTextureCube* SkyRoundCube(const TSortedMap<double, TArray<double>>& Round, bool bMirrored)
 {
 	constexpr int32 Side = 64;
 	TArray<double> Heights;
@@ -900,7 +925,7 @@ static UTextureCube* SkyRoundCube(const TSortedMap<double, TArray<double>>& Roun
 				const double S = (Column + 0.5) / Side * 2.0 - 1.0, T = (Row + 0.5) / Side * 2.0 - 1.0;
 				const FVector Ways[] = { FVector(1.0, -T, -S), FVector(-1.0, -T, S), FVector(S, 1.0, T), FVector(S, -1.0, -T), FVector(S, -T, 1.0), FVector(-S, -T, -1.0) };
 				const FVector& Way = Ways[Face];
-				const double At = FMath::Frac(FMath::Atan2(Way.Y, Way.X) / UE_DOUBLE_TWO_PI) * Steps + Steps - 0.5;
+				const double At = FMath::Frac(FMath::Atan2(bMirrored ? -Way.Y : Way.Y, Way.X) / UE_DOUBLE_TWO_PI) * Steps + Steps - 0.5;
 				const int32 Left = FMath::FloorToInt32(At);
 				const double Up = FMath::RadiansToDegrees(FMath::Atan2(Way.Z, FVector2D(Way).Size()));
 				int32 Upper = 0;
@@ -1063,6 +1088,19 @@ void AGlpGame::ApplyWeather()
 			Light->SetLightColor(Dome && Fill > 0.f ? FLinearColor(Look.SkyFill.R / Fill, Look.SkyFill.G / Fill, Look.SkyFill.B / Fill) : FLinearColor::White);
 		}
 	}
+	// No two clear days have the same air before the range: one is washed by the night's rain, another stands full of summer haze (0.98). By the turn of the skies, so that a picture's name tells its air too.
+	static const float Airs[] = { 1.f, 0.75f, 1.5f, 1.2f, 1.9f, 0.6f, 2.6f, 1.4f };
+	const float FarAir = Look.Air * (bOvercast || Hour == EGlpHour::Night ? 1.f : Airs[FMath::Abs(SkyTurn) % UE_ARRAY_COUNT(Airs)]);
+	Look.Haze *= FarAir;
+	// The night's cold air still lies on the low ground at sunrise, and after rain: one morning thick, another hardly there (0.98).
+	static const float Mists[] = { 1.f, 0.5f, 0.f, 1.4f, 0.8f, 1.7f, 0.25f, 1.1f };
+	FGlpCarShade::SetSkyShare(Look.SkyOnGround);
+	if (IConsoleVariable* Brightest = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRayIntensity")))
+	{
+		// By day single rays that met the sun on a pipe's lip stood in the paint above it as white sparks, a frame long. The lamps in the wet road after sunset need the engine's own measure.
+		Brightest->Set(Hour == EGlpHour::Night || Hour == EGlpHour::Dusk ? 40 : 12, ECVF_SetByCode);
+	}
+	GlpMist::Lay(*this, Look.Mist * Mists[FMath::Abs(SkyTurn) % UE_ARRAY_COUNT(Mists)], Look.MistColour);
 	USkyAtmosphereComponent* Sky = nullptr;
 	for (ASkyAtmosphere* SkyActor : TActorRange<ASkyAtmosphere>(World))
 	{
@@ -1072,8 +1110,10 @@ void AGlpGame::ApplyWeather()
 			if (!SkyFactor.IsSet())
 			{
 				SkyFactor = Sky->SkyAndAerialPerspectiveLuminanceFactor;
+				SkyAir = Sky->AerialPespectiveViewDistanceScale;
 			}
 			Sky->SetSkyAndAerialPerspectiveLuminanceFactor(SkyFactor.GetValue() * Look.SkyFactor);
+			Sky->SetAerialPespectiveViewDistanceScale(SkyAir.GetValue() * FarAir);
 			// Where the fog stands in for the air it has the photograph's colour alone: the engine's own reddened sun in it made brown smog of the range at dusk (0.94).
 			Sky->SetHeightFogContribution(Look.Haze > 0.f ? 0.15f : 1.f);
 			break;
@@ -1122,9 +1162,27 @@ void AGlpGame::ApplyWeather()
 		Sun->SetActorRotation(Look.bLevelSun ? DayRotation.GetValue() : FRotationMatrix::MakeFromX(-Towards).Rotator());
 		if (DomeSun.Num() == 2)
 		{
-			// The dome's picture runs once round from +X towards +Y (Scripts/world/sky_clouds.py dome).
+			// The dome's picture runs once round from +X towards +Y (Scripts/world/sky_clouds.py dome). By day, at sunrise and at dusk every other round of the skies stands in the mirror, turned
+			// about its sun: the clouds are lit as rightly there, and a sky comes back only after twice as many games (0.98). Not at night, whose stars are known.
 			const FVector From = -Sun->GetActorForwardVector();
-			Dome->SetActorRotation(FRotator(0.0, FMath::RadiansToDegrees(FMath::Atan2(From.Y, From.X)) - 360.0 * DomeSun[0], 0.0));
+			const bool bMirrored = !bOvercast && Hour != EGlpHour::Night && FMath::Abs(SkyTurn) / FMath::Max(Photographs.Num(), 1) % 2 == 1;
+			const double Way = bMirrored ? -1.0 : 1.0;
+			const FVector Size = Dome->GetActorScale3D().GetAbs();
+			Dome->SetActorScale3D(FVector(Size.X, Way * Size.Y, Size.Z));
+			Dome->SetActorRotation(FRotator(0.0, FMath::RadiansToDegrees(FMath::Atan2(From.Y, From.X)) - Way * 360.0 * DomeSun[0], 0.0));
+		}
+		else if (Dome && !bOvercast && Hour == EGlpHour::Day)
+		{
+			// The clear day's domes have no GLP.SkySun: they stand as dress.py has turned them to the level's sun. The way into the mirror about that sun and the way back are the same step.
+			const FVector Size = Dome->GetActorScale3D();
+			if ((FMath::Abs(SkyTurn) / FMath::Max(Photographs.Num(), 1) % 2 == 1) != (Size.Y < 0.0))
+			{
+				const FVector From = -Sun->GetActorForwardVector();
+				const double Yaw = 2.0 * FMath::RadiansToDegrees(FMath::Atan2(From.Y, From.X)) - Dome->GetActorRotation().Yaw;
+				Dome->GetRootComponent()->SetMobility(EComponentMobility::Movable);
+				Dome->SetActorScale3D(FVector(Size.X, -Size.Y, Size.Z));
+				Dome->SetActorRotation(FRotator(0.0, Yaw, 0.0));
+			}
 		}
 		// Where the light stands, for the haze it lays on the windscreen's dust (SyncWindscreen).
 		LightTowards = -Sun->GetActorForwardVector();
@@ -1175,7 +1233,7 @@ void AGlpGame::ApplyWeather()
 		Fog->SetFogInscatteringColor(bDeckAir ? DomeHaze : FogColour);
 		// In each direction the light the photograph has there (0.95): a deck is twice as bright on one side as on the other, and with the colour of the range's own side
 		// every hill of the dark sides stood paler than the sky behind it. The component keeps the cube.
-		UTextureCube* Round = bDeckAir ? SkyRoundCube(DomeRound) : nullptr;
+		UTextureCube* Round = bDeckAir ? SkyRoundCube(DomeRound, Dome->GetActorScale3D().Y < 0.0) : nullptr;
 		Fog->SetInscatteringColorCubemap(Round);
 		RoundFog.Reset();
 		if (Round)
@@ -1305,6 +1363,9 @@ void AGlpGame::ApplyWeather()
 		Volume->Settings.FilmGrainIntensity = Look.Grain >= 0.f ? Look.Grain : DayGrain;
 		Volume->Settings.bOverride_ColorGainHighlights = true;
 		Volume->Settings.ColorGainHighlights = FVector4(Look.Highlights, Look.Highlights, Look.Highlights, 1.0);
+		LookContrast = Look.Contrast;
+		LookShadowContrast = Look.ShadowContrast;
+		LookOpenShadow = Look.OpenShadow;
 		// The camera's white balance and shutter follow the light, as a photographer sets them.
 		Volume->Settings.bOverride_WhiteTemp = true;
 		Volume->Settings.WhiteTemp = Look.WhiteTemp > 0.f ? Look.WhiteTemp : DayWhite;
@@ -1450,8 +1511,8 @@ void AGlpGame::ApplyViewLook()
 	// from the driver's seat that left a cabin in the shade four or five stops under it: a black dashboard, black
 	// pillars and a black wheel round a bright windscreen (the owner's report of 14 November 2026: "very dark from some
 	// angles"). The eye sees both at once, so the seat gets local exposure, the engine's local tone mapping, which
-	// scales the contrast below middle grey (the cabin comes up, the road stays), and a quarter of a stop more
-	// exposure. The night keeps its exposure and gets a gentler lift: it lies far under middle grey as a whole, and the day's lift greys the dark; without any (until 0.91) a
+	// scales the contrast below middle grey (the cabin comes up, the road stays), and its surfaces a light of their
+	// own (CabinFill). The night keeps its exposure and gets a gentler lift: it lies far under middle grey as a whole, and the day's lift greys the dark; without any (until 0.91) a
 	// third of the picture was pure black, the cabin above all.
 	UWorld* World = GetWorld();
 	if (!World)
@@ -1475,7 +1536,13 @@ void AGlpGame::ApplyViewLook()
 		Settings.bOverride_LocalExposureMethod = true;
 		Settings.LocalExposureMethod = ELocalExposureMethod::Bilateral;
 		Settings.bOverride_LocalExposureShadowContrastScale = true;
-		Settings.LocalExposureShadowContrastScale = bViewLookInside ? (bNight ? NightCabinShadow : CabinShadow) : bNight ? NightOpenShadow : OpenShadow;
+		Settings.LocalExposureShadowContrastScale = bViewLookInside ? (bNight ? NightCabinShadow : CabinShadow) : LookOpenShadow > 0.f ? LookOpenShadow : bNight ? NightOpenShadow : OpenShadow;
+		// The hour's contrast is found for the open road. In the cabin, whose shapes lie in the picture's darkest quarter, only a third of it is taken (0.98).
+		const float Share = bViewLookInside ? 0.33f : 1.f;
+		Settings.bOverride_ColorContrast = true;
+		Settings.ColorContrast = FVector4(1.0, 1.0, 1.0, 1.f + Share * (LookContrast - 1.f));
+		Settings.bOverride_ColorContrastShadows = true;
+		Settings.ColorContrastShadows = FVector4(1.0, 1.0, 1.0, 1.f + Share * (LookShadowContrast - 1.f));
 		Settings.bOverride_LocalExposureHighlightContrastScale = true;
 		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : bNight ? 1.f : Hour == EGlpHour::Sunrise ? SunriseHighlight : OpenHighlight;
 		Settings.bOverride_LocalExposureDetailStrength = true;
@@ -1603,7 +1670,7 @@ void AGlpGame::BuildNightLamps()
 			750.f, Sodium, 60.f, 80.f, 4500.f, false, nullptr);
 		Lamp.Glow = GlpLamps::Glow(Pole, Pole->GetRootComponent(), FTransform(FRotator(-90.f, 0.f, 0.f), GlpSpace::GodotLocalToUnreal(0.0, 6.45, 1.05)),
 			LampAssets, Sodium, 20000.f, 15.f, GlpLamps::EGlow::AllRound);
-		if (USpotLightComponent* Light = Lamp.Light.Get())
+		if (UPointLightComponent* Light = Lamp.Light.Get())
 		{
 			Light->SetMaxDrawDistance(60000.f);
 			Light->SetMaxDistanceFadeRange(10000.f);
@@ -1615,7 +1682,64 @@ void AGlpGame::BuildNightLamps()
 		}
 		YardLamps.Add(Lamp);
 	}
-	UE_LOG(LogGlpGame, Log, TEXT("night lamps: train %s, %d lit windows, %d yard lamps"), TrainLamp.IsValid() ? TEXT("lamp made") : TEXT("no lamp"), Windows, YardLamps.Num());
+	const int32 InYards = YardLamps.Num();
+	// The lamps that the buildings have as things: buildings_lamps.py says where they are, one tag of the building's actor each,
+	// "GLP.Lamp <kind> <x> <y> <z> [<x> <y> <z> it shines at]", metres in the building's own file. Bulbs of their time, a good deal weaker than
+	// the yards' lamps: the night's picture is exposed for a road that headlamps light, and a brighter room would be a white hole in the wall.
+	struct FKind { const TCHAR* Name; float Candela, Inner, Outer, Reach, Disc; };
+	static const FKind Kinds[] = {
+		{ TEXT("canopy"), 170.f, 46.f, 76.f, 2000.f, 7.f },   // an enamel shade over the forecourt
+		{ TEXT("sign"), 55.f, 24.f, 56.f, 800.f, 5.f },       // a gooseneck over a sign or a door; at 130 the price sign's letters burned out under it
+		{ TEXT("shop"), 42.f, 0.f, 0.f, 1300.f, 0.f },        // a shaded bulb under a ceiling
+		{ TEXT("room"), 110.f, 0.f, 0.f, 900.f, 0.f } };      // the lamps by the window, a hundred watts together
+	const FLinearColor Tungsten = FLinearColor::FromSRGBColor(FColor(255, 201, 142));
+	for (AActor* Building : TActorRange<AActor>(GetWorld()))
+	{
+		for (const FName& Tag : Building->Tags)
+		{
+			FString Said = Tag.ToString();
+			TArray<FString> Words;
+			if (!Said.RemoveFromStart(TEXT("GLP.Lamp ")) || Said.ParseIntoArrayWS(Words) < 4 || !Building->GetRootComponent())
+			{
+				continue;
+			}
+			const FKind* Kind = Algo::FindBy(Kinds, Words[0], [](const FKind& One) { return FString(One.Name); });
+			if (!Kind)
+			{
+				UE_LOG(LogGlpGame, Warning, TEXT("%s: no such lamp: %s"), *Building->GetName(), *Said);
+				continue;
+			}
+			auto Point = [&Words](int32 First) { return GlpSpace::GodotLocalToUnreal(FCString::Atod(*Words[First]), FCString::Atod(*Words[First + 1]), FCString::Atod(*Words[First + 2])); };
+			const FVector At = Point(1);
+			FYardLamp Lamp;
+			Lamp.bIndoors = Kind->Outer <= 0.f;
+			if (Lamp.bIndoors)
+			{
+				Lamp.Light = GlpLamps::Bulb(Building, Building->GetRootComponent(), At, Kind->Candela, Tungsten, Kind->Reach);
+			}
+			else
+			{
+				const FRotator Way = Words.Num() >= 7 ? (Point(4) - At).Rotation() : FRotator(-90.f, 0.f, 0.f);
+				Lamp.Light = GlpLamps::Spot(Building, Building->GetRootComponent(), FTransform(Way, At), Kind->Candela, Tungsten, Kind->Inner, Kind->Outer, Kind->Reach, false, nullptr, false);
+				Lamp.Glow = GlpLamps::Glow(Building, Building->GetRootComponent(), FTransform(Way, At + Way.Vector() * 2.0), LampAssets, Tungsten,
+					GlpLamps::DiscLuminance(Kind->Candela, Kind->Disc), Kind->Disc, GlpLamps::EGlow::Tail);
+			}
+			if (UPointLightComponent* Light = Lamp.Light.Get())
+			{
+				// Without MegaLights every room's shadows cost a map of their own: only near ones are lit there.
+				const float Far = bMegaLightsAvailable ? 60000.f : 14000.f;
+				Light->SetMaxDrawDistance(Far);
+				Light->SetMaxDistanceFadeRange(0.2f * Far);
+				Light->SetVisibility(false);
+			}
+			if (UStaticMeshComponent* Glow = Lamp.Glow.Get())
+			{
+				Glow->SetVisibility(false);
+			}
+			YardLamps.Add(Lamp);
+		}
+	}
+	UE_LOG(LogGlpGame, Log, TEXT("night lamps: train %s, %d lit windows, %d yard lamps, %d in and on buildings"), TrainLamp.IsValid() ? TEXT("lamp made") : TEXT("no lamp"), Windows, InYards, YardLamps.Num() - InYards);
 }
 
 void AGlpGame::ShowNightLamps()
@@ -1627,10 +1751,10 @@ void AGlpGame::ShowNightLamps()
 	const bool bShadows = bLit && bMegaLightsAvailable;
 	for (const FYardLamp& Lamp : YardLamps)
 	{
-		if (USpotLightComponent* Light = Lamp.Light.Get())
+		if (UPointLightComponent* Light = Lamp.Light.Get())
 		{
 			Light->SetVisibility(bLit);
-			Light->SetCastShadows(bShadows);
+			Light->SetCastShadows(bShadows || Lamp.bIndoors);
 		}
 		if (UStaticMeshComponent* Glow = Lamp.Glow.Get())
 		{
@@ -1744,6 +1868,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// The live gauges' pictures and the cloud shadows' material are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
 	CloudShadows.Reset();
+	DashLens.Reset();
 	Birds.Reset();
 	Roadside.Reset();
 	Crash.Reset();
@@ -2450,11 +2575,15 @@ void AGlpGame::FitOutCockpit()
 		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(this);
 		Target->RenderTargetFormat = RTF_RGBA16f;
 		Target->ClearColor = FLinearColor::Black;
-		// Twice the pixels the glass has on a 1080-line screen each way, and its smaller copies: a capture has no anti-aliasing of its own,
+		// Half as many pixels again as the glass has on the screen each way, and its smaller copies: a capture has no anti-aliasing of its own,
 		// and drawn at the glass's own size (768 x 216 until 0.90) wires came out as rows of dots and leaves as single ones.
+		if (MirrorSize == FIntPoint::ZeroValue)
+		{
+			MirrorSize = WindowSize().Y > 1500 ? FIntPoint(1536, 432) : FIntPoint(1152, 324);
+		}
 		Target->bAutoGenerateMips = true;
 		Target->MipsSamplerFilter = TF_Bilinear;
-		Target->InitAutoFormat(1536, 432);
+		Target->InitAutoFormat(MirrorSize.X, MirrorSize.Y);
 		Mirror->TextureTarget = Target;
 		Mirror->CaptureSource = ESceneCaptureSource::SCS_SceneColorHDRNoAlpha;
 		// 26 degrees vertical (the Godot mirror camera's Fov); M_MirrorView counts on both angles.
@@ -2467,8 +2596,8 @@ void AGlpGame::FitOutCockpit()
 		Mirror->PostProcessSettings.ReflectionMethod = EReflectionMethod::None;
 		Mirror->ShowFlags.SetMotionBlur(false);
 		// A second view of the world is paid for in GPU time (the profile of a lap: 53 fps with it drawn in full
-		// every frame). The small picture leaves out shadows, clouds and the screen-space effects and is drawn
-		// every other frame (SyncViews), as the Godot version gives its mirror a lighter environment.
+		// every frame). The small picture leaves out shadows, clouds and the screen-space effects, as the Godot version
+		// gives its mirror a lighter environment, and is not always drawn every frame (TakeMirror).
 		Mirror->ShowFlags.SetDynamicShadows(false);
 		Mirror->ShowFlags.SetCloud(false);
 		Mirror->ShowFlags.SetDistanceFieldAO(false);
@@ -2518,6 +2647,28 @@ void AGlpGame::FitOutCockpit()
 			const bool bLeft = Root->GetActorTransform().InverseTransformPosition(Mesh->Bounds.Origin).X < 0.;
 			Mesh->SetCustomPrimitiveDataFloat(0, bLeft ? -1.f : 1.f);
 		}
+	}
+}
+
+void AGlpGame::TakeMirror(float DeltaSeconds)
+{
+	// One picture costs the card a sixth of its time for a frame. Taken every other frame the road behind runs at half the rate of the one ahead, and every second frame is 4 ms longer than its neighbour. So the
+	// glass gets one every frame, except on a card that reaches the frame rate's cap only without it. The limits lie further apart than what that adds, or the rate would go to and fro.
+	if (const float Cap = GEngine->GetMaxFPS(); !bMirrorFixed && Cap > 0.f)
+	{
+		CardMs = FMath::Lerp(CardMs, static_cast<float>(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles())), FMath::Min(DeltaSeconds * 1.5f, 1.f));
+		const float Load = CardMs * Cap / 1000.f;
+		MirrorEvery = Load < (MirrorEvery == 1 ? 0.95f : 0.87f) || Load > 1.1f ? 1 : 2;
+	}
+	// The window has no size yet when the first session fits the cabin out (BeginPlay), and it may get another one later.
+	if (const FIntPoint Wanted = WindowSize().Y > 1500 ? FIntPoint(1536, 432) : FIntPoint(1152, 324); !bMirrorFixed && Mirror->TextureTarget && Wanted != MirrorSize)
+	{
+		MirrorSize = Wanted;
+		Mirror->TextureTarget->ResizeTarget(Wanted.X, Wanted.Y);
+	}
+	if (++MirrorFrame % MirrorEvery == 0)
+	{
+		Mirror->CaptureSceneDeferred();
 	}
 }
 
@@ -3185,8 +3336,39 @@ void AGlpGame::ShowInside(bool bInside)
 	}
 }
 
+void AGlpGame::SyncLens()
+{
+	if (!DashLens)
+	{
+		return;
+	}
+	if (bDashcam != bDashLensShown)
+	{
+		// The mirror's camera has its own settings and stays without it: the dash camera films the glass, not what a second one would see in it.
+		bDashLensShown = bDashcam;
+		TArray<FWeightedBlendable>& Blendables = Camera->PostProcessSettings.WeightedBlendables.Array;
+		Blendables.RemoveAll([this](const FWeightedBlendable& Blendable) { return Blendable.Object == DashLens.Get(); });
+		if (bDashcam)
+		{
+			Blendables.Add(FWeightedBlendable(1.f, DashLens.Get()));
+		}
+	}
+	if (bDashcam)
+	{
+		// Another noise thirty times a second, as often as such a camera takes a picture.
+		DashLens->SetScalarParameterValue(TEXT("Seed"), static_cast<float>(FMath::Frac(FMath::FloorToDouble(GetWorld()->GetRealTimeSeconds() * 30.0) * 0.61803398875)));
+		DashLens->SetVectorParameterValue(TEXT("Light"), GlpLook::DashLight(Hour, Current.weather, InCockpit()));
+	}
+}
+
+float AGlpGame::LensOpened(float Fov) const
+{
+	return bDashLensShown ? GlpSpace::Opened(Fov, GlpLook::DashBarrel) : Fov;
+}
+
 void AGlpGame::SyncWindscreen(float DeltaSeconds)
 {
+	SyncLens();
 	// The glass before the driver (0.80; the Godot version's Windscreen.Update): drawn in the seat's view only, and only
 	// while it has something to show: rain, a wet day's spray, or the sun within 50 degrees of the view on its dust.
 	const FGlpCarView* Car = PlayerCar();
@@ -3208,14 +3390,25 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 	const float Glare = GlpWindscreen::Glare(Sun, Share * SunOnGlass);
 	// Under a sun's share the picture is only ever drawn for the haze: the rain and a wet day have none.
 	const bool bShow = bSeat && (Water.Any() || GlpWindscreen::Hazy(Sun, Share, bWindscreenShown) || GlassTune.Z > 0.f);
+	// What the drops show is a small picture of its own, which M_Windscreen reads (M_GlassOutside, 0.98; found through the material it belongs to). The two go on and come off together: the reader without
+	// it would find nothing, and the picture without its reader is drawn for nothing (a new game takes only the reader off, NewSession).
+	UMaterialInterface* const Outside = Windscreen ? Windscreen->GetBaseMaterial()->GetNaniteOverride() : nullptr;
+	TArray<FWeightedBlendable>& Blendables = Camera->PostProcessSettings.WeightedBlendables.Array;
+	if (!bShow && Outside)
+	{
+		Blendables.RemoveAll([Outside](const FWeightedBlendable& Blendable) { return Blendable.Object == Outside; });
+	}
 	if (bShow != bWindscreenShown)
 	{
 		// On the camera's own blendables: the mirror's camera and the views from outside do not get it.
 		bWindscreenShown = bShow;
-		TArray<FWeightedBlendable>& Blendables = Camera->PostProcessSettings.WeightedBlendables.Array;
-		Blendables.RemoveAll([this](const FWeightedBlendable& Blendable) { return Blendable.Object == Windscreen; });
+		Blendables.RemoveAll([this, Outside](const FWeightedBlendable& Blendable) { return Blendable.Object == Windscreen || (Outside && Blendable.Object == Outside); });
 		if (bShow)
 		{
+			if (Outside)
+			{
+				Blendables.Add(FWeightedBlendable(1.f, Outside));
+			}
 			Blendables.Add(FWeightedBlendable(1.f, Windscreen));
 		}
 		// The car says where its glass is only while the picture is drawn: the marks have the cabin drawn a second
@@ -3245,7 +3438,16 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 	// rains (the clock itself is a double, FGlpWipers::Clock).
 	Set(TEXT("Wiper"), FVector3f(Wipers.Phase(), FGlpWipers::Sweep, Wipers.Period), FMath::Abs(Current.speed));
 	Set(TEXT("Light"), FVector3f(Glare, GlpWindscreen::Glint(Hour), GlassTune.X), GlassTune.Y);
-	Set(TEXT("SunView"), Sun);
+	// The haze ends at the edge of the glass one sees, which is the scuttle's before it: so far above the glass's own foot, metres up the pane, by the car's number (GlpWindscreen::Blades counts the same).
+	float Lift = 0.037f;
+	switch (CarIndex)
+	{
+	case 0: case 2: case 6: Lift = 0.f; break;     // Testarossa, 205, R12: the glass's own foot shows
+	case 1: Lift = 0.05f; break;                   // McLaren
+	case 7: Lift = 0.016f; break;                  // E-class
+	default: break;
+	}
+	Set(TEXT("SunView"), Sun, Lift);
 	const TStaticArray<GlpWindscreen::FBlade, 2> Blades = GlpWindscreen::Blades(CarIndex, bModelled);
 	Set(TEXT("BladeRests"), FVector3f(Blades[0].Rest, Blades[1].Rest, Blades[0].bPainted ? 1.f : 0.f), Blades[1].bPainted ? 1.f : 0.f);
 	Set(TEXT("BladeLeft"), FVector3f(Blades[0].Pivot.X, Blades[0].Pivot.Y, Blades[0].Reach), Blades[0].Top);
@@ -3281,10 +3483,10 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 	const bool bInside = InCockpit();
 	const FGlpStill* Still = StillClock >= 0.f && !Stills.IsEmpty() ? &Stills[0] : nullptr;
 	ShowInside(bInside);
-	if (Mirror && bInside && (++MirrorFrame & 1) == 0)
+	if (Mirror && bInside)
 	{
 		// From outside the glass keeps its last picture.
-		Mirror->CaptureSceneDeferred();
+		TakeMirror(DeltaSeconds);
 	}
 	FGlpShot Shot;
 	if (Crash && Crash->Replays())
@@ -3292,23 +3494,19 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 		// The recording (FGlpCrash), wheels and all.
 		glp_state Then = Current;
 		Crash->Fill(Then);
+		Car->Ride(0.f, 0.f, 0.f, DeltaSeconds);
 		Car->SetPose(Then.position, Then.orientation);
 		Car->SetWheels(Then);
 		Shot = Crash->Shot(Rig, Then);
 	}
 	else if (!Crash && Current.phase == GLP_PHASE_REPLAY)
 	{
+		Car->Ride(0.f, 0.f, 0.f, DeltaSeconds);
 		Car->SetPose(Current.replay_position, Current.replay_orientation);
 		Shot = Rig.Replay(FVector(Current.replay_position[0], Current.replay_position[1], Current.replay_position[2]), GlpSpace::SimForward(Current.replay_orientation));
 	}
 	else
 	{
-		Car->SetPose(Current.position, Current.orientation);
-		if (Still && Still->Turn != 0.f)
-		{
-			Car->Root()->AddActorWorldRotation(FRotator(0.0, Still->Turn, 0.0));
-		}
-		Car->SetWheels(Current);
 		bool bRough = false;
 		for (int32 i = 0; i < 4; i++)
 		{
@@ -3316,8 +3514,17 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 		}
 		// When the time has run out the car stands, but its state keeps the last speed: the camera's clock stands too, or the picture behind the table trembled on. The step of the event still moved the car.
 		const bool bOver = Current.phase == GLP_PHASE_FINISHED && !Event(Current, GLP_EVENT_TIME_OUT);
-		// The camera behind a wreck stays level, however that tumbles.
-		const FTransform& Its = Car->Root()->GetActorTransform();
+		// From outside the body's swing on its springs needs twice as much to be seen; a dash camera on its foot shakes a little more than the head.
+		const bool bFree = Current.airborne || (Crash && Crash->Wrecked());
+		Car->Ride(Current.speed, bRough ? 1.f : 0.f, bFree ? 0.f : !bInside ? 2.f : bDashcam ? 1.5f : 1.f, bOver ? 0.f : DeltaSeconds);
+		Car->SetPose(Current.position, Current.orientation);
+		if (Still && Still->Turn != 0.f)
+		{
+			Car->Root()->AddActorWorldRotation(FRotator(0.0, Still->Turn, 0.0));
+		}
+		Car->SetWheels(Current);
+		// The camera behind a wreck stays level, however that tumbles; the one behind a sound car does not swing with its body, or nobody would see that.
+		const FTransform& Its = bInside || (Still && Still->Turn != 0.f) ? Car->Root()->GetActorTransform() : Car->Carried();
 		Shot = Rig.Follow(Crash && Crash->Wrecked() && !bInside ? Crash->Followed(Its) : Its, GlpSpace::SimToUnreal(Current.velocity), FMath::Abs(Current.speed),
 			FVector2f(Current.lateral_acceleration, Current.longitudinal_acceleration), bRough ? 1.f : 0.f, bOver ? 0.f : DeltaSeconds);
 	}
@@ -3357,9 +3564,17 @@ void AGlpGame::SyncViews(float DeltaSeconds)
 			constexpr float MostTurn = 13.f;
 			Shot.Rotation = Shot.Rotation * FRotator(0.0, MostTurn * (Narrow - 1.f) * FMath::Clamp(-Rig.Eye.X / 0.3f, -1.f, 1.f), 0.0).Quaternion();
 		}
+		else if (Rig.View == EGlpView::Chase && !FixedCamera && !Orbit && !(Crash && Crash->Replays()) && Current.phase != GLP_PHASE_REPLAY)
+		{
+			// Behind the car a tall window spent its height on asphalt: the horizon stood above its middle and two fifths of it were streaked road under the lens. The camera looks higher there, as a
+			// photographer frames upright: the car in the lower third, the height for the sky and the mountains. Eight degrees in a window of 8:9, none at 16:9, and none where the camera leans (0.98).
+			constexpr float MostRise = 19.f;
+			const float Level = FMath::SmoothStep(0.5f, 0.92f, static_cast<float>(Shot.Rotation.GetUpVector().Z));
+			Shot.Rotation = Shot.Rotation * FRotator(MostRise * (Narrow - 1.f) * Level, 0.0, 0.0).Quaternion();
+		}
 	}
 	Camera->SetWorldLocationAndRotation(Shot.Location, Shot.Rotation);
-	Camera->SetFieldOfView(Shot.HorizontalFov);
+	Camera->SetFieldOfView(LensOpened(Shot.HorizontalFov));
 	SyncWindscreen(DeltaSeconds);
 
 	// The player's lamps (0.77), lit dusk to dawn, the glows also in the rain; the drones' in SyncTrafficAndTrain.
@@ -3457,6 +3672,7 @@ void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 	const bool bMoving = Current.phase == GLP_PHASE_DRIVING || Current.phase == GLP_PHASE_START_ENGINE || (Crash && Current.phase == GLP_PHASE_REPLAY);
 	for (int32 i = 0; i < Drones && i < Bodies.Num() && i < TrafficCars.Num(); i++)
 	{
+		TrafficCars[i]->Ride(Bodies[i].speed, 0.f, Crash && Crash->DroneHit(i) ? 0.f : 2.f, bMoving ? DeltaSeconds : 0.f);
 		TrafficCars[i]->SetPose(Bodies[i].position, Bodies[i].orientation);
 		if (bMoving)
 		{
@@ -3960,6 +4176,10 @@ void AGlpGame::LoadSettings()
 		{
 			bHands = FCString::Atoi(*Value) != 0;
 		}
+		else if (Key == TEXT("lens"))
+		{
+			bDashcam = Value == TEXT("dashcam");
+		}
 		else
 		{
 			// Each car's paint (0.79): paint.<car>, as the Godot version's settings name them.
@@ -3980,6 +4200,7 @@ void AGlpGame::SaveSettings() const
 	{
 		Text += SuitedFor.X < 0 ? FString(TEXT("suited=own\n")) : FString::Printf(TEXT("suited=%dx%d\n"), SuitedFor.X, SuitedFor.Y);
 	}
+	Text += FString::Printf(TEXT("lens=%s\n"), bDashcam ? TEXT("dashcam") : TEXT("natural"));
 	// The paints after the rest: one line for every car that is not in its own colour.
 	FFileHelper::SaveStringToFile(Text + Paints.Lines(), *SavedFile(TEXT("settings.ini")));
 }
@@ -4281,6 +4502,10 @@ void AGlpGame::FillMenu()
 	Add(EGlpMenuLine::Car, FString::Printf(TEXT("CAR: %s"), *CarNameText));
 	Add(EGlpMenuLine::Paint, FString::Printf(TEXT("PAINT: %s"), *(RunPaint.IsSet() ? RunPaint->Name() : PaintName())));
 	Add(EGlpMenuLine::Camera, FString::Printf(TEXT("CAMERA: %s"), ViewName()));
+	if (DashLens)
+	{
+		Add(EGlpMenuLine::Lens, FString::Printf(TEXT("LENS: %s"), bDashcam ? TEXT("DASHCAM") : TEXT("NATURAL")));
+	}
 	Add(EGlpMenuLine::Hands, FString::Printf(TEXT("HANDS ON THE WHEEL: %s"), bHands ? TEXT("ON") : TEXT("OFF")));
 	Add(EGlpMenuLine::Graphics, FString::Printf(TEXT("GRAPHICS: %s"), GlpGraphics::Name(Graphics)));
 	const FIntPoint Window = WindowSize();
@@ -5002,6 +5227,7 @@ FGlpCarView* AGlpGame::StandOnShow(int32 Index, FGlpStand& Stand)
 		const FQuat4f Stands = Nod * Start;
 		const float Position[3] = { StartPosition[0] + Ahead.X * Onward, 0.5f * (Fore + Aft) + Specs[Index].cg_height, StartPosition[2] + Ahead.Z * Onward };
 		const float Orientation[4] = { Stands.X, Stands.Y, Stands.Z, Stands.W };
+		Car->Ride(0.f, 0.f, 0.f, 1.f);   // at rest at once: it would keep the lean of the moment in which the drive was left, wheels and all
 		Car->SetPose(Position, Orientation);
 		Car->SetWheelsAtRest(Specs[Index]);
 		Car->SetBraking(0.f);
@@ -5136,7 +5362,7 @@ void AGlpGame::SyncStage(float DeltaSeconds)
 	const FQuat Look = FRotationMatrix::MakeFromXZ(Middle - Eye, FVector::UpVector).ToQuat()
 		* FRotator(-FMath::RadiansToDegrees(FMath::Atan(At.Y * TanUp)), -FMath::RadiansToDegrees(FMath::Atan(At.X * TanAcross)), 0.f).Quaternion();
 	Camera->SetWorldLocationAndRotation(Eye, Look);
-	Camera->SetFieldOfView(GlpSpace::Opened(GlpSpace::HorizontalFov(Place.Lens), GlpSpace::NarrowLens(Canvas.X, Canvas.Y)));
+	Camera->SetFieldOfView(LensOpened(GlpSpace::Opened(GlpSpace::HorizontalFov(Place.Lens), GlpSpace::NarrowLens(Canvas.X, Canvas.Y))));
 	Focus(FVector::Dist(Eye, Middle));
 	SyncRetroreflection(Car);
 	LayPlants(Car, DeltaSeconds);
@@ -5179,7 +5405,7 @@ void AGlpGame::SyncShowroom(float DeltaSeconds)
 	}
 	const FQuat Look = FRotationMatrix::MakeFromXZ(Aim - Eye, FVector::UpVector).ToQuat();
 	Camera->SetWorldLocationAndRotation(Eye, Look);
-	Camera->SetFieldOfView(GlpSpace::Opened(GlpSpace::HorizontalFov(FGlpShowroom::CameraFov), GlpSpace::NarrowLens(Canvas.X, Canvas.Y)));
+	Camera->SetFieldOfView(LensOpened(GlpSpace::Opened(GlpSpace::HorizontalFov(FGlpShowroom::CameraFov), GlpSpace::NarrowLens(Canvas.X, Canvas.Y))));
 
 	SyncRetroreflection(Car);
 	LayPlants(Car, DeltaSeconds);
@@ -5293,6 +5519,11 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 	case EGlpMenuLine::Hands:
 		bHands = !bHands;
 		ShowHands();
+		SaveSettings();
+		break;
+	case EGlpMenuLine::Lens:
+		bDashcam = !bDashcam;
+		SyncLens();
 		SaveSettings();
 		break;
 	case EGlpMenuLine::Update:

@@ -55,7 +55,7 @@ public sealed class RoadWater : PuddleMap
         // The shader's edges stand 5.05 to 5.4 m from the middle of a road 5.5 m wide each side.
         var beyond = x + 5.5f - halfWidth;
         var field = 0.95f * (wide - 0.5f) + 0.75f * (Tap(1, u, v) - 0.5f) + 0.35f * (Tap(2, u, v) - 0.5f)
-            + 0.15f * track + 0.20f * Even(4.3f, 4.9f, beyond) - 0.45f * Even(5.05f, 5.4f, beyond);
+            + 0.15f * track + Even(4.3f, 4.9f, beyond) * (0.05f + 0.65f * (Tap(2, lateral / 5.3f, distance / 23f) - 0.5f)) - 0.45f * Even(5.05f, 5.4f, beyond);
         return Math.Clamp((field - 0.25f - 0.7f * (1f - Inside(distance))) * 18f, 0f, 1f);
     }
 

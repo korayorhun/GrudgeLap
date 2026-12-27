@@ -31,6 +31,7 @@ namespace
 		{ TEXT("r.Streaming.PoolSize"), { 1200.f, 1800.f, -1.f, 4000.f } },        // MB of textures
 		{ TEXT("r.MaxAnisotropy"), { 8.f, -1.f, -1.f, -1.f } },
 		{ TEXT("r.Nanite.MaxPixelsPerEdge"), { 2.f, 1.4f, -1.f, -1.f } },          // how coarse a triangle may get on the screen
+		{ TEXT("r.Nanite.Tessellation"), { 0.f, -1.f, -1.f, -1.f } },              // the shoulder's stones as relief; without it its shader paints their shade (road_shaders.py)
 	};
 }
 
