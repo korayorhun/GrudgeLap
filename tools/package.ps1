@@ -40,7 +40,8 @@ if (-not $SkipTests) {
         if ($LASTEXITCODE -ne 0) { throw "not built: $suite" }
     }
     $runs = $suites | ForEach-Object -ThrottleLimit 3 -Parallel {
-        $said = dotnet test (Join-Path $using:root $_) -c Release --no-build --nologo -v q
+        # What a failing test says comes on the error stream too: left there it ends this script before the message is written.
+        $said = dotnet test (Join-Path $using:root $_) -c Release --no-build --nologo -v q 2>&1 | ForEach-Object { "$_" }
         [pscustomobject]@{ Suite = $_; Exit = $LASTEXITCODE; Said = $said }
     }
     foreach ($run in $runs) { $run.Said }
