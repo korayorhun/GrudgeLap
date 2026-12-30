@@ -48,6 +48,7 @@ bool FGlpLibrary::Load()
 	Resolve(Step, TEXT("glp_step"));
 	Resolve(FeatherInputs, TEXT("glp_feather_inputs"));
 	Resolve(GroundHeight, TEXT("glp_ground_height"));
+	Resolve(AxisValue, TEXT("glp_axis_value"));
 	Resolve(GetState, TEXT("glp_get_state"));
 	Resolve(MessageText, TEXT("glp_message"));
 	Resolve(Traffic, TEXT("glp_traffic"));

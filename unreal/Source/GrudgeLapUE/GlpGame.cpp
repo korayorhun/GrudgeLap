@@ -721,6 +721,7 @@ void AGlpGame::BeginPlay()
 	Birds = MakeShared<FGlpBirds>(this);
 
 	LoadSettings();
+	Input.Attach();
 	if (int32 Hands = 1; FParse::Value(FCommandLine::Get(), TEXT("GlpHands="), Hands))
 	{
 		bHands = Hands != 0;
@@ -1864,6 +1865,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	// The world is going away with every actor in it: only the simulation's session needs closing.
 	CloseSession(false);
+	Input.Detach();
 	Updater.Shutdown();
 	// The live gauges' pictures and the cloud shadows' material are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
@@ -2280,6 +2282,7 @@ void AGlpGame::NewSession()
 {
 	Scores.Dismiss();
 	bScoreOffered = false;
+	DoneFor = 0.f;
 	RoomCar = INDEX_NONE;
 	CloseSession(true);
 	SkyTurn += DriveTime > 10.f ? 1 : 0;   // a game was driven: the next has another sky; stepping through the cars on the title screen keeps it
@@ -2753,6 +2756,14 @@ void AGlpGame::Tick(float DeltaSeconds)
 		Input.Take(EKeys::Enter);
 		ToggleFullScreen();
 	}
+	Input.LookForPads(FPlatformTime::Seconds(), PauseMenu.bOpen || Room.bOpen || Current.phase == GLP_PHASE_SELECT_TRANSMISSION || Current.phase == GLP_PHASE_FINISHED);
+	if (Input.LostPad() && !PauseMenu.bOpen && !Room.bOpen && !bAttract && (Current.phase == GLP_PHASE_START_ENGINE || Current.phase == GLP_PHASE_DRIVING))
+	{
+		// The pad was pulled out under way: the game waits where it is, as under the menu.
+		UE_LOG(LogGlpGame, Log, TEXT("the pad has gone: the game waits"));
+		OpenMenu();
+		TurnPage(EGlpMenuPage::Lost);
+	}
 	RunUpdater();
 	WatchForTune();
 	if (GlpInstance::Summoned())
@@ -2832,7 +2843,13 @@ void AGlpGame::Tick(float DeltaSeconds)
 	}
 	else
 	{
-		Controls = Input.Drive(DeltaSeconds, FMath::Abs(Current.speed));
+		static const bool bPadDriver = FParse::Param(FCommandLine::Get(), TEXT("GlpPadDriver"));
+		if (glp_inputs Wish{}; bPadDriver && Library->ScriptedInputs(Session, &Wish) == 0)
+		{
+			// The attract mode's driver at a pad (0.99): what it wants goes the long way, as readings of a wheel and two triggers, so that a whole lap can be driven through the profile that is chosen.
+			Input.PlayDriver(Player, Wish);
+		}
+		Controls = Input.Drive(DeltaSeconds, FMath::Abs(Current.speed), Current.gear, Current.transmission == GLP_AUTOMATIC);
 		// A key is all or nothing: the core eases a held key at the limit of grip, as the Godot version's keyboard
 		// driver does (0.78: the Unreal version spun its wheels and locked its brakes under the same keys). A pad's
 		// trigger is a position the player holds, and stays his.
@@ -2898,15 +2915,13 @@ void AGlpGame::Tick(float DeltaSeconds)
 				Scores.Offer(Current.score, Current.credit_best_lap, Current.credit_best_route, CarNameText);
 			}
 		}
-		const int32 Direction = (Input.Down(EKeys::Up) || Input.Down(EKeys::W) || Input.Down(EKeys::Gamepad_DPad_Up) ? 1 : 0)
-			- (Input.Down(EKeys::Down) || Input.Down(EKeys::S) || Input.Down(EKeys::Gamepad_DPad_Down) ? 1 : 0);
-		const bool bLeft = Input.Pressed(EKeys::Left) || Input.Pressed(EKeys::A) || Input.Pressed(EKeys::Gamepad_DPad_Left) || Input.Pressed(EKeys::Gamepad_LeftStick_Left);
-		const bool bRight = Input.Pressed(EKeys::Right) || Input.Pressed(EKeys::D) || Input.Pressed(EKeys::Gamepad_DPad_Right) || Input.Pressed(EKeys::Gamepad_LeftStick_Right);
+		const int32 Direction = (Input.Down(EGlpNav::Up) ? 1 : 0) - (Input.Down(EGlpNav::Down) ? 1 : 0);
 		const bool bConfirm = Input.Pressed(EKeys::Enter) || Input.Pressed(EKeys::SpaceBar) || Input.Pressed(EKeys::Gamepad_FaceButton_Bottom);
-		if (Scores.Update(DeltaSeconds, Direction, bLeft, bRight, bConfirm))
+		if (Scores.Update(DeltaSeconds, Direction, Input.Pressed(EGlpNav::Left), Input.Pressed(EGlpNav::Right), bConfirm))
 		{
 			SaveScores();
 		}
+		DoneFor = Scores.Entering() ? 0.f : DoneFor + DeltaSeconds;
 	}
 
 	if (Event(Current, GLP_EVENT_NEW_BEST_LAP) && (!bAttract || bSaveBest))
@@ -3084,7 +3099,8 @@ bool AGlpGame::HandleMenu()
 	}
 	// Down (the key, S or the d-pad; not the brake trigger, which a resting foot would press) opens the showroom
 	// (0.79, as in the Godot version since 0.25): the cars seen from outside and their paints, before one is taken.
-	if (Input.Pressed(EKeys::Down) || Input.Pressed(EKeys::S) || Input.Pressed(EKeys::Gamepad_DPad_Down))
+	// Nor the left stick, which goes left and right between the cars here and is never pushed quite level.
+	if (Input.Pressed(EGlpNav::Down) && !Input.Pressed(EKeys::Gamepad_LeftStick_Down))
 	{
 		OpenShowroom(false);
 		if (Room.bOpen && Audio)
@@ -3094,8 +3110,8 @@ bool AGlpGame::HandleMenu()
 		return false;
 	}
 	// Left/right flips between the cars the level has; the session is rebuilt around the new one.
-	const bool bLeft = Input.Pressed(EKeys::Left) || Input.Pressed(EKeys::A) || Input.Pressed(EKeys::Gamepad_DPad_Left) || Input.Pressed(EKeys::Gamepad_LeftStick_Left);
-	if (bLeft || Input.Pressed(EKeys::Right) || Input.Pressed(EKeys::D) || Input.Pressed(EKeys::Gamepad_DPad_Right) || Input.Pressed(EKeys::Gamepad_LeftStick_Right))
+	const bool bLeft = Input.Pressed(EGlpNav::Left);
+	if (bLeft || Input.Pressed(EGlpNav::Right))
 	{
 		StepCar(bLeft ? -1 : 1);
 		if (Audio)
@@ -3203,6 +3219,13 @@ void AGlpGame::HandleGlobalKeys()
 	}
 	if (Input.Pressed(EKeys::F5))
 	{
+		NewSession();
+	}
+	if (Current.phase == GLP_PHASE_FINISHED && !bAttract && DoneFor > 1.f && (Input.Pressed(EKeys::Gamepad_FaceButton_Bottom) || Input.Pressed(EKeys::Gamepad_Special_Right)))
+	{
+		// The pad's way to a new game (0.99), which was F5's alone. The title screen that comes next would take the same press for the start.
+		Input.Take(EKeys::Gamepad_FaceButton_Bottom);
+		Input.Take(EKeys::Gamepad_Special_Right);
 		NewSession();
 	}
 	if (Input.Pressed(EKeys::F9))
@@ -4180,6 +4203,14 @@ void AGlpGame::LoadSettings()
 		{
 			bDashcam = Value == TEXT("dashcam");
 		}
+		else if (Key == TEXT("controller"))
+		{
+			Input.Controller = Value == TEXT("wheel") ? EGlpController::MiniWheel : EGlpController::Pad;
+		}
+		else if (Input.Wheel.ReadLine(Key, Value))
+		{
+			// The little wheel's own lines (0.99).
+		}
 		else
 		{
 			// Each car's paint (0.79): paint.<car>, as the Godot version's settings name them.
@@ -4200,7 +4231,7 @@ void AGlpGame::SaveSettings() const
 	{
 		Text += SuitedFor.X < 0 ? FString(TEXT("suited=own\n")) : FString::Printf(TEXT("suited=%dx%d\n"), SuitedFor.X, SuitedFor.Y);
 	}
-	Text += FString::Printf(TEXT("lens=%s\n"), bDashcam ? TEXT("dashcam") : TEXT("natural"));
+	Text += FString::Printf(TEXT("lens=%s\ncontroller=%s\n"), bDashcam ? TEXT("dashcam") : TEXT("natural"), Input.Controller == EGlpController::MiniWheel ? TEXT("wheel") : TEXT("pad")) + Input.Wheel.Lines();
 	// The paints after the rest: one line for every car that is not in its own colour.
 	FFileHelper::SaveStringToFile(Text + Paints.Lines(), *SavedFile(TEXT("settings.ini")));
 }
@@ -4458,9 +4489,7 @@ void AGlpGame::OpenMenu(EGlpMenuLine At)
 		// The storm does not run on behind the menu: a flash that is on would stand there for as long as it is open.
 		Storm->Rest();
 	}
-	FillMenu();
-	PauseMenu.Cursor = FMath::Max(PauseMenu.Find(At), 0);
-	MenuMouse = FVector2f(-1.f, -1.f);
+	TurnPage(EGlpMenuPage::Main, At);
 	Input.Reset();
 	if (Audio)
 	{
@@ -4475,6 +4504,16 @@ void AGlpGame::OpenMenu(EGlpMenuLine At)
 		Player->SetInputMode(Mode);
 		Player->SetShowMouseCursor(true);
 	}
+}
+
+void AGlpGame::TurnPage(EGlpMenuPage Page, EGlpMenuLine At)
+{
+	PauseMenu.Page = Page;
+	PauseMenu.Learning = EGlpShift::Count;
+	PauseMenu.Cursor = 0;
+	FillMenu();
+	PauseMenu.Cursor = FMath::Max(PauseMenu.Find(At), 0);
+	MenuMouse = FVector2f(-1.f, -1.f);
 }
 
 void AGlpGame::CloseMenu()
@@ -4497,16 +4536,55 @@ void AGlpGame::FillMenu()
 	TArray<FGlpMenu::FLine>& Lines = PauseMenu.Lines;
 	Lines.Reset();
 	auto Add = [&Lines](EGlpMenuLine Kind, FString Text) { Lines.Add({ Kind, MoveTemp(Text) }); };
+	PauseMenu.bAside = OnTitle() && !bAttract;
+	PauseMenu.bNoteWarns = false;
+	if (PauseMenu.Page == EGlpMenuPage::Picture)
+	{
+		FillPicturePage();
+		return;
+	}
+	if (PauseMenu.Page == EGlpMenuPage::Controls)
+	{
+		FillControlsPage();
+		return;
+	}
 	Add(EGlpMenuLine::Continue, TEXT("CONTINUE"));
+	if (PauseMenu.Page == EGlpMenuPage::Lost)
+	{
+		Add(EGlpMenuLine::Controls, TEXT("CONTROLS"));
+		PauseMenu.Cursor = FMath::Clamp(PauseMenu.Cursor, 0, Lines.Num() - 1);
+		PauseMenu.bNoteWarns = !Input.HasPad();
+		PauseMenu.Note = Input.HasPad() ? TEXT("the game goes on where it stood") : TEXT("plug it in again, or press ENTER for the keyboard");
+		return;
+	}
 	Add(EGlpMenuLine::NewGame, TEXT("NEW GAME"));
 	Add(EGlpMenuLine::Car, FString::Printf(TEXT("CAR: %s"), *CarNameText));
 	Add(EGlpMenuLine::Paint, FString::Printf(TEXT("PAINT: %s"), *(RunPaint.IsSet() ? RunPaint->Name() : PaintName())));
 	Add(EGlpMenuLine::Camera, FString::Printf(TEXT("CAMERA: %s"), ViewName()));
-	if (DashLens)
+	// The weather and the hour are a credit's: chosen during one, they come with the next game.
+	const bool bTitle = OnTitle();
+	Add(EGlpMenuLine::Weather, FString::Printf(TEXT("WEATHER: %s%s"), WeatherName(), !bTitle && WeatherChoice != SessionWeather ? TEXT("   (NEXT GAME)") : TEXT("")));
+	Add(EGlpMenuLine::Light, FString::Printf(TEXT("LIGHT: %s%s"), LightName(), !bTitle && LightChoice != SessionLight ? TEXT("   (NEXT GAME)") : TEXT("")));
+	Add(EGlpMenuLine::Controls, FString::Printf(TEXT("CONTROLS: %s"), Input.Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("KEYBOARD, GAMEPAD")));
+	Add(EGlpMenuLine::Picture, TEXT("PICTURE AND SCREEN"));
+	Add(EGlpMenuLine::Update, UpdateLine());
+	Add(EGlpMenuLine::Quit, TEXT("QUIT GAME"));
+	PauseMenu.Cursor = FMath::Clamp(PauseMenu.Cursor, 0, Lines.Num() - 1);
+
+	// Under the lines: this copy's version and what its updater says.
+	FString Says = Updater.Running() ? Updater.Status() : Updater.Why();
+	if (Updater.Running() && Says.IsEmpty() && !Updater.Refusal().IsEmpty())
 	{
-		Add(EGlpMenuLine::Lens, FString::Printf(TEXT("LENS: %s"), bDashcam ? TEXT("DASHCAM") : TEXT("NATURAL")));
+		Says = Updater.Refusal();
 	}
-	Add(EGlpMenuLine::Hands, FString::Printf(TEXT("HANDS ON THE WHEEL: %s"), bHands ? TEXT("ON") : TEXT("OFF")));
+	PauseMenu.Note = Says.IsEmpty() ? FString::Printf(TEXT("GrudgeLap v%s"), *VersionText) : FString::Printf(TEXT("v%s   %s"), *VersionText, *Says);
+	PauseMenu.bNoteWarns = Updater.Running() && Updater.Phase() == GLP_UPDATE_FAILED;
+}
+
+void AGlpGame::FillPicturePage()
+{
+	TArray<FGlpMenu::FLine>& Lines = PauseMenu.Lines;
+	auto Add = [&Lines](EGlpMenuLine Kind, FString Text) { Lines.Add({ Kind, MoveTemp(Text) }); };
 	Add(EGlpMenuLine::Graphics, FString::Printf(TEXT("GRAPHICS: %s"), GlpGraphics::Name(Graphics)));
 	const FIntPoint Window = WindowSize();
 	const FIntPoint Picture = PictureSize();
@@ -4520,28 +4598,19 @@ void AGlpGame::FillMenu()
 	{
 		Add(EGlpMenuLine::FrameGeneration, FrameGen.Line());
 	}
-	// The weather and the hour are a credit's: chosen during one, they come with the next game.
-	const bool bTitle = OnTitle();
-	Add(EGlpMenuLine::Weather, FString::Printf(TEXT("WEATHER: %s%s"), WeatherName(), !bTitle && WeatherChoice != SessionWeather ? TEXT("   (NEXT GAME)") : TEXT("")));
-	Add(EGlpMenuLine::Light, FString::Printf(TEXT("LIGHT: %s%s"), LightName(), !bTitle && LightChoice != SessionLight ? TEXT("   (NEXT GAME)") : TEXT("")));
+	if (DashLens)
+	{
+		Add(EGlpMenuLine::Lens, FString::Printf(TEXT("LENS: %s"), bDashcam ? TEXT("DASHCAM") : TEXT("NATURAL")));
+	}
+	Add(EGlpMenuLine::Hands, FString::Printf(TEXT("HANDS ON THE WHEEL: %s"), bHands ? TEXT("ON") : TEXT("OFF")));
 	Add(EGlpMenuLine::Units, FString::Printf(TEXT("UNITS: %s"), bKmh ? TEXT("KM/H") : TEXT("MPH")));
 	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	Add(EGlpMenuLine::FullScreen, FString::Printf(TEXT("FULL SCREEN: %s"), Settings && Settings->GetFullscreenMode() != EWindowMode::Windowed ? TEXT("ON") : TEXT("OFF")));
 	// The counter under the clock (0.81): the Godot version had only its key, F6, which a pad has not.
 	Add(EGlpMenuLine::FrameRate, FString::Printf(TEXT("FRAME RATE: %s"), bFrameRate ? TEXT("SHOWN") : TEXT("HIDDEN")));
-	Add(EGlpMenuLine::Update, UpdateLine());
-	Add(EGlpMenuLine::Quit, TEXT("QUIT GAME"));
+	Add(EGlpMenuLine::Back, TEXT("BACK"));
 	PauseMenu.Cursor = FMath::Clamp(PauseMenu.Cursor, 0, Lines.Num() - 1);
-
-	// Under the lines: this copy's version and what its updater says.
-	FString Says = Updater.Running() ? Updater.Status() : Updater.Why();
-	if (Updater.Running() && Says.IsEmpty() && !Updater.Refusal().IsEmpty())
-	{
-		Says = Updater.Refusal();
-	}
-	PauseMenu.Note = Says.IsEmpty() ? FString::Printf(TEXT("GrudgeLap v%s"), *VersionText) : FString::Printf(TEXT("v%s   %s"), *VersionText, *Says);
-	PauseMenu.bNoteWarns = Updater.Running() && Updater.Phase() == GLP_UPDATE_FAILED;
-	PauseMenu.bAside = bTitle && !bAttract;
+	PauseMenu.Note.Reset();
 	if (const FString Advice = FrameGen.Advice(); !Advice.IsEmpty() && Lines[PauseMenu.Cursor].Kind == EGlpMenuLine::FrameGeneration)
 	{
 		PauseMenu.Note = Advice;
@@ -4549,21 +4618,81 @@ void AGlpGame::FillMenu()
 	}
 }
 
+void AGlpGame::FillControlsPage()
+{
+	TArray<FGlpMenu::FLine>& Lines = PauseMenu.Lines;
+	auto Add = [&Lines](EGlpMenuLine Kind, FString Text) { Lines.Add({ Kind, MoveTemp(Text) }); };
+	const bool bWheel = Input.Controller == EGlpController::MiniWheel;
+	const FGlpWheelSetup& Wheel = Input.Wheel;
+	Add(EGlpMenuLine::Controller, FString::Printf(TEXT("CONTROLLER: %s"), bWheel ? TEXT("MINI WHEEL") : TEXT("GAMEPAD")));
+	if (bWheel)
+	{
+		Add(EGlpMenuLine::Gain, FString::Printf(TEXT("SENSITIVITY: %d %%"), Wheel.Gain));
+		Add(EGlpMenuLine::DeadZone, FString::Printf(TEXT("DEAD ZONE: %d %%"), Wheel.DeadZone));
+		Add(EGlpMenuLine::Centre, FString::Printf(TEXT("SET THE MIDDLE: %+.1f %%"), Wheel.Centre * 100.f));
+		const struct { EGlpMenuLine Kind; const TCHAR* Name; EGlpShift Does; } Shifts[] = { { EGlpMenuLine::ShiftUp, TEXT("SHIFT UP"), EGlpShift::Up }, { EGlpMenuLine::ShiftDown, TEXT("SHIFT DOWN"), EGlpShift::Down },
+			{ EGlpMenuLine::Neutral, TEXT("NEUTRAL"), EGlpShift::Neutral }, { EGlpMenuLine::Reverse, TEXT("REVERSE"), EGlpShift::Reverse } };
+		for (const auto& Shift : Shifts)
+		{
+			const bool bWaits = PauseMenu.Learning == Shift.Does;
+			Add(Shift.Kind, FString::Printf(TEXT("%s: %s"), Shift.Name, bWaits ? TEXT("PRESS THE BUTTON...") : TEXT("")));
+			Lines.Last().Button = bWaits ? FKey() : Wheel.Button(Shift.Does);
+		}
+		Add(EGlpMenuLine::Defaults, TEXT("RESET TO DEFAULTS"));
+	}
+	Add(EGlpMenuLine::Back, TEXT("BACK"));
+	PauseMenu.Cursor = FMath::Clamp(PauseMenu.Cursor, 0, Lines.Num() - 1);
+	const EGlpMenuLine At = Lines[PauseMenu.Cursor].Kind;
+	PauseMenu.bNoteWarns = !Input.HasPad() || Input.HasSparePad();
+	PauseMenu.Note = !Input.HasPad() ? TEXT("no controller found: plug it in")
+		: Input.HasSparePad() ? TEXT("two controllers: the game hears the one plugged in first")
+		: At == EGlpMenuLine::Controller && !bWheel ? TEXT("a little wheel in the left stick's place? press right")
+		: At == EGlpMenuLine::Gain ? TEXT("more: less turning of the wheel for the same bend")
+		: At == EGlpMenuLine::DeadZone ? TEXT("if the car pulls to a side on a straight, a little more")
+		: At == EGlpMenuLine::Centre ? TEXT("let go of the wheel, then press A")
+		: At >= EGlpMenuLine::ShiftUp && At <= EGlpMenuLine::Reverse ? TEXT("press A, then the button you want for it")
+		: TEXT("turn and press: what the game hears stands above");
+}
+
 void AGlpGame::RunMenu(APlayerController* Player)
 {
 	FillMenu();
 	const int32 Count = PauseMenu.Lines.Num();
-	// Back to the game: Esc, Space, the pad's B or its Back.
-	if (Input.Pressed(EKeys::Escape) || Input.Pressed(EKeys::SpaceBar) || Input.Pressed(EKeys::Gamepad_FaceButton_Right) || Input.Pressed(EKeys::Gamepad_Special_Left))
+	if (PauseMenu.Learning != EGlpShift::Count)
 	{
+		// The next button pressed gets the work; what gives a menu's way out leaves it as it was.
+		const FKey Key = Input.PressedFree();
+		if (Key.IsValid() || Input.Pressed(EGlpNav::Back) || Input.Pressed(EGlpNav::Take) || Input.Pressed(EKeys::SpaceBar))
+		{
+			if (Input.Wheel.Assign(PauseMenu.Learning, Key))
+			{
+				SaveSettings();
+				if (Audio)
+				{
+					Audio->Chime();
+				}
+			}
+			PauseMenu.Learning = EGlpShift::Count;
+		}
+		FillMenu();
+		return;
+	}
+	// Back to the game: Esc, Space, the pad's B or its Back; from a page to the menu it was opened from.
+	if (Input.Pressed(EGlpNav::Back) || Input.Pressed(EKeys::SpaceBar))
+	{
+		if (PauseMenu.Page == EGlpMenuPage::Picture || PauseMenu.Page == EGlpMenuPage::Controls)
+		{
+			TurnPage(EGlpMenuPage::Main, PauseMenu.Page == EGlpMenuPage::Picture ? EGlpMenuLine::Picture : EGlpMenuLine::Controls);
+			return;
+		}
 		CloseMenu();
 		return;
 	}
-	if (Input.Pressed(EKeys::Up) || Input.Pressed(EKeys::W) || Input.Pressed(EKeys::Gamepad_DPad_Up))
+	if (Input.Pressed(EGlpNav::Up))
 	{
 		PauseMenu.Cursor = (PauseMenu.Cursor + Count - 1) % Count;
 	}
-	if (Input.Pressed(EKeys::Down) || Input.Pressed(EKeys::S) || Input.Pressed(EKeys::Gamepad_DPad_Down))
+	if (Input.Pressed(EGlpNav::Down))
 	{
 		PauseMenu.Cursor = (PauseMenu.Cursor + 1) % Count;
 	}
@@ -4582,15 +4711,15 @@ void AGlpGame::RunMenu(APlayerController* Player)
 		}
 	}
 	const EGlpMenuLine Kind = PauseMenu.Lines[PauseMenu.Cursor].Kind;
-	if (bClicked || Input.Pressed(EKeys::Enter) || Input.Pressed(EKeys::Gamepad_FaceButton_Bottom) || Input.Pressed(EKeys::Gamepad_Special_Right))
+	if (bClicked || Input.Pressed(EGlpNav::Take))
 	{
 		TakeMenuLine(Kind, 0);
 	}
-	else if (Input.Pressed(EKeys::Left) || Input.Pressed(EKeys::A) || Input.Pressed(EKeys::Gamepad_DPad_Left) || Input.Pressed(EKeys::Gamepad_LeftStick_Left))
+	else if (Input.Pressed(EGlpNav::Left))
 	{
 		TakeMenuLine(Kind, -1);
 	}
-	else if (Input.Pressed(EKeys::Right) || Input.Pressed(EKeys::D) || Input.Pressed(EKeys::Gamepad_DPad_Right) || Input.Pressed(EKeys::Gamepad_LeftStick_Right))
+	else if (Input.Pressed(EGlpNav::Right))
 	{
 		TakeMenuLine(Kind, 1);
 	}
@@ -4872,12 +5001,12 @@ void AGlpGame::CloseShowroom(bool bTake)
 void AGlpGame::RunShowroom(APlayerController* Player, float DeltaSeconds)
 {
 	const FVector2f Canvas = HudCanvas();
-	const bool bLeft = Input.Pressed(EKeys::Left) || Input.Pressed(EKeys::A) || Input.Pressed(EKeys::Gamepad_DPad_Left) || Input.Pressed(EKeys::Gamepad_LeftStick_Left);
-	const bool bRight = Input.Pressed(EKeys::Right) || Input.Pressed(EKeys::D) || Input.Pressed(EKeys::Gamepad_DPad_Right) || Input.Pressed(EKeys::Gamepad_LeftStick_Right);
-	const bool bUp = Input.Pressed(EKeys::Up) || Input.Pressed(EKeys::W) || Input.Pressed(EKeys::Gamepad_DPad_Up);
-	const bool bDown = Input.Pressed(EKeys::Down) || Input.Pressed(EKeys::S) || Input.Pressed(EKeys::Gamepad_DPad_Down);
-	const bool bEscape = Input.Pressed(EKeys::Escape) || Input.Pressed(EKeys::Gamepad_FaceButton_Right) || Input.Pressed(EKeys::Gamepad_Special_Left);
-	const bool bEnter = Input.Pressed(EKeys::Enter) || Input.Pressed(EKeys::Gamepad_FaceButton_Bottom) || Input.Pressed(EKeys::Gamepad_Special_Right);
+	const bool bLeft = Input.Pressed(EGlpNav::Left);
+	const bool bRight = Input.Pressed(EGlpNav::Right);
+	const bool bUp = Input.Pressed(EGlpNav::Up);
+	const bool bDown = Input.Pressed(EGlpNav::Down);
+	const bool bEscape = Input.Pressed(EGlpNav::Back);
+	const bool bEnter = Input.Pressed(EGlpNav::Take);
 	const bool bSpace = Input.Pressed(EKeys::SpaceBar);
 	const bool bMix = Input.Pressed(EKeys::C) || Input.Pressed(EKeys::Gamepad_FaceButton_Top);
 	bool bChime = false;
@@ -4904,8 +5033,7 @@ void AGlpGame::RunShowroom(APlayerController* Player, float DeltaSeconds)
 			{
 				Room.Picker->MoveFocus(bUp ? -1 : 1);
 			}
-			const int32 Held = (Input.Down(EKeys::Right) || Input.Down(EKeys::D) || Input.Down(EKeys::Gamepad_DPad_Right) || Input.Down(EKeys::Gamepad_LeftStick_Right) ? 1 : 0)
-				- (Input.Down(EKeys::Left) || Input.Down(EKeys::A) || Input.Down(EKeys::Gamepad_DPad_Left) || Input.Down(EKeys::Gamepad_LeftStick_Left) ? 1 : 0);
+			const int32 Held = (Input.Down(EGlpNav::Right) ? 1 : 0) - (Input.Down(EGlpNav::Left) ? 1 : 0);
 			if (Room.Picker->Nudge(Held, (bRight ? 1 : 0) - (bLeft ? 1 : 0), DeltaSeconds))
 			{
 				Room.ApplyPicker();
@@ -5537,6 +5665,62 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		{
 			SaveSettings();
 			FPlatformMisc::RequestExit(false);
+		}
+		break;
+	case EGlpMenuLine::Controls:
+	case EGlpMenuLine::Picture:
+		if (Direction >= 0)
+		{
+			TurnPage(Line == EGlpMenuLine::Picture ? EGlpMenuPage::Picture : EGlpMenuPage::Controls);
+		}
+		break;
+	case EGlpMenuLine::Back:
+		if (Direction <= 0)
+		{
+			TurnPage(EGlpMenuPage::Main, PauseMenu.Page == EGlpMenuPage::Picture ? EGlpMenuLine::Picture : EGlpMenuLine::Controls);
+		}
+		break;
+	case EGlpMenuLine::Controller:
+		Input.Controller = Input.Controller == EGlpController::Pad ? EGlpController::MiniWheel : EGlpController::Pad;
+		Input.Reset();
+		SaveSettings();
+		break;
+	case EGlpMenuLine::Gain:
+		Input.Wheel.Gain = FMath::Clamp(Input.Wheel.Gain + Step * 10, FGlpWheelSetup::LeastGain, FGlpWheelSetup::MostGain);
+		SaveSettings();
+		break;
+	case EGlpMenuLine::DeadZone:
+		Input.Wheel.DeadZone = FMath::Clamp(Input.Wheel.DeadZone + Step, 0, FGlpWheelSetup::MostDeadZone);
+		SaveSettings();
+		break;
+	case EGlpMenuLine::Centre:
+		if (Direction == 0)
+		{
+			// Further off than a wheel lets go to is a wheel that is being held.
+			Input.Wheel.Centre = FMath::Abs(Input.RawSteer()) <= 0.3f ? Input.RawSteer() : Input.Wheel.Centre;
+			SaveSettings();
+		}
+		break;
+	case EGlpMenuLine::ShiftUp:
+	case EGlpMenuLine::ShiftDown:
+	case EGlpMenuLine::Neutral:
+	case EGlpMenuLine::Reverse:
+		if (const EGlpShift Does = static_cast<EGlpShift>(static_cast<int32>(Line) - static_cast<int32>(EGlpMenuLine::ShiftUp)); Direction == 0)
+		{
+			PauseMenu.Learning = Does;
+		}
+		else
+		{
+			const TConstArrayView<FKey> Free = FGlpWheelSetup::Free();
+			Input.Wheel.Assign(Does, Free[(Free.Find(Input.Wheel.Button(Does)) + Free.Num() + Step) % Free.Num()]);
+			SaveSettings();
+		}
+		break;
+	case EGlpMenuLine::Defaults:
+		if (Direction == 0)
+		{
+			Input.Wheel = FGlpWheelSetup();
+			SaveSettings();
 		}
 		break;
 	}

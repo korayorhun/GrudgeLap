@@ -300,10 +300,17 @@ and the night's sounds for an ambience in `GlpAudio`.
   with a film's black bars and the speed, gear and revs set in the lower one. C steps seat, chase, film;
   `-GlpView=cockpit|chase|film`.
 - **The menu** (T1; `GlpMenu.h`, `AGlpGame::RunMenu`, drawn by `GlpHud`). Esc or the pad's Back: CONTINUE, NEW GAME,
-  CAR (since 0.79 it opens the showroom), PAINT (0.79), CAMERA, LENS (0.98: the picture as the eye sees it, or as a small wide-angle camera does), the upscaler's lines, DLSS FRAME GENERATION (0.92), WEATHER, LIGHT, UNITS, FULL SCREEN, FRAME RATE (0.81), the updater's line, QUIT GAME; up and down
+  CAR (since 0.79 it opens the showroom), PAINT (0.79), CAMERA, WEATHER, LIGHT, and since 0.99 two pages, CONTROLS and PICTURE AND SCREEN (graphics, resolution, the upscaler's lines, DLSS FRAME GENERATION (0.92), LENS (0.98: the
+  picture as the eye sees it, or as a small wide-angle camera does), the hands, units, full screen, FRAME RATE (0.81)), the updater's line, QUIT GAME; up and down
   choose, left and right change, Enter or a click takes a line. The game holds still and silent behind it
   (`GlpAudio::SetHush`). For checks the keys are scripted as everywhere (`-GlpKeys=3:Escape+4:Up+5:Enter`) and so is
   the mouse, which a hidden window never has: `-GlpMouse=6:800,420+7:800,420:click`, in the HUD's 1600 x 900 canvas.
+
+- **The pad and the little wheel** (U7, 0.99; `GlpInput`, the CONTROLS page). An axis is read by the core's `glp_axis_value` (`physics/Controls/ControlAxis.cs`, unit-tested apart from any engine): rest, both
+  ends, dead zone, curve, gain. The MINI WHEEL profile takes the left stick's axis before the engine's own dead zone (`UPlayerInput::GetRawKeyValue`); the GAMEPAD profile and the keyboard are 0.98.0's sums, which
+  `-GlpSelfTest` checks number for number against a copy of them. `-GlpAxes=3-9:RT=1+4-6:LX=0~0.5` plays a pad's axes through the engine, `-GlpUnplug=<from>-<to>` pulls the pad out, `-GlpPadDriver` puts the attract mode's
+  driver at the wheel and the triggers of whichever profile is chosen, `-GlpAxisLog` writes what is read. The whole way from the driver on, plugging in and out included, is tried with a pad that is not there:
+  `tools/fake-pad`.
 
 ## The showroom and the paints (0.79)
 

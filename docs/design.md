@@ -5014,6 +5014,26 @@ false motion vector would have the motion blur smear the figure. Land that comes
 **A start in some hundreds hung the graphics card.** During this release's trials one start ended in its fifth picture with DXGI_ERROR_DEVICE_HUNG and a read of an address that is not there: Nanite's virtual shadow maps on the card's main queue, Lumen's screen probes on the compute queue beside them. Others report the same of engine
 5.8.4 (13 of 44 cold starts as the engine comes, none of 13 with Lumen's diffuse light on the main queue). `r.Lumen.DiffuseIndirect.AsyncCompute=0` in DefaultEngine.ini does that, and measured by turns within one start (six views, 36 measurements) it costs nothing that can be told from chance (-0.1 of 23.6 ms, the views' own scatter 0.6).
 
+### A little wheel on a pad, hints that read from a sofa, and a pad pulled out (0.99.0)
+
+- **What a little wheel met in 0.98.** Two dead zones lay on top of each other: the engine's own on `Gamepad_LeftX` (0.25, then stretched back to 0..1) and the game's (0.12 of what was left), and behind them the
+  stick's 1.6 power. Together the first 34 % of the travel did nothing and half a turn gave 10 % of the lock (measured through the engine with `-GlpAxes`: raw 0.33 gives 0, 0.40 gives 2 %, 0.60 gives 23 %). That is
+  right for a thumb and hopeless for a wheel that turns 47 degrees to each side. The d-pad, which such a module moves to the buttons on the pad's back, was gas, brake and steering.
+- **A profile, not a guess.** A pad does not say that a wheel sits in it, so the player chooses (CONTROLS: GAMEPAD or MINI WHEEL, kept as `controller=`). The profile reads the axis as the device gives it
+  (`GetRawKeyValue`) and puts it through `ControlAxis`: rest, both ends, dead zone (2 % by default, a degree of the module's turn), gain; a straight line, with no rate limit. The speed-dependent lock stays, as the owner
+  asked. The four back buttons get shift up, shift down, neutral and reverse; which button sends which direction of the d-pad is not documented, so any of them (and the shoulders and the sticks' presses) can be
+  given any of the four by pressing it. With the automatic gearbox the two shift buttons are reverse and forward, as a lever goes.
+- **The arithmetic is the core's** (`physics/Controls/ControlAxis.cs`, `glp_axis_value`, ABI 14): inverted axes, pedals that read full scale at rest and two pedals on one axis are only other choices of rest and ends.
+  Real wheel sets, the next step, need exactly that. Unit tests cover it without an engine.
+- **The keyboard and an ordinary pad drive as before.** The self test keeps 0.98.0's sums word for word and drives them beside today's through 200,000 random frames; every number has to be identical.
+- **Everything without the keyboard.** The d-pad and the right stick go through the menus, A on the table of scores begins a new game (a second after the last initial, so that the press that took it does not), and the
+  hints name the pad's buttons as drawn signs in type of about 30 units (36 pixels at 1080 lines) for as long as the hands are on the pad. The menu's nineteen lines at 24 units became a page of eleven at 31
+  and two pages behind it.
+- **A pad pulled out under way** holds the game as the menu does. The engine looks for a new pad a single time when Windows reports a change; if the driver answers later than that the pad stays unseen, so while there
+  is none the game has it look once a second (`XInput.ForceControllerStateUpdate`), on the title screen and in the menus only: an empty socket is slow to answer.
+- **Tried without the hardware.** The pad had not arrived: a stand-in for `XINPUT1_4.dll` (`tools/fake-pad`) played the way through title, menu, driving, unplugging and plugging in, and the attract mode's driver drove
+  whole laps through the profile's axis and triggers (`-GlpPadDriver`): 93.6 s a lap, 94.5 s through the stick's curve, with the same car and driver. A button reaches the game in the frame in which it is polled.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

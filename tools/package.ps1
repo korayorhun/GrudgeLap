@@ -8,17 +8,21 @@
 #   README.md, LICENSE, THIRD_PARTY.md, CREDITS-car-models.txt
 # Then it starts the packaged game once, hidden and silent, and checks that it reaches the road.
 # The level is not built here: it is the one on disk (unreal\Scripts\build.cmd), as it was last looked at.
-# Usage: .\tools\package.ps1 [-SkipTests] [-SkipSmoke] [-EditorAsBuilt] [-GameAsBuilt] [-Engine C:\UE\5.8]
+# Usage: .\tools\package.ps1 [-SkipTests] [-SkipSmoke] [-EditorAsBuilt] [-GameAsBuilt] [-ContentAsCooked] [-Engine C:\UE\5.8]
 # -EditorAsBuilt: the editor's module is not built here, it stands as it is (0.90: after an update of Visual Studio the engine's build tool wants to build the
 # whole editor again for one changed file, hours of work; the module can be compiled and linked alone, and the cook only loads it).
 # -GameAsBuilt: the same for the game's own executable. A release made in a second copy of the project, while the work goes on in the first, takes the
 # executable (unreal\Binaries\Win64\GrudgeLapUE.exe and .target) from there: the game has its own build of the engine, and in a new folder that is all of the
 # engine again, over an hour.
+# -ContentAsCooked: nothing is cooked; what the last cook left (unreal\Saved\Cooked\Windows, which names its place in the engine's store) is staged again. For a version that
+# changes the program and its settings alone (0.99): its pictures, models and sounds are then the last version's to the byte, whatever stands half done in the level. The
+# editor's module is not needed for it. Not for a version that adds a class or a property to what the level stores.
 param(
     [switch]$SkipTests,
     [switch]$SkipSmoke,
     [switch]$EditorAsBuilt,
     [switch]$GameAsBuilt,
+    [switch]$ContentAsCooked,
     [string]$Engine = $(if ($env:UE_ROOT) { $env:UE_ROOT } else { 'C:\UE\5.8' })
 )
 $ErrorActionPreference = 'Stop'
@@ -72,7 +76,12 @@ function Assert-AsBuilt([string]$Binary, [string]$Name) {
     $newer = @($compiled | Where-Object { $_.LastWriteTime -gt (Get-Item $Binary).LastWriteTime })
     if ($newer.Count -gt 0) { throw "$Name is older than $($newer[0].Name): build it first" }
 }
-if ($EditorAsBuilt) {
+$cook = '-cook'
+if ($ContentAsCooked) {
+    $store = Join-Path $root 'unreal\Saved\Cooked\Windows\ue.projectstore'
+    if (-not (Test-Path $store)) { throw "nothing is cooked yet: $store" }
+    $cook = '-skipcook'
+} elseif ($EditorAsBuilt) {
     Assert-AsBuilt (Join-Path $root 'unreal\Binaries\Win64\UnrealEditor-GrudgeLapUE.dll') "the editor's module"
 } else {
     $editorLog = Join-Path $root 'build\package-editor.log'
@@ -128,7 +137,7 @@ if (Test-Path (Join-Path $reference 'global.utoc')) { $reuse = @("-ReferenceCont
 if (Test-Path $archive) { Remove-Item $archive -Recurse -Force }
 
 Write-Host "packaging (the log: $log)"
-& $uat BuildCookRun "-project=$project" -noP4 -platform=Win64 -clientconfig=Development $build -cook -stage -pak -archive "-archivedirectory=$archive" "-applocaldirectory=$appLocal" @reuse -unattended -nocompileeditor *> $log
+& $uat BuildCookRun "-project=$project" -noP4 -platform=Win64 -clientconfig=Development $build $cook -stage -pak -archive "-archivedirectory=$archive" "-applocaldirectory=$appLocal" @reuse -unattended -nocompileeditor *> $log
 if ($LASTEXITCODE -ne 0) { throw "packaging failed: see $log" }
 # A material whose shaders did not compile is cooked all the same, and the game draws the engine's default material
 # in its place; nothing fails. The editor compiles only the shaders it draws with, the cook every shader a material

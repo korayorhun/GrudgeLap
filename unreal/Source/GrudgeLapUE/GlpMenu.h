@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GlpFrameGen.h"
 #include "GlpGraphics.h"
+#include "GlpInput.h"
 
 /** What a line of the Esc menu is for. */
 enum class EGlpMenuLine : uint8
@@ -26,7 +27,26 @@ enum class EGlpMenuLine : uint8
 	Hands,
 	Update,
 	Quit,
+	// The two pages (0.99) and what stands on the second.
+	Controls,
+	Picture,
+	Back,
+	Controller,
+	Gain,
+	DeadZone,
+	Centre,
+	ShiftUp,
+	ShiftDown,
+	Neutral,
+	Reverse,
+	Defaults,
 };
+
+/**
+ * The menu's pages (0.99). Until 0.98 it was one page of nineteen lines, which filled the screen in type that nobody reads from a sofa: what belongs to the picture and to the controls has moved to
+ * pages of its own, and the type is half as large again. Lost is the menu as it opens by itself when the pad is pulled out under way.
+ */
+enum class EGlpMenuPage : uint8 { Main, Picture, Controls, Lost };
 
 /**
  * The Esc menu (0.78), the Godot version's PauseMenu with the Unreal version's own lines: the upscaler's mode (DLSS on
@@ -40,9 +60,13 @@ struct FGlpMenu
 	{
 		EGlpMenuLine Kind = EGlpMenuLine::Continue;
 		FString Text;
+		FKey Button;   // drawn after the text: the pad's button that has this line's work
 	};
 
 	bool bOpen = false;
+	EGlpMenuPage Page = EGlpMenuPage::Main;
+	/** The work that waits for a button to be pressed (the CONTROLS page), Count while none does. */
+	EGlpShift Learning = EGlpShift::Count;
 	int32 Cursor = 0;
 	TArray<FLine> Lines;
 	/** One line under the choices: what the updater says, or what a choice waits for. */
@@ -52,14 +76,18 @@ struct FGlpMenu
 	/** On the title screen (0.93) the panel stands where the title's type does and leaves the car in sight, so that a paint or a camera can be seen as it is chosen. */
 	bool bAside = false;
 
-	static constexpr float Width = 680.f;
-	static constexpr float Margin = 40.f;       // from the panel's edge to a line's box
-	static constexpr float LineTop = 90.f;      // from the panel's top to the first line's box
-	static constexpr float LinePitch = 36.f;    // nineteen lines on a canvas 900 high
-	static constexpr float LineHeight = 33.f;
-	static constexpr float Foot = 104.f;        // under the last line: the note and the keys
+	static constexpr float Width = 800.f;
+	static constexpr float Margin = 30.f;       // from the panel's edge to a line's box
+	static constexpr float LineTop = 92.f;      // from the panel's top to the first line's box
+	static constexpr float LinePitch = 53.f;    // twelve lines on a canvas 900 high, or ten and the axes
+	static constexpr float LineHeight = 48.f;
+	static constexpr float FontSize = 31.f;     // read from five to six metres off (0.99)
+	static constexpr float Foot = 112.f;        // under the last line: the note and the keys
+	static constexpr float Axes = 112.f;        // the CONTROLS page's live readings, over the foot
 
-	float Height() const { return LineTop + Lines.Num() * LinePitch + Foot; }
+	/** The live readings of the wheel and the pedals stand under the lines. */
+	bool ShowsAxes() const { return Page == EGlpMenuPage::Controls; }
+	float Height() const { return LineTop + Lines.Num() * LinePitch + (ShowsAxes() ? Axes : 0.f) + Foot; }
 
 	/** The panel's top left corner on a canvas of the given size. */
 	FVector2f Origin(const FVector2f& Canvas) const

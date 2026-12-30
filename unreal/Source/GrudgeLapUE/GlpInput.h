@@ -6,6 +6,44 @@
 
 class APlayerController;
 
+/** Which way the pad is read (0.99): chosen on the menu's CONTROLS page and kept. */
+enum class EGlpController : uint8
+{
+	Pad,         // a gamepad's stick, on the curve it has had since the Godot version
+	MiniWheel,   // a pad with a little wheel in the place of its left stick (Thrustmaster's eSwap module): the wheel's own turn, straight
+};
+
+/** What a button of the pad can be told to do while the little wheel steers. */
+enum class EGlpShift : uint8 { Up, Down, Neutral, Reverse, Count };
+
+/** The ways through a menu, whatever is pressed for them. */
+enum class EGlpNav : uint8 { Up, Down, Left, Right, Take, Back };
+
+/**
+ * The little wheel's settings. Such a module gives no more than the left stick's sideways axis (it turns some 95 degrees and centres itself), and it moves what the d-pad
+ * sends to four buttons on the pad's back: those must not be the gas and the brake while driving, so here they shift, and which one does what is the player's to say.
+ */
+struct FGlpWheelSetup
+{
+	static constexpr int32 LeastGain = 50, MostGain = 200, MostDeadZone = 20;
+	int32 Gain = 100;       // %: how much of the lock the wheel's whole turn gives; at 200 half the turn gives all of it
+	int32 DeadZone = 2;     // % of the turn either side of the middle that is straight ahead: a degree of the module's
+	float Centre = 0.f;     // what the axis reads with the wheel let go
+	FKey Buttons[static_cast<int32>(EGlpShift::Count)] = { EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down };
+
+	/** The steering, -1 to 1, at a raw reading of the axis (the core's glp_axis_value). */
+	float Read(float Raw) const;
+	const FKey& Button(EGlpShift Does) const { return Buttons[static_cast<int32>(Does)]; }
+	/** Gives a button its work; one that had other work changes places with it. False for a button that has fixed work (A, B, X, Y, the two in the middle). */
+	bool Assign(EGlpShift Does, const FKey& Key);
+	bool Uses(const FKey& Key) const;
+	/** The buttons that can be given work. */
+	static TConstArrayView<FKey> Free();
+	/** The settings' lines (settings.ini). */
+	FString Lines() const;
+	bool ReadLine(const FString& Key, const FString& Value);
+};
+
 /**
  * The keyboard and the gamepad, read the game's way (InputSetup and KeyboardDriver): held keys become control
  * positions that ramp like hands and feet do, the pad's stick and triggers are positions already, gear keys and
@@ -19,6 +57,10 @@ class APlayerController;
  * For the showroom (0.79) an entry may end in :down or :up instead (the button pressed there and held, let go there)
  * and in :wheel<steps> (the wheel turned, positive towards the screen): 4:700,400:down+5:900,400:up drags the mouse
  * 200 px to the right over that second, moving evenly between the two entries as a hand does.
+ *
+ * A pad's axes can be played too (0.99): -GlpAxes=3-9:RT=1+4-6:LX=0~0.5+6-9:LX=0.5 holds the right trigger from 3 to 9 s, turns the stick or the little wheel
+ * from the middle to half way right over two seconds and keeps it there (LX, LY, RX, RY from -1 to 1, LT, RT from 0 to 1). They go through the engine as a real
+ * pad's do, its dead zone included. -GlpPadDriver has the attract mode's driver at the wheel and the triggers in the same way (the starter is still to be pressed). -GlpUnplug=<from>-<to> has the pad pulled out for that time, and -GlpAxisLog writes what the axes read four times a second.
  */
 class FGlpInput
 {
@@ -26,7 +68,7 @@ public:
 	FGlpInput();
 
 	/** Reads the frame's keys; call once per tick before the queries. */
-	void Update(const APlayerController* Player, float Time);
+	void Update(APlayerController* Player, float Time);
 
 	bool Down(const FKey& Key) const;
 	bool Pressed(const FKey& Key) const;
@@ -37,8 +79,46 @@ public:
 	/** That the engine keeps its hands off the game's keys (-GlpSelfTest; Config/DefaultInput.ini). Returns how many checks were made. */
 	static int32 SelfTest(TArray<FString>& Failures);
 
-	/** Driver inputs for this frame (KeyboardDriver.Sample). */
-	glp_inputs Drive(float DeltaSeconds, float SpeedMps);
+	/** Driver inputs for this frame (KeyboardDriver.Sample). The gear and the gearbox are what the little wheel's buttons go by: an automatic takes no shifts, only reverse and forward. */
+	glp_inputs Drive(float DeltaSeconds, float SpeedMps, int32 Gear = 1, bool bAutomatic = false);
+
+	bool Down(EGlpNav Way) const;
+	bool Pressed(EGlpNav Way) const;
+
+	EGlpController Controller = EGlpController::Pad;
+	FGlpWheelSetup Wheel;
+
+	/** The first button on this frame that can be given work, or an invalid key. */
+	FKey PressedFree() const;
+	/** Hands the engine a driver's steering and pedals as a pad's readings (-GlpPadDriver); they are read on the next frame. */
+	void PlayDriver(APlayerController* Player, const glp_inputs& Wish);
+	/** Any button of the pad went down on this frame. */
+	bool PressedAnyOnPad() const;
+	/** The pad's buttons that are down, for the CONTROLS page (a stick's directions are not buttons). */
+	TArray<FKey> HeldOnPad() const;
+
+	/** Watches the pads come and go; once, when the game begins. */
+	void Attach();
+	void Detach();
+	/** A pad the game listens to is plugged in. */
+	bool HasPad() const { return bHasPad; }
+	/** More than one is: the engine hands the game the first, and the others are not heard. */
+	bool HasSparePad() const { return bSparePad; }
+	/** The player's hands are on the pad: what is printed names its buttons and not the keyboard's keys. */
+	bool OnPad() const { return bOnPad; }
+	/** The pad the player drove with has gone and is not back. */
+	bool LostPad() const { return bLostPad && !bHasPad; }
+	/**
+	 * While there is none, has the engine look for a pad every so often: by itself it looks a single time when Windows reports a change, which can be before the pad's driver answers. To be called on
+	 * every frame; bMay: this frame has the time for it (an empty socket is slow to answer: not under way).
+	 */
+	void LookForPads(double Now, bool bMay);
+
+	/** What the axes read on this frame, for the CONTROLS page: the wheel or stick as the device gives it, what the game makes of it, and the pedals. */
+	float RawSteer() const { return RawX; }
+	float SteerNow() const { return Controller == EGlpController::MiniWheel ? Wheel.Read(RawX) : PadCurve(StickX); }
+	float Gas() const { return RightTrigger; }
+	float BrakePedal() const { return LeftTrigger; }
 
 	void Reset();
 
@@ -71,6 +151,29 @@ private:
 		bool bSeen = false;
 	};
 	TArray<FScripted> Script;
+	struct FScriptedAxis
+	{
+		FKey Axis;
+		float From = 0.f, To = 0.f;
+		float First = 0.f, Last = 0.f;   // its values at the span's two ends
+	};
+	TArray<FScriptedAxis> Axes;
+	bool bDriven = false;           // a driver plays the axes (PlayDriver)
+	TSet<FKey> AxesHeld;            // those the script moved on the last frame: let go once their spans are over
+	FVector2f Unplugged = FVector2f(-1.f, -1.f);
+	void PlayAxes(APlayerController* Player, float Time);
+	void CountPads();
+	/** The stick's curve past the engine's dead zone, -1 to 1 (KeyboardDriver). */
+	static float PadCurve(float Stick);
+	static TConstArrayView<FKey> KeysOf(EGlpNav Way);
+	bool Counts(const FKey& Key) const;
+	FDelegateHandle PadsChanged;
+	int32 PadsPlugged = 0;
+	bool bHasPad = false, bSparePad = false, bOnPad = false, bLostPad = false, bAsked = false;
+	double LookedAt = 0.0;
+	float LoggedAt = -1.f;
+	float RawX = 0.f;           // the left stick's sideways axis as the device gives it, before the engine's dead zone
+	bool bWheelSteers = false;  // the last frame's steering came from the little wheel
 	struct FMouse
 	{
 		float At = 0.f;

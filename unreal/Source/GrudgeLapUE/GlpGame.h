@@ -203,6 +203,8 @@ public:
 	bool WantsGearOnScreen() const;
 	/** The Esc menu, for the HUD to draw. */
 	const FGlpMenu& Menu() const { return PauseMenu; }
+	/** The keys and the pad (0.99): whether the hints name the pad's buttons, and what its axes read. */
+	const FGlpInput& Controls() const { return Input; }
 	/** The showroom (0.79), for the HUD to draw: its state, and what it prints about the car on show. */
 	const FGlpShowroom& Showroom() const { return Room; }
 	const FString& ShownName() const { return CarNames.IsValidIndex(Room.Index) ? CarNames[Room.Index] : CarNameText; }
@@ -646,6 +648,11 @@ private:
 
 	// The Esc menu (0.78, FGlpMenu). While it is open the session is not stepped, nothing moves and the sound is held.
 	FGlpMenu PauseMenu;
+	/** Turns the open menu to a page, at a line. */
+	void TurnPage(EGlpMenuPage Page, EGlpMenuLine At = EGlpMenuLine::Continue);
+	void FillPicturePage();
+	void FillControlsPage();
+	float DoneFor = 0.f;   // seconds the table of scores has stood after the initials: the pad's A begins a new game there, and not the press that took the last letter
 	FVector2f MenuMouse = FVector2f(-1.f, -1.f);   // where the mouse was a frame ago on the HUD's canvas: only a move chooses
 	bool bRefreshViews = false;                     // a choice changed the picture behind the menu
 	int32 SessionWeather = 0;                       // the choices the running credit was made with: another one waits

@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define GLP_ABI_VERSION 13
+#define GLP_ABI_VERSION 14
 
 typedef intptr_t glp_session; /* 0 is no session */
 typedef intptr_t glp_engine;  /* 0 is no engine voice */
@@ -47,6 +47,19 @@ typedef struct glp_inputs
     int32_t shift_up;
     int32_t shift_down;
 } glp_inputs;
+
+/* ABI 14: how one axis of a controller is read. The raw readings with the control let go (rest), at its end (full) and at the other end of
+ * one with two directions (opposite; the same as rest for a pedal); full below rest is an axis that runs backwards. dead_zone is the share of
+ * the travel next to the rest that counts as rest, exponent the curve (1 a straight line), gain what the full travel gives (1 all of it). */
+typedef struct glp_axis
+{
+    float rest;
+    float full;
+    float opposite;
+    float dead_zone;
+    float exponent;
+    float gain;
+} glp_axis;
 
 /* SessionPhase */
 enum { GLP_PHASE_SELECT_TRANSMISSION, GLP_PHASE_START_ENGINE, GLP_PHASE_DRIVING, GLP_PHASE_REPLAY, GLP_PHASE_FINISHED };
@@ -242,6 +255,8 @@ int32_t glp_step(glp_session session, const glp_inputs* inputs, float dt);
  * wheelspin and its brake against a locking wheel, in place; say which pedals come from keys (a pad's trigger has a
  * position of its own and is left alone). Call before glp_step with the inputs the keys gave. */
 int32_t glp_feather_inputs(glp_session session, glp_inputs* inputs, int32_t throttle_from_key, int32_t brake_from_key);
+/* ABI 14: the control's position at a raw reading of its axis: -1 (opposite) .. 0 (rest) .. 1 (full). Needs no session. */
+float glp_axis_value(const glp_axis* axis, float raw);
 /* ABI 9: the ground's height (m) at a point: the terrain with the roads at grade; a deck (a bridge, the loop) is not
  * ground. For cameras, which must stay over it. */
 int32_t glp_ground_height(glp_session session, float x, float z, float* out_height);

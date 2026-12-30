@@ -64,6 +64,9 @@ public static unsafe class Exports
     public static int FeatherInputs(nint session, NativeInputs* inputs, int throttleFromKey, int brakeFromKey) =>
         Guarded(() => *inputs = NativeApi.FeatherInputs(Resolve(session), *inputs, throttleFromKey != 0, brakeFromKey != 0));
 
+    [UnmanagedCallersOnly(EntryPoint = "glp_axis_value", CallConvs = [typeof(CallConvCdecl)])]
+    public static float AxisValue(NativeAxis* axis, float raw) => axis is null ? 0f : NativeApi.AxisValue(*axis, raw);
+
     [UnmanagedCallersOnly(EntryPoint = "glp_ground_height", CallConvs = [typeof(CallConvCdecl)])]
     public static int GroundHeight(nint session, float x, float z, float* height) => Guarded(() => *height = NativeApi.GroundHeight(Resolve(session), x, z));
 

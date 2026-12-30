@@ -3,7 +3,7 @@
 # tags, pushes and publishes the GitHub release; then keeps the Scoop bucket and winget current.
 # Since 0.78 the game is the Unreal Engine version (unreal\); until 0.77 this script exported the Godot game
 # (tools\build.ps1), whose copies update themselves to this one through the same update.json and package names.
-# Usage: .\tools\release.ps1 -Version 0.78.0 [-NotesFile notes.md | -Notes "..."] [-NoPush] [-NoStores] [-Packaged] [-Built] [-SkipTests] [-EditorAsBuilt] [-GameAsBuilt]
+# Usage: .\tools\release.ps1 -Version 0.78.0 [-NotesFile notes.md | -Notes "..."] [-NoPush] [-NoStores] [-Packaged] [-Built] [-SkipTests] [-EditorAsBuilt] [-GameAsBuilt] [-ContentAsCooked]
 # -NoStores publishes the GitHub release only (the game's updater reads that) and leaves Scoop and winget alone:
 # until 1.0 the stores stay at the last version they were given.
 # -NoPush builds everything in dist\ and stops: nothing is committed, tagged or published.
@@ -12,7 +12,7 @@
 # sizes and checksums of the update.json made with them.
 # GitHub takes at most 2 GiB for one file of a release, and since 0.90 the game's content is larger: the engine writes it in two files (DefaultGame.ini,
 # MaxIoStorePartitionSizeMB). The second one is published by itself, GrudgeLap-Data-<version>.ucas, and the installer fetches it; the portable game comes in two zips.
-# -EditorAsBuilt, -GameAsBuilt: package.ps1's switches, the editor's module and the game's executable are taken as they stand.
+# -EditorAsBuilt, -GameAsBuilt, -ContentAsCooked: package.ps1's switches, the editor's module, the game's executable and the cooked content are taken as they stand.
 # Run with PowerShell 7 (pwsh): the installer script is written back with its byte-order mark.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
@@ -24,7 +24,8 @@ param(
     [switch]$NoStores,
     [switch]$SkipTests,
     [switch]$EditorAsBuilt,
-    [switch]$GameAsBuilt
+    [switch]$GameAsBuilt,
+    [switch]$ContentAsCooked
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -78,6 +79,7 @@ if ($Built) {
         if ($SkipTests) { $packageArgs.SkipTests = $true }
         if ($EditorAsBuilt) { $packageArgs.EditorAsBuilt = $true }
         if ($GameAsBuilt) { $packageArgs.GameAsBuilt = $true }
+        if ($ContentAsCooked) { $packageArgs.ContentAsCooked = $true }
         & (Join-Path $PSScriptRoot 'package.ps1') @packageArgs
     }
     if (-not (Test-Path (Join-Path $stage 'GrudgeLap.exe'))) { throw "the packaged game is not in $stage" }
@@ -211,7 +213,8 @@ $stray = @(git status --porcelain)
 if ($stray.Count -gt 0) { Write-Host ("left uncommitted (changed while the release was built, not a part of it):`n  " + ($stray -join "`n  ")) }
 git tag "v$Version"
 if ($LASTEXITCODE -ne 0) { throw "the tag v$Version could not be made (does it exist already?)" }
-git push -q
+# To main by name: a release can be made in a second working tree, whose branch has another name.
+git push -q origin HEAD:main
 if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 git push -q --tags
 if ($LASTEXITCODE -ne 0) { throw "git push --tags failed" }

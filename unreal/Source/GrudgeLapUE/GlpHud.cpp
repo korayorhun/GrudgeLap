@@ -50,12 +50,140 @@ namespace
 		return Swatch(GlpPaint::FromHsl(Hue, 1.f, 0.5f));
 	}
 
+	// ---- the pad's hints (0.99) ----------------------------------------------------------------------------------
+	// Whoever holds a pad sits on a sofa: the hints then show the pad's own buttons, in type of about thirty of the layout's units (a thirtieth of the screen's height), which reads from five to
+	// six metres off a television. With the hands on the keyboard the small print of before stands as it was.
+
+	/** Type no wider than its room: a longer line is set smaller. */
+	void Fitted(const FGlpPainter& P, const FString& Text, float X, float Y, EAlign Align, float Width, float Size, const FLinearColor& Colour, bool bShadow = false)
+	{
+		const float Wide = P.TextWidth(Text, Size);
+		P.Text(Text, X, Y, Align, Width, Wide > Width ? Size * Width / Wide : Size, Colour, bShadow);
+	}
+
+	struct FHint
+	{
+		TArray<FKey, TInlineAllocator<4>> Keys;
+		FString Text;
+	};
+
+	/** The letters on a button; nothing for one that carries a sign. */
+	const TCHAR* Letters(const FKey& Key)
+	{
+		return Key == EKeys::Gamepad_FaceButton_Bottom ? TEXT("A") : Key == EKeys::Gamepad_FaceButton_Right ? TEXT("B") : Key == EKeys::Gamepad_FaceButton_Left ? TEXT("X") : Key == EKeys::Gamepad_FaceButton_Top ? TEXT("Y")
+			: Key == EKeys::Gamepad_LeftShoulder ? TEXT("LB") : Key == EKeys::Gamepad_RightShoulder ? TEXT("RB") : Key == EKeys::Gamepad_LeftTriggerAxis ? TEXT("LT") : Key == EKeys::Gamepad_RightTriggerAxis ? TEXT("RT")
+			: Key == EKeys::Gamepad_LeftThumbstick ? TEXT("LS") : Key == EKeys::Gamepad_RightThumbstick ? TEXT("RS") : TEXT("");
+	}
+
+	float KeyWidth(const FKey& Key, float Size)
+	{
+		return Size * (FCString::Strlen(Letters(Key)) == 2 ? 1.6f : Key == EKeys::Gamepad_LeftX ? 1.3f : 1.24f);
+	}
+
+	/** One button as it looks on the pad, beside type of a size whose baseline is Y. */
+	void DrawKey(const FGlpPainter& P, const FKey& Key, float X, float Y, float Size, float Alpha = 1.f)
+	{
+		const float W = KeyWidth(Key, Size), H = Size * 1.24f, Top = Y - Size * 0.36f - H * 0.5f;
+		const FVector2D Middle(X + W * 0.5f, Top + H * 0.5f);
+		const FLinearColor Plate = FGlpPainter::Srgb(0.10f, 0.11f, 0.13f, 0.92f * Alpha), Rim = FGlpPainter::Srgb(0.82f, 0.85f, 0.90f, Alpha);
+		auto Round = [&P, &Middle](float Wide, float High, float Corner, const FLinearColor& Colour)
+		{
+			TArray<FVector2D, TInlineAllocator<32>> Edge;
+			for (int32 Quarter = 0; Quarter < 4; Quarter++)
+			{
+				const FVector2D At(Middle.X + (Quarter == 0 || Quarter == 3 ? 1.0 : -1.0) * (Wide * 0.5 - Corner), Middle.Y + (Quarter < 2 ? 1.0 : -1.0) * (High * 0.5 - Corner));
+				for (int32 Step = 0; Step <= 6; Step++)
+				{
+					const double Angle = (Quarter + Step / 6.0) * UE_DOUBLE_HALF_PI;
+					Edge.Add(At + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Corner);
+				}
+			}
+			P.Convex(Edge, Colour);
+		};
+		const TCHAR* const Written = Letters(Key);
+		const bool bDisc = FCString::Strlen(Written) == 1 || Key == EKeys::Gamepad_LeftThumbstick || Key == EKeys::Gamepad_RightThumbstick || Key == EKeys::Gamepad_LeftX;
+		const FLinearColor Ink = Key == EKeys::Gamepad_FaceButton_Bottom ? FGlpPainter::Srgb(0.45f, 0.92f, 0.42f, Alpha) : Key == EKeys::Gamepad_FaceButton_Right ? FGlpPainter::Srgb(1.f, 0.42f, 0.38f, Alpha)
+			: Key == EKeys::Gamepad_FaceButton_Left ? FGlpPainter::Srgb(0.45f, 0.70f, 1.f, Alpha) : Key == EKeys::Gamepad_FaceButton_Top ? FGlpPainter::Srgb(1.f, 0.82f, 0.25f, Alpha) : FGlpPainter::Srgb(1.f, 1.f, 1.f, Alpha);
+		const float Corner = bDisc ? FMath::Min(W, H) * 0.5f : H * 0.24f, Edge = FMath::Max(Size * 0.07f, 1.5f);
+		Round(W, H, Corner, FCString::Strlen(Written) == 1 ? Ink : Rim);
+		Round(W - 2.f * Edge, H - 2.f * Edge, Corner - Edge, Plate);
+		if (*Written)
+		{
+			const float Letter = Size * (FCString::Strlen(Written) == 1 ? 0.86f : 0.72f);
+			P.Text(Written, X, Middle.Y + Letter * 0.36f, EAlign::Centre, W, Letter, Ink);
+			return;
+		}
+		const float U = Size * 0.3f;
+		if (Key == EKeys::Gamepad_LeftX)
+		{
+			// A wheel: the rim is the disc's, and three spokes.
+			for (const float Angle : { 0.5f, 2.64f, 4.71f })
+			{
+				P.Line(Middle, Middle + FVector2D(FMath::Cos(UE_PI + Angle), FMath::Sin(UE_PI + Angle)) * (W * 0.5f - Edge), Ink, Edge);
+			}
+		}
+		else if (Key == EKeys::Gamepad_Special_Right)
+		{
+			for (int32 i = -1; i <= 1; i++)
+			{
+				P.Rect(Middle.X - U, Middle.Y + i * U * 0.8f - Edge * 0.5f, 2.f * U, Edge, Ink);
+			}
+		}
+		else if (Key == EKeys::Gamepad_Special_Left)
+		{
+			P.Frame(Middle.X - U * 1.05f, Middle.Y - U * 0.95f, U * 1.45f, U * 1.25f, Ink, Edge);
+			P.Rect(Middle.X - U * 0.4f, Middle.Y - U * 0.3f, U * 1.45f, U * 1.25f, Plate);
+			P.Frame(Middle.X - U * 0.4f, Middle.Y - U * 0.3f, U * 1.45f, U * 1.25f, Ink, Edge);
+		}
+		else
+		{
+			const FVector2D Way = Key == EKeys::Gamepad_DPad_Up ? FVector2D(0.0, -1.0) : Key == EKeys::Gamepad_DPad_Down ? FVector2D(0.0, 1.0) : Key == EKeys::Gamepad_DPad_Left ? FVector2D(-1.0, 0.0) : FVector2D(1.0, 0.0);
+			const FVector2D Side(-Way.Y, Way.X);
+			const FVector2D Corners[] = { Middle + Way * U, Middle - Way * U * 0.8 + Side * U, Middle - Way * U * 0.8 - Side * U };
+			P.Convex(Corners, Ink);
+		}
+	}
+
+	/** A line of hints, each its buttons and what they do; set smaller when it is wider than its room. */
+	void DrawHints(const FGlpPainter& P, TConstArrayView<FHint> Hints, float X, float Y, EAlign Align, float Width, float Size, const FLinearColor& Colour, bool bShadow = false)
+	{
+		auto Measure = [&P, Hints](float At)
+		{
+			float Wide = 0.f;
+			for (const FHint& Hint : Hints)
+			{
+				for (const FKey& Key : Hint.Keys)
+				{
+					Wide += KeyWidth(Key, At) + At * 0.14f;
+				}
+				Wide += At * 0.16f + P.TextWidth(Hint.Text, At) + At * 0.9f;
+			}
+			return Wide - At * 0.9f;
+		};
+		if (const float Wide = Measure(Size); Wide > Width)
+		{
+			Size *= Width / Wide;
+		}
+		float At = Align == EAlign::Centre ? X + (Width - Measure(Size)) * 0.5f : Align == EAlign::Right ? X + Width - Measure(Size) : X;
+		for (const FHint& Hint : Hints)
+		{
+			for (const FKey& Key : Hint.Keys)
+			{
+				DrawKey(P, Key, At, Y, Size, Colour.A);
+				At += KeyWidth(Key, Size) + Size * 0.14f;
+			}
+			At += Size * 0.16f;
+			P.Text(Hint.Text, At, Y, EAlign::Left, -1.f, Size, Colour, bShadow);
+			At += P.TextWidth(Hint.Text, Size) + Size * 0.9f;
+		}
+	}
+
 	/**
 	 * The colour picker (FGlpColourPicker; the Godot version's Hud.DrawPicker, measure for measure): the square of
 	 * saturation and lightness in the picker's hue with a ring at the colour, the bar of hues with a mark at its hue,
 	 * the three values and the finish as rows (the focused one lit, as the menu's line under its cursor), DONE and CANCEL.
 	 */
-	void DrawPicker(const FGlpPainter& P, const FVector2f& Size, const FGlpColourPicker& Picker)
+	void DrawPicker(const FGlpPainter& P, const FVector2f& Size, const FGlpColourPicker& Picker, bool bPad)
 	{
 		using ERow = FGlpColourPicker::ERow;
 		const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f);
@@ -118,10 +246,25 @@ namespace
 		const FGlpRect Done = FGlpColourPicker::DoneButton(Size);
 		const FGlpRect Cancel = FGlpColourPicker::CancelButton(Size);
 		P.Rect(Done.X, Done.Y, Done.W, Done.H, Lit);
-		P.Text(TEXT("DONE  (ENTER)"), Done.X, Done.Y + 24.f, EAlign::Centre, Done.W, 15.f, Gold);
+		if (bPad)
+		{
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("DONE") } }, Done.X, Done.Y + 26.f, EAlign::Centre, Done.W, 24.f, Gold);
+		}
+		else
+		{
+			P.Text(TEXT("DONE  (ENTER)"), Done.X, Done.Y + 24.f, EAlign::Centre, Done.W, 15.f, Gold);
+		}
 		P.Rect(Cancel.X, Cancel.Y, Cancel.W, Cancel.H, FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.06f));
-		P.Text(TEXT("CANCEL  (ESC)"), Cancel.X, Cancel.Y + 24.f, EAlign::Centre, Cancel.W, 15.f, Grey);
-		P.Text(TEXT("up / down: row     left / right: change"), Panel.X, Panel.Bottom() - 14.f, EAlign::Centre, Panel.W, 13.f, Grey);
+		if (bPad)
+		{
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Right }, TEXT("CANCEL") } }, Cancel.X, Cancel.Y + 26.f, EAlign::Centre, Cancel.W, 24.f, Grey);
+			DrawHints(P, { { { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down }, TEXT("row") }, { { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right }, TEXT("change") } }, Panel.X, Panel.Bottom() - 8.f, EAlign::Centre, Panel.W - 20.f, 22.f, Grey);
+		}
+		else
+		{
+			P.Text(TEXT("CANCEL  (ESC)"), Cancel.X, Cancel.Y + 24.f, EAlign::Centre, Cancel.W, 15.f, Grey);
+			P.Text(TEXT("up / down: row     left / right: change"), Panel.X, Panel.Bottom() - 14.f, EAlign::Centre, Panel.W, 13.f, Grey);
+		}
 	}
 
 	/**
@@ -188,6 +331,18 @@ namespace
 		const float Waiting = Room.Picker.IsSet() ? 0.35f : 1.f;
 		const FGlpRect Take = FGlpShowroom::TakeButton(Size);
 		const FGlpRect Back = FGlpShowroom::BackButton(Size);
+		if (G.Controls().OnPad())
+		{
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("TAKE IT") } }, Take.X, Take.Y + 32.f, EAlign::Centre, Take.W, 31.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Waiting));
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Right }, TEXT("BACK") } }, Back.X, Back.Y + 32.f, EAlign::Centre, Back.W, 31.f, FGlpPainter::Srgb(0.85f, 0.88f, 0.92f, Waiting));
+			DrawHints(P, { { { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right }, TEXT("car") }, { { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down }, TEXT("paint") }, { { EKeys::Gamepad_FaceButton_Top }, TEXT("mix a colour") } },
+				0.f, Y + 210.f, EAlign::Centre, Size.X, 31.f, FGlpPainter::Srgb(0.92f, 0.94f, 0.96f, Waiting));
+			if (Room.Picker.IsSet())
+			{
+				DrawPicker(P, Size, Room.Picker.GetValue(), true);
+			}
+			return;
+		}
 		P.Rect(Take.X, Take.Y, Take.W, Take.H, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.16f * Waiting));
 		P.Text(TEXT("TAKE IT   (ENTER)"), Take.X, Take.Y + 29.f, EAlign::Centre, Take.W, 20.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Waiting));
 		P.Rect(Back.X, Back.Y, Back.W, Back.H, FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.06f * Waiting));
@@ -202,7 +357,7 @@ namespace
 			Y + 216.f, 14.f, FGlpPainter::Srgb(0.55f, 0.58f, 0.62f));
 		if (Room.Picker.IsSet())
 		{
-			DrawPicker(P, Size, Room.Picker.GetValue());
+			DrawPicker(P, Size, Room.Picker.GetValue(), false);
 		}
 	}
 }
@@ -301,8 +456,11 @@ int32 GlpHudLines::SelfTest(TArray<FString>& Failures)
 	Check(Late.Drawn() == Late.Shown(), TEXT("without generated pictures the two rates are one"));
 	// The menu at its fullest, on a card that has every line.
 	FGlpMenu Full;
-	Full.Lines.SetNum(static_cast<int32>(EGlpMenuLine::Quit) + 1);
-	Check(Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("the menu with all its lines stands on the screen"));
+	Full.Lines.SetNum(12);
+	Check(Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("a page of the menu with twelve lines stands on the screen"));
+	Full.Page = EGlpMenuPage::Controls;
+	Full.Lines.SetNum(10);
+	Check(Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("the controls' page with its axes stands on the screen"));
 	for (const FVector2f& Canvas : { FVector2f(1600.f, 900.f), FVector2f(1600.f, 1000.f), FVector2f(1600.f, 1200.f), FVector2f(1600.f, 1800.f), FVector2f(2133.f, 900.f), FVector2f(3200.f, 900.f) })
 	{
 		// The title's type stands on the screen, and the car has room beside or under it.
@@ -361,7 +519,10 @@ namespace
 		const FVector2f Corner = Menu.Origin(FVector2f(static_cast<float>(Size.X), static_cast<float>(Size.Y)));
 		const float Height = Menu.Height();
 		P.Rect(Corner.X, Corner.Y, FGlpMenu::Width, Height, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, Menu.bAside ? 0.86f : 0.95f));
-		P.Text(Menu.bAside ? TEXT("GRUDGELAP") : TEXT("PAUSED"), Corner.X, Corner.Y + 62.f, EAlign::Centre, FGlpMenu::Width, 40.f, White);
+		const bool bPad = G.Controls().OnPad();
+		const TCHAR* const Heading = Menu.Page == EGlpMenuPage::Lost ? G.Controls().HasPad() ? TEXT("CONTROLLER IS BACK") : TEXT("CONTROLLER UNPLUGGED") : Menu.Page == EGlpMenuPage::Picture ? TEXT("PICTURE AND SCREEN")
+			: Menu.Page == EGlpMenuPage::Controls ? TEXT("CONTROLS") : Menu.bAside ? TEXT("GRUDGELAP") : TEXT("PAUSED");
+		P.Text(Heading, Corner.X, Corner.Y + 62.f, EAlign::Centre, FGlpMenu::Width, 44.f, White);
 		for (int32 i = 0; i < Menu.Lines.Num(); i++)
 		{
 			const float Top = Corner.Y + FGlpMenu::LineTop + i * FGlpMenu::LinePitch;
@@ -370,12 +531,88 @@ namespace
 			{
 				P.Rect(Corner.X + FGlpMenu::Margin, Top, FGlpMenu::Width - 2.f * FGlpMenu::Margin, FGlpMenu::LineHeight, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, 0.16f));
 			}
-			P.Text(Menu.Lines[i].Text, Corner.X + FGlpMenu::Margin + 20.f, Top + FGlpMenu::LineHeight * 0.5f + 9.f, EAlign::Left, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f, 24.f, bCurrent ? Gold : Grey);
+			Fitted(P, Menu.Lines[i].Text, Corner.X + FGlpMenu::Margin + 20.f, Top + FGlpMenu::LineHeight * 0.5f + 11.f, EAlign::Left, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f, FGlpMenu::FontSize, bCurrent ? Gold : Grey);
+			if (Menu.Lines[i].Button.IsValid())
+			{
+				DrawKey(P, Menu.Lines[i].Button, Corner.X + FGlpMenu::Margin + 20.f + P.TextWidth(Menu.Lines[i].Text, FGlpMenu::FontSize) + 6.f, Top + FGlpMenu::LineHeight * 0.5f + 11.f, FGlpMenu::FontSize);
+			}
 		}
-		const float Under = Corner.Y + FGlpMenu::LineTop + Menu.Lines.Num() * FGlpMenu::LinePitch;
-		P.Text(Menu.Note, Corner.X + 20.f, Under + 30.f, EAlign::Centre, FGlpMenu::Width - 40.f, 15.f, Menu.bNoteWarns ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
-		P.Text(TEXT("up / down: choose     ENTER, A or a click: take it     left / right: change"), Corner.X, Under + 62.f, EAlign::Centre, FGlpMenu::Width, 14.f, Grey);
-		P.Text(TEXT("ESC, SPACE or B: back to the game"), Corner.X, Under + 84.f, EAlign::Centre, FGlpMenu::Width, 14.f, Grey);
+		float Under = Corner.Y + FGlpMenu::LineTop + Menu.Lines.Num() * FGlpMenu::LinePitch;
+		if (Menu.ShowsAxes())
+		{
+			// What the game hears, as it hears it: the wheel or the stick (the pale mark is the device's own figure, the bar what the car gets), the pedals, the buttons that are down.
+			const FGlpInput& In = G.Controls();
+			const float Left = Corner.X + FGlpMenu::Margin + 20.f, Bar = Left + 170.f, Long = FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f - 170.f - 96.f;
+			const FLinearColor Trough = FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.10f);
+			const float Steer = In.SteerNow(), Middle = Bar + Long * 0.5f;
+			P.Text(In.Controller == EGlpController::MiniWheel ? TEXT("WHEEL") : TEXT("STICK"), Left, Under + 27.f, EAlign::Left, -1.f, 24.f, Grey);
+			P.Rect(Bar, Under + 8.f, Long, 22.f, Trough);
+			P.Rect(FMath::Min(Middle, Middle + Steer * Long * 0.5f), Under + 8.f, FMath::Abs(Steer) * Long * 0.5f, 22.f, Gold);
+			P.Rect(Middle - 1.f, Under + 4.f, 2.f, 30.f, White);
+			P.Rect(Middle + In.RawSteer() * (Long * 0.5f - 2.f) - 2.f, Under + 4.f, 4.f, 30.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+			P.Text(FString::Printf(TEXT("%+d %%"), FMath::RoundToInt(Steer * 100.f)), Bar + Long, Under + 27.f, EAlign::Right, 96.f, 24.f, White);
+			const float Half = (Long - 130.f) * 0.5f;
+			P.Text(TEXT("GAS"), Left, Under + 63.f, EAlign::Left, -1.f, 24.f, Grey);
+			P.Rect(Bar, Under + 44.f, Half, 22.f, Trough);
+			P.Rect(Bar, Under + 44.f, Half * FMath::Clamp(In.Gas(), 0.f, 1.f), 22.f, FGlpPainter::Srgb(0.45f, 0.85f, 0.45f));
+			P.Text(TEXT("BRAKE"), Bar + Half, Under + 63.f, EAlign::Centre, 130.f, 24.f, Grey);
+			P.Rect(Bar + Half + 130.f, Under + 44.f, Half, 22.f, Trough);
+			P.Rect(Bar + Half + 130.f, Under + 44.f, Half * FMath::Clamp(In.BrakePedal(), 0.f, 1.f), 22.f, FGlpPainter::Srgb(1.f, 0.42f, 0.36f));
+			P.Text(TEXT("PRESSED"), Left, Under + 99.f, EAlign::Left, -1.f, 24.f, Grey);
+			float At = Bar;
+			for (const FKey& Key : In.HeldOnPad())
+			{
+				DrawKey(P, Key, At, Under + 99.f, 25.f);
+				At += KeyWidth(Key, 25.f) + 8.f;
+			}
+			Under += FGlpMenu::Axes;
+		}
+		Fitted(P, Menu.Note, Corner.X + 20.f, Under + 32.f, EAlign::Centre, FGlpMenu::Width - 40.f, 26.f, Menu.bNoteWarns ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+		if (Menu.Page == EGlpMenuPage::Lost && bPad)
+		{
+			// Nothing to name while there is no pad; with it back, the one button that matters.
+			if (G.Controls().HasPad())
+			{
+				DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("drive on") } }, Corner.X + 20.f, Under + 84.f, EAlign::Centre, FGlpMenu::Width - 40.f, 36.f, White);
+			}
+			return;
+		}
+		if (bPad)
+		{
+			DrawHints(P, { { { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down }, TEXT("choose") }, { { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right }, TEXT("change") }, { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("take it") },
+				{ { EKeys::Gamepad_FaceButton_Right }, TEXT("back") } }, Corner.X + 20.f, Under + 82.f, EAlign::Centre, FGlpMenu::Width - 40.f, 29.f, White);
+			return;
+		}
+		P.Text(TEXT("up / down: choose     ENTER, A or a click: take it     left / right: change"), Corner.X, Under + 66.f, EAlign::Centre, FGlpMenu::Width, 17.f, Grey);
+		P.Text(Menu.Page == EGlpMenuPage::Main || Menu.Page == EGlpMenuPage::Lost ? TEXT("ESC, SPACE or B: back to the game") : TEXT("ESC, SPACE or B: back to the menu"), Corner.X, Under + 92.f, EAlign::Centre, FGlpMenu::Width, 17.f, Grey);
+	}
+
+	/** The title for hands that are on a pad (0.99): the same column, with less in it and all of it large. */
+	void DrawPadTitle(const FGlpPainter& P, AGlpGame& G, const FVector2f& Corner, float Pulse)
+	{
+		const float X = Corner.X, Y = Corner.Y;
+		constexpr float W = FGlpTitle::Width + 40.f;
+		const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f), Pale = FGlpPainter::Srgb(0.90f, 0.92f, 0.95f), Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f), Blue = FGlpPainter::Srgb(0.6f, 0.9f, 1.f);
+		P.Text(TEXT("GRUDGELAP"), X - 4.f, Y + 60.f, EAlign::Left, -1.f, 74.f, White, true);
+		P.Rect(X, Y + 80.f, 92.f, 4.f, Gold);
+		Fitted(P, G.CarName(), X, Y + 134.f, EAlign::Left, W, 40.f, White, true);
+		Fitted(P, G.TitleFacts(), X, Y + 168.f, EAlign::Left, W, 24.f, Pale, true);
+		const TCHAR* Boxes[] = { TEXT("AUTOMATIC"), TEXT("STICK"), TEXT("STICK + CLUTCH") };
+		DrawHints(P, { { { EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder }, FString(TEXT("gearbox: ")) + Boxes[FMath::Clamp(G.Gearbox(), 0, 2)] } }, X, Y + 222.f, EAlign::Left, W, 31.f, White, true);
+		DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("START") } }, X, Y + 300.f, EAlign::Left, W, 50.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Pulse), true);
+		const glp_state& S = G.State();
+		Fitted(P, S.grudge_match ? FString::Printf(TEXT("grudge match: your best lap, %s, is waiting"), *LapTime(S.best_lap_time)) : FString(TEXT("finish a lap and its ghost will race you")), X, Y + 348.f, EAlign::Left, W, 26.f, Blue, true);
+		const int32 Update = G.UpdatePhase();
+		DrawHints(P, { { { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right }, TEXT("car") }, { { EKeys::Gamepad_DPad_Down }, TEXT("showroom") } }, X, Y + 412.f, EAlign::Left, W, 31.f, White, true);
+		DrawHints(P, { { { EKeys::Gamepad_Special_Left }, FString::Printf(TEXT("menu, controls: %s"), G.Controls().Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("GAMEPAD")) } }, X, Y + 462.f, EAlign::Left, W, 31.f, White, true);
+		// This copy's version and its updater, and the credits that the licences ask for (DrawTitle).
+		const FString Notice = G.UpdateNotice();
+		Fitted(P, FString::Printf(TEXT("v%s   %s"), *G.Version(), Notice.IsEmpty() ? TEXT("updates: in the menu") : *Notice), X, Y + 512.f, EAlign::Left, W, 22.f, Update == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : Notice.IsEmpty() ? Pale : Blue, true);
+		P.Text(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), X, Y + 540.f, EAlign::Left, -1.f, 13.f, FGlpPainter::Srgb(0.84f, 0.87f, 0.92f), true);
+		if (!G.PictureNotice().IsEmpty())
+		{
+			Fitted(P, G.PictureNotice(), X, Y + 576.f, EAlign::Left, W, 22.f, Blue, true);
+		}
 	}
 
 	/** The title (0.93): the type in a column with the picture running on under it, one thing to do in gold, and the car beside it. */
@@ -412,6 +649,12 @@ namespace
 		const float X = Title.Corner().X, Y = Title.Corner().Y;
 		constexpr float W = FGlpTitle::Width;
 		auto Line = [&P, X, Y](const FString& Text, float Down, float FontSize, const FLinearColor& Colour, float Right = 0.f) { P.Text(Text, X + Right, Y + Down, EAlign::Left, -1.f, FontSize, Colour, true); };
+		const float Pulse = 0.88f + 0.12f * static_cast<float>(FMath::Sin(Flash * 4.0));
+		if (G.Controls().OnPad())
+		{
+			DrawPadTitle(P, G, FVector2f(X, Y), Pulse);
+			return;
+		}
 		Line(TEXT("GRUDGELAP"), 60.f, 74.f, White, -4.f);
 		P.Rect(X, Y + 80.f, 92.f, 4.f, Gold);
 		Line(FString::Printf(TEXT("<   %s   >"), *G.CarName()), 130.f, 30.f, White);
@@ -430,7 +673,6 @@ namespace
 			P.Text(Labels[i], Left, Y + 232.f, EAlign::Centre, Box, 18.f, bChosen ? Gold : Grey);
 		}
 		Line(Asks[FMath::Clamp(G.Gearbox(), 0, 2)], 270.f, 15.f, Grey);
-		const float Pulse = 0.88f + 0.12f * static_cast<float>(FMath::Sin(Flash * 4.0));
 		Line(TEXT("PRESS ENTER OR A TO START"), 328.f, 37.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f, Pulse));
 		Line(S.grudge_match ? FString::Printf(TEXT("grudge match: the ghost of your best lap, %s, is waiting"), *LapTime(S.best_lap_time)) : FString(TEXT("finish a lap and its ghost will race you next time")), 358.f, 17.f, Blue);
 		// The keys, two to a line, each under the one before it.
@@ -726,7 +968,15 @@ void AGlpHud::DrawHUD()
 					P.Rect(X + 20.f, Y + 194.f, 50.f, 4.f, Gold);
 				}
 			}
-			Centred(TEXT("up / down: letter     left / right: place     ENTER or A: take it"), Y + 250.f, 16.f, Grey);
+			if (G->Controls().OnPad())
+			{
+				DrawHints(P, { { { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down }, TEXT("letter") }, { { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right }, TEXT("place") }, { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("take it") } },
+					PanelX, Y + 264.f, EAlign::Centre, 880.f, 32.f, White);
+			}
+			else
+			{
+				Centred(TEXT("up / down: letter     left / right: place     ENTER or A: take it"), Y + 250.f, 16.f, Grey);
+			}
 		}
 		else
 		{
@@ -751,11 +1001,61 @@ void AGlpHud::DrawHUD()
 				P.Text(E.Car, X0 + 620.f, Row, EAlign::Left, 220.f, 15.f, Colour);
 			}
 		}
-		Centred(TEXT("F5: new game     ESC or BACK: menu"), PanelY + 580.f - 34.f, 20.f, Grey);
+		if (!G->Controls().OnPad())
+		{
+			Centred(TEXT("F5: new game     ESC or BACK: menu"), PanelY + 580.f - 34.f, 20.f, Grey);
+		}
+		else if (!Board.Entering())
+		{
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("new game") }, { { EKeys::Gamepad_Special_Left }, TEXT("menu") } }, PanelX, PanelY + 580.f - 30.f, EAlign::Centre, 880.f, 32.f, White);
+		}
 	}
 
 	// The keys, along the foot of the screen until the car has rolled for some seconds: who drives has found them, and from the seat they lie over the driver's gloves.
-	if (S.phase == GLP_PHASE_DRIVING && G->DrivingSeconds() < 20.f && G->RolledSeconds() < 6.f)
+	const bool bUnderWay = (S.phase == GLP_PHASE_DRIVING || S.phase == GLP_PHASE_START_ENGINE) && !G->Attract() && !bMenu;
+	if (bUnderWay && G->Controls().OnPad())
+	{
+		// For a pad in large type on the left, over a shade of their own; an engine that stands still and the way back from the grass say their button for as long as it is wanted.
+		const FGlpInput& In = G->Controls();
+		const bool bWheel = In.Controller == EGlpController::MiniWheel;
+		const float Shown = S.phase == GLP_PHASE_DRIVING && G->DrivingSeconds() < 20.f ? FMath::Clamp(6.f - G->RolledSeconds(), 0.f, 1.f) : 0.f;
+		if (S.engine_running == 0)
+		{
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("START THE ENGINE") } }, 0.f, Size.Y * 0.36f, EAlign::Centre, Size.X, 44.f, FGlpPainter::Srgb(1.f, 0.85f, 0.3f), true);
+		}
+		else if (S.off_road != 0)
+		{
+			DrawHints(P, { { { EKeys::Gamepad_FaceButton_Right }, TEXT("back on the road") } }, 0.f, Size.Y * 0.28f + 58.f, EAlign::Centre, Size.X, 36.f, White, true);
+		}
+		if (Shown > 0.01f)
+		{
+			const FLinearColor Ink = FGlpPainter::Srgb(1.f, 1.f, 1.f, Shown);
+			const float Foot = bFilm ? Size.Y - FilmBar : Size.Y, Wide = 640.f;
+			P.Shade(0.f, Foot - 240.f, Wide + 160.f, 240.f, 20, 10, [Shown](float Across, float Down)
+			{
+				return FLinearColor(0.f, 0.f, 0.f, 0.55f * Shown * FMath::SmoothStep(0.f, 0.4f, Down) * (1.f - FMath::SmoothStep(0.6f, 1.f, Across)));
+			});
+			const bool bShifts = S.transmission != GLP_AUTOMATIC;
+			DrawHints(P, { { { EKeys::Gamepad_RightTriggerAxis }, TEXT("gas") }, { { EKeys::Gamepad_LeftTriggerAxis }, TEXT("brake") }, { { EKeys::Gamepad_FaceButton_Top }, TEXT("camera") } }, 24.f, Foot - 124.f, EAlign::Left, Wide, 32.f, Ink, true);
+			if (bWheel)
+			{
+				DrawHints(P, bShifts ? TArray<FHint>{ { { In.Wheel.Button(EGlpShift::Up) }, TEXT("gear up") }, { { In.Wheel.Button(EGlpShift::Down) }, TEXT("gear down") } }
+					: TArray<FHint>{ { { In.Wheel.Button(EGlpShift::Up) }, TEXT("forward") }, { { In.Wheel.Button(EGlpShift::Down) }, TEXT("reverse") } }, 24.f, Foot - 74.f, EAlign::Left, Wide, 32.f, Ink, true);
+			}
+			else
+			{
+				DrawHints(P, bShifts ? TArray<FHint>{ { { EKeys::Gamepad_RightShoulder }, TEXT("gear up") }, { { EKeys::Gamepad_LeftShoulder }, TEXT("gear down") } }
+					: TArray<FHint>{ { { EKeys::Gamepad_RightThumbstick }, TEXT("reverse") }, { { EKeys::Gamepad_LeftThumbstick }, TEXT("forward again") } }, 24.f, Foot - 74.f, EAlign::Left, Wide, 32.f, Ink, true);
+			}
+			TArray<FHint> Last = { { { EKeys::Gamepad_Special_Left }, TEXT("menu") } };
+			if (S.transmission == GLP_MANUAL_CLUTCH)
+			{
+				Last.Insert({ { EKeys::Gamepad_FaceButton_Left }, TEXT("clutch") }, 0);
+			}
+			DrawHints(P, Last, 24.f, Foot - 24.f, EAlign::Left, Wide, 32.f, Ink, true);
+		}
+	}
+	else if (S.phase == GLP_PHASE_DRIVING && !G->Controls().OnPad() && G->DrivingSeconds() < 20.f && G->RolledSeconds() < 6.f)
 	{
 		const float Y = Size.Y - 8.f;
 		const FString Drive = FString::Printf(TEXT("arrows/WASD drive   E/Q or 1-%d gears   N neutral   shift = clutch"), S.forward_gears);

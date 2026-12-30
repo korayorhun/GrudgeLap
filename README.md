@@ -126,7 +126,7 @@ again.
 | C | the camera: the driver's seat, behind the car, the film view (remembered) |
 | U | km/h / mph (remembered) |
 | Down / S (title screen) | the showroom: choose the car by sight, and its paint |
-| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, lens (natural, or as a small dash camera records it), graphics (low, medium, high, ultra), resolution (a share of the screen's own, for very large screens), DLSS mode (off, DLAA, quality, balanced, performance, ultra performance; TSR's modes on a card without DLSS), DLSS Ray Reconstruction, DLSS frame generation, weather, light, units, full screen, frame rate, **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
+| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, weather, light, **controls**, **picture and screen** (graphics, resolution, DLSS or TSR, Ray Reconstruction, frame generation, lens, hands on the wheel, units, full screen, frame rate), **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
 | F5 | new game |
 | F6 | the frame rate under the clock (remembered) |
 | F9 | attract mode (the scripted driver drives) |
@@ -135,10 +135,22 @@ again.
 | F12 | picture: saved in `Pictures\GrudgeLap`; its name holds the place, the car, the light and the sky, so that a place that looks wrong can be found again |
 | M (title screen) | open the replay music folder (or drop a song onto the window) |
 
-A gamepad works too: the left stick steers, the right trigger is the throttle and the left the brake, RB / LB
-shift (on the title screen they step through the gearboxes), X is the clutch, A starts, B skips, Y switches
-the camera, Back opens the menu, and the d-pad stands in for the stick and the pedals. On the title screen the d-pad's
-down opens the showroom; there A takes the car, B leaves, Y mixes a colour.
+**A gamepad** works too, from the title screen to the next new game without the keyboard, and the hints on the screen
+then name its buttons in type that reads from a sofa: the left stick steers, the right trigger is the throttle and the
+left the brake, RB / LB shift (on the title screen they step through the gearboxes), pressing the left stick is neutral
+and the right one reverse, X is the clutch, A starts, B skips, Y switches the camera, View (Back) opens the menu, and the
+d-pad stands in for the stick and the pedals. The d-pad and the right stick go through the menus; on the title screen
+down opens the showroom, where A takes the car, B leaves and Y mixes a colour; after a game A begins the next.
+Pull the pad out while driving and the game waits; plug it in again and A drives on from the same spot.
+
+**A pad with a little steering wheel** in the left stick's place (Thrustmaster's eSwap X racing wheel module): choose
+**MINI WHEEL** under Esc, *controls*. The wheel's turn is then the steering, in a straight line and without a hole in the
+middle; its sensitivity, its dead zone and its middle can be set there, and the page shows what the wheel, the pedals and
+the buttons report as you move them. Such a module moves the d-pad to the buttons on the pad's back: while driving they
+shift up and down and are neutral and reverse (which one does what is yours to choose: take the line, press the button),
+and in the menus they are the arrows. With the automatic gearbox *shift down* at a standstill is reverse and *shift up*
+goes forward again. The lock still shrinks with speed, as it does for the keyboard and the stick. This was made before
+the pad itself could be tried: tested with a simulated one only.
 
 Rules, from the cabinet's own operator options: 90 s on the clock, +45 s at the checkpoint and at the lap,
 10 s off road and you are put back, wrong way does not count, traffic is solid. The stunt route wants about

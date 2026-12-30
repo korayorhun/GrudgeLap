@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using GrudgeLap.Audio;
+using GrudgeLap.Physics.Controls;
 using GrudgeLap.Physics.Race;
 using GrudgeLap.Physics.Track;
 using GrudgeLap.Physics.Vehicle;
@@ -22,7 +23,7 @@ internal sealed class NativeSession(RaceSession session, int car)
 /// </summary>
 internal static class NativeApi
 {
-    public const int AbiVersion = 13;
+    public const int AbiVersion = 14;
     public const int TrafficFlag = 1;
     public const int SpeedRouteFlag = 2;
     /// <summary>With <see cref="TrafficFlag"/>: one of the drones is a truck and one a school bus (ABI 11), for a host that has models for them.</summary>
@@ -33,6 +34,10 @@ internal static class NativeApi
     public const int RandomWeatherFlag = 0x40;
 
     public static int CarCount => VehicleSpec.Catalogue.Length;
+
+    /// <summary>A control's position at a raw reading of its axis (ABI 14): the sums of <see cref="ControlAxis"/>.</summary>
+    public static float AxisValue(in NativeAxis axis, float raw) =>
+        new ControlAxis(axis.Rest, axis.Full, axis.Opposite, axis.DeadZone, axis.Exponent, axis.Gain).Read(raw);
 
     /// <summary>
     /// The engine voice of a car from the grain banks in <paramref name="folder"/>: engine_drive.wav/.json, and

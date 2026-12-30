@@ -20,6 +20,18 @@ public struct NativeInputs
     public int ShiftDown;
 }
 
+/// <summary>glp_axis: how one axis of a controller is read (ABI 14).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeAxis
+{
+    public float Rest;
+    public float Full;
+    public float Opposite;
+    public float DeadZone;
+    public float Exponent;
+    public float Gain;
+}
+
 /// <summary>glp_state: what a renderer and its sound need from one step.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeState

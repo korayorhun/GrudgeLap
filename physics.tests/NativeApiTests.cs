@@ -365,6 +365,12 @@ public sealed unsafe class NativeApiTests
             }
             Assert.Equal(-1, carFacts(1, 3, facts, 512));
             Assert.Equal(-1, carFacts(99, 0, facts, 512));
+            // ABI 14: a controller's axis, read as the managed side reads it.
+            var axisValue = (delegate* unmanaged[Cdecl]<NativeAxis*, float, float>)NativeLibrary.GetExport(library, "glp_axis_value");
+            var axis = new NativeAxis { Rest = 0.06f, Full = 1f, Opposite = -1f, DeadZone = 0.01f, Exponent = 1.3f, Gain = 1.4f };
+            for (var raw = -1f; raw <= 1f; raw += 0.125f) Assert.Equal(NativeApi.AxisValue(axis, raw), axisValue(&axis, raw));
+            Assert.InRange(axisValue(&axis, 0.5f), 0.3f, 0.8f);
+            Assert.Equal(0f, axisValue(null, 0.5f));
             var session = create(0, NativeApi.TrafficFlag);
             Assert.NotEqual(0, session);
             var managed = NativeApi.Create(0, NativeApi.TrafficFlag);
