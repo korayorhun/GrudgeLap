@@ -6,8 +6,8 @@ Yeni bir thread bu dosyayı okuyup buradaki talimatla devam eder. Sahibin yapı�
 
 ## Talimat
 
-1. **Bu proje kişiseldir ve her şeyden bağımsız ilerler.** İş ortamına ait skill, mod ve kuralları bu projede kullanma. Bu repo dışındaki hiçbir projeye, depoya ya da sisteme dokunma ve oralara bu projeyle ilgili bir şey yazma. Geçici dosyalar ve kayıtlar için yerel bir log klasörü kullanılabilir.
-2. **Repo:** yerelde `C:\_app\_tools\GrudgeLap`; yoksa https://github.com/korayorhun/GrudgeLap oraya klonlanır. Eksik araçlar README'nin "Build from source" bölümündeki gibi kurulur. Bu repoda commit, push ve GitHub Release yetkin var; bu yetki başka hiçbir repoya geçmez.
+1. **Bu proje kişiseldir ve her şeyden bağımsız ilerler.** Başka projeler için yazılmış skill, mod ve kuralları burada kullanma. Bu repo dışındaki hiçbir projeye, depoya ya da sisteme dokunma ve oralara bu projeyle ilgili bir şey yazma. Geçici dosyalar ve kayıtlar için yerel bir log klasörü kullanılabilir.
+2. **Repo:** yerelde `C:\_app\_tools\GrudgeLap`; yoksa https://github.com/korayorhun/GrudgeLap oraya klonlanır. **Her yeni klonda ilk iş**, ilk commit'ten önce, git kimliği yalnız bu repo için ayarlanır; genel git ayarına dokunulmaz: `git config --local user.name "Koray Orhun"` ve `git config --local user.email "246248547+korayorhun@users.noreply.github.com"`. Eksik araçlar README'nin "Build from source" bölümündeki gibi kurulur. Bu repoda commit, push ve GitHub Release yetkin var; bu yetki başka hiçbir repoya geçmez.
 3. **İlk iş isterleri oku:** [ISTERLER.md](ISTERLER.md). İsterler, durumları, açık işler ve çalışma kuralları orada; 11. bölümdeki kurallara uy.
 4. **İsterleri güncel tut:** sahip yeni bir istek verince önce ISTERLER.md'ye satır olarak ekle. İş bitip yayınlanınca o satırın durumunu ve sürümünü güncelle ve aynı commit'le gönder.
 5. **Kurallar:**
