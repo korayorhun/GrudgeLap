@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using GrudgeLap.Audio;
+using GrudgeLap.Physics.Controls;
 
 namespace GrudgeLap.Physics.Native;
 
@@ -66,6 +67,46 @@ public static unsafe class Exports
 
     [UnmanagedCallersOnly(EntryPoint = "glp_axis_value", CallConvs = [typeof(CallConvCdecl)])]
     public static float AxisValue(NativeAxis* axis, float raw) => axis is null ? 0f : NativeApi.AxisValue(*axis, raw);
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_finder_create", CallConvs = [typeof(CallConvCdecl)])]
+    public static nint FinderCreate(int axes)
+    {
+        try
+        {
+            return GCHandle.ToIntPtr(GCHandle.Alloc(new ControlFinder(axes)));
+        }
+        catch (Exception error)
+        {
+            _lastError = error.ToString();
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_finder_destroy", CallConvs = [typeof(CallConvCdecl)])]
+    public static void FinderDestroy(nint finder)
+    {
+        if (finder != 0) GCHandle.FromIntPtr(finder).Free();
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_finder_feed", CallConvs = [typeof(CallConvCdecl)])]
+    public static int FinderFeed(nint finder, float* raw, int count, float seconds) =>
+        Guarded(() => ResolveFinder(finder).Feed(new ReadOnlySpan<float>(raw, Math.Max(count, 0)), seconds));
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_finder_wheel", CallConvs = [typeof(CallConvCdecl)])]
+    public static int FinderWheel(nint finder, NativeAxis* output) => Guarded(() =>
+    {
+        var found = ResolveFinder(finder).FindWheel(out var axis);
+        *output = NativeApi.ToNative(axis);
+        return found;
+    });
+
+    [UnmanagedCallersOnly(EntryPoint = "glp_finder_pedal", CallConvs = [typeof(CallConvCdecl)])]
+    public static int FinderPedal(nint finder, int* taken, int count, NativeAxis* output) => Guarded(() =>
+    {
+        var found = ResolveFinder(finder).FindPedal(new ReadOnlySpan<int>(taken, Math.Max(count, 0)), out var axis);
+        *output = NativeApi.ToNative(axis);
+        return found;
+    });
 
     [UnmanagedCallersOnly(EntryPoint = "glp_ground_height", CallConvs = [typeof(CallConvCdecl)])]
     public static int GroundHeight(nint session, float x, float z, float* height) => Guarded(() => *height = NativeApi.GroundHeight(Resolve(session), x, z));
@@ -192,6 +233,11 @@ public static unsafe class Exports
         engine != 0 && GCHandle.FromIntPtr(engine).Target is GranularEngine voice
             ? voice
             : throw new ArgumentException("not an engine handle", nameof(engine));
+
+    private static ControlFinder ResolveFinder(nint finder) =>
+        finder != 0 && GCHandle.FromIntPtr(finder).Target is ControlFinder found
+            ? found
+            : throw new ArgumentException("not a finder handle", nameof(finder));
 
     private static NativeSession Resolve(nint session) =>
         session != 0 && GCHandle.FromIntPtr(session).Target is NativeSession native

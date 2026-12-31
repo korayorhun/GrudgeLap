@@ -23,7 +23,7 @@ internal sealed class NativeSession(RaceSession session, int car)
 /// </summary>
 internal static class NativeApi
 {
-    public const int AbiVersion = 14;
+    public const int AbiVersion = 15;
     public const int TrafficFlag = 1;
     public const int SpeedRouteFlag = 2;
     /// <summary>With <see cref="TrafficFlag"/>: one of the drones is a truck and one a school bus (ABI 11), for a host that has models for them.</summary>
@@ -38,6 +38,17 @@ internal static class NativeApi
     /// <summary>A control's position at a raw reading of its axis (ABI 14): the sums of <see cref="ControlAxis"/>.</summary>
     public static float AxisValue(in NativeAxis axis, float raw) =>
         new ControlAxis(axis.Rest, axis.Full, axis.Opposite, axis.DeadZone, axis.Exponent, axis.Gain).Read(raw);
+
+    /// <summary>An axis the finder of the assignment screen has found, as the host keeps it (ABI 15).</summary>
+    public static NativeAxis ToNative(in ControlAxis axis) => new()
+    {
+        Rest = axis.Rest,
+        Full = axis.Full,
+        Opposite = axis.Opposite,
+        DeadZone = axis.DeadZone,
+        Exponent = axis.Exponent,
+        Gain = axis.Gain,
+    };
 
     /// <summary>
     /// The engine voice of a car from the grain banks in <paramref name="folder"/>: engine_drive.wav/.json, and
@@ -139,6 +150,7 @@ internal static class NativeApi
             HubHeight = spec.HubHeight,
             SuspensionRest = spec.SuspensionRest,
             CgHeight = spec.SuspensionRest + spec.WheelRadius - sag - spec.HubHeight,
+            WholeLock = spec.MaxSteerLowSpeedDeg * MathUtil.Deg2Rad,
         };
     }
 
@@ -476,6 +488,7 @@ internal static class NativeApi
         Ignition = n.Ignition != 0,
         ShiftUp = n.ShiftUp != 0,
         ShiftDown = n.ShiftDown != 0,
+        WholeLock = n.WholeLock != 0,
     };
 
     private static NativeInputs ToNative(in DriverInputs d) => new()
@@ -488,5 +501,6 @@ internal static class NativeApi
         Ignition = d.Ignition ? 1 : 0,
         ShiftUp = d.ShiftUp ? 1 : 0,
         ShiftDown = d.ShiftDown ? 1 : 0,
+        WholeLock = d.WholeLock ? 1 : 0,
     };
 }

@@ -18,7 +18,7 @@ namespace
 		EKeys::Left, EKeys::A, EKeys::Right, EKeys::D, EKeys::Up, EKeys::W, EKeys::Down, EKeys::S,
 		EKeys::LeftShift, EKeys::RightShift, EKeys::E, EKeys::PageUp, EKeys::Q, EKeys::PageDown,
 		EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven,
-		EKeys::N, EKeys::R, EKeys::Enter, EKeys::SpaceBar, EKeys::C, EKeys::U, EKeys::F5, EKeys::F8, EKeys::F9,
+		EKeys::N, EKeys::R, EKeys::Enter, EKeys::SpaceBar, EKeys::BackSpace, EKeys::C, EKeys::U, EKeys::F5, EKeys::F8, EKeys::F9,
 		EKeys::F11, EKeys::F12, EKeys::Escape,
 		// The title screen's weather, hour and music folder (0.77): until the hour came the keyboard's H and M were never
 		// read, as they were missing here; only a scripted run could press them.
@@ -320,6 +320,8 @@ void FGlpInput::Attach()
 
 void FGlpInput::Detach()
 {
+	Assignment.Drop();
+	Devices.Close();
 	if (PadsChanged.IsValid())
 	{
 		IPlatformInputDeviceMapper::Get().GetOnInputDeviceConnectionChange().Remove(PadsChanged);
@@ -475,6 +477,38 @@ void FGlpInput::Update(APlayerController* Player, float Time)
 	StickX = Player ? Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftX) : 0.f;
 	RightTrigger = Player ? Player->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) : 0.f;
 	LeftTrigger = Player ? Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) : 0.f;
+	// A real set (0.100). Its buttons go on as the pad's that have the same work, so every screen understands them; while the set is being assigned they mean nothing yet.
+	const bool bPadPressed = PressedAnyOnPad() || FMath::Max(RightTrigger, LeftTrigger) > 0.1f;
+	const bool bSet = Controller == EGlpController::WheelSet;
+	if (bSet)
+	{
+		Devices.Open();
+		Devices.Poll();
+		Rig.Update(Devices.All());
+		if (!Assignment.IsOn())
+		{
+			const TPair<EGlpWork, FKey> Same[] = { { EGlpWork::Take, EKeys::Gamepad_FaceButton_Bottom }, { EGlpWork::Back, EKeys::Gamepad_FaceButton_Right }, { EGlpWork::Camera, EKeys::Gamepad_FaceButton_Top },
+				{ EGlpWork::Menu, EKeys::Gamepad_Special_Left }, { EGlpWork::ShiftUp, EKeys::Gamepad_RightShoulder }, { EGlpWork::ShiftDown, EKeys::Gamepad_LeftShoulder } };
+			for (const auto& Pair : Same)
+			{
+				if (Rig.Down(Pair.Key))
+				{
+					Held.Add(Pair.Value);
+				}
+			}
+			if (const int32 Cross = Rig.Hat(); Cross >= 0)
+			{
+				// Eight ways as four: straight ones only, so that a slip to the side changes nothing.
+				const FKey Ways[] = { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left };
+				if (Cross % 90 == 0)
+				{
+					Held.Add(Ways[Cross / 90 % 4]);
+				}
+			}
+			RightTrigger = FMath::Max(RightTrigger, Rig.Position(EGlpPedal::Gas));
+			LeftTrigger = FMath::Max(LeftTrigger, Rig.Position(EGlpPedal::Brake));
+		}
+	}
 	for (FScripted& Press : Script)
 	{
 		// Held for its span, and for at least one frame: a slow frame (the machine busy elsewhere) can step over
@@ -490,7 +524,7 @@ void FGlpInput::Update(APlayerController* Player, float Time)
 	RawX = Player && Player->PlayerInput ? FMath::Clamp(Player->PlayerInput->GetRawKeyValue(EKeys::Gamepad_LeftX), -1.f, 1.f) : 0.f;
 	const bool bPulled = Time >= Unplugged.X && Time < Unplugged.Y;
 	const bool bHad = bHasPad;
-	bHasPad = (PadsPlugged > 0 || !Axes.IsEmpty() || bDriven) && !bPulled;
+	bHasPad = bSet ? Rig.HasWheel() : (PadsPlugged > 0 || !Axes.IsEmpty() || bDriven) && !bPulled;
 	if (bHasPad && !bHad)
 	{
 		bOnPad = true;
@@ -500,7 +534,12 @@ void FGlpInput::Update(APlayerController* Player, float Time)
 	{
 		bKey |= !Key.IsGamepadKey() && !WasHeld.Contains(Key);
 	}
-	if (PressedAnyOnPad() || FMath::Max(RightTrigger, LeftTrigger) > 0.1f || FMath::Abs(RawX) > 0.25f)
+	if (bSet && (bPadPressed || (Rig.Touched() && !Assignment.IsOn())))
+	{
+		bOnPad = true;
+		bPadPlays = bPadPressed;
+	}
+	else if (!bSet && (PressedAnyOnPad() || FMath::Max(RightTrigger, LeftTrigger) > 0.1f || FMath::Abs(RawX) > 0.25f))
 	{
 		bOnPad = true;
 	}
@@ -612,7 +651,7 @@ int32 FGlpInput::SelfTest(TArray<FString>& Failures)
 		bSame &= Out.steer == Then.Steer && Out.throttle == Then.Throttle && Out.brake == Then.Brake && Out.clutch == Then.Clutch;
 		auto Pressed = [&Now](const FKey& Key) { return Now.Held.Contains(Key) && !Now.WasHeld.Contains(Key); };
 		const int32 Gear = Pressed(EKeys::R) || Pressed(EKeys::Gamepad_RightThumbstick) ? -1 : Pressed(EKeys::N) || Pressed(EKeys::Gamepad_LeftThumbstick) ? 0 : Pressed(EKeys::Four) ? 4 : Pressed(EKeys::One) ? 1 : GLP_NO_GEAR_CHANGE;
-		bGears &= Out.gear == Gear && Out.shift_up == (Pressed(EKeys::E) || Pressed(EKeys::Gamepad_RightShoulder) ? 1 : 0) && Out.shift_down == (Pressed(EKeys::Q) || Pressed(EKeys::Gamepad_LeftShoulder) ? 1 : 0)
+		bGears &= Out.gear == Gear && Out.whole_lock == 0 && Out.shift_up == (Pressed(EKeys::E) || Pressed(EKeys::Gamepad_RightShoulder) ? 1 : 0) && Out.shift_down == (Pressed(EKeys::Q) || Pressed(EKeys::Gamepad_LeftShoulder) ? 1 : 0)
 			&& Out.ignition == (Pressed(EKeys::Enter) || Pressed(EKeys::Gamepad_FaceButton_Bottom) ? 1 : 0);
 	}
 	Check(bSame, TEXT("the keyboard and an ordinary pad steer, accelerate and brake as in 0.98.0"));
@@ -637,6 +676,49 @@ int32 FGlpInput::SelfTest(TArray<FString>& Failures)
 	const float Keyed = Turn.Drive(0.1f, 0.f).steer;
 	Check(Keyed > 0.1f && Keyed < 0.5f, TEXT("the keyboard still steers beside the little wheel, at its own pace"));
 	Turn.Reset();
+
+	// A real set (0.100): the wheel's degrees at every speed, a lever that is a lever, and the keyboard beside it.
+	{
+		FGlpInput Set;
+		Set.Controller = EGlpController::WheelSet;
+		Set.WholeLock = FMath::DegreesToRadians(32.f);
+		TArray<FGlpDevice> Desk;
+		Desk.SetNum(1);
+		Desk[0].Id = TEXT("desk");
+		Desk[0].bThere = true;
+		for (const auto& Line : TArray<TPair<const TCHAR*, const TCHAR*>>{ { TEXT("rig.desk.steer"), TEXT("0 0 1 -1 0") }, { TEXT("rig.desk.clutch"), TEXT("3 -1 1 -1 0") }, { TEXT("rig.desk.up"), TEXT("1") }, { TEXT("rig.desk.down"), TEXT("2") },
+			{ TEXT("rig.desk.gear1"), TEXT("11") }, { TEXT("rig.desk.gear2"), TEXT("12") }, { TEXT("rig.desk.reverse"), TEXT("18") } })
+		{
+			Set.Rig.ReadLine(Line.Key, Line.Value);
+		}
+		auto Frame = [&Set, &Desk](float Speed, int32 Gear, bool bAutomatic = false) { Set.Rig.Update(Desk); return Set.Drive(1.f / 60.f, Speed, Gear, bAutomatic); };
+		Desk[0].Axes[3] = -1.f;
+		Desk[0].Axes[0] = 0.2f;   // 90 degrees of 450
+		const glp_inputs Slow = Frame(0.f, 1), Fast = Frame(80.f, 5);
+		Check(Slow.steer == Fast.steer && Slow.whole_lock == 1 && Fast.whole_lock == 1 && FMath::IsNearlyEqual(Slow.steer, 90.f / 12.f / 32.f, 1e-4f), TEXT("a real wheel gives the same at every speed"));
+		Check(Slow.gear == GLP_NO_GEAR_CHANGE && Slow.clutch == 0.f, TEXT("a lever that stands in neutral from the start asks for nothing"));
+		Desk[0].Axes[3] = 0.f;
+		Check(FMath::IsNearlyEqual(Frame(0.f, 1).clutch, 0.5f, 1e-4f), TEXT("half a clutch is half a clutch"));
+		Desk[0].Buttons[0] = 1u << 11;
+		Check(Frame(10.f, 1).gear == 2 && Frame(10.f, 1).gear == 2 && Frame(10.f, 2).gear == GLP_NO_GEAR_CHANGE, TEXT("the lever's gear is asked for until the car has it"));
+		Desk[0].Buttons[0] = 0;
+		Check(Frame(10.f, 2).gear == 0 && Frame(10.f, 0).gear == GLP_NO_GEAR_CHANGE, TEXT("out of gear is neutral"));
+		Desk[0].Buttons[0] = 1u << 17;
+		Check(Frame(10.f, 0).gear == -1 && Frame(5.f, 0).gear == -1 && Frame(0.f, -1).gear == GLP_NO_GEAR_CHANGE, TEXT("reverse waits until the car stands"));
+		Desk[0].Buttons[0] = 0;
+		Frame(0.f, -1);
+		Set.Reset();
+		Desk[0].Buttons[0] = 1u << 17;
+		Check(Frame(20.f, 3, true).gear == GLP_NO_GEAR_CHANGE && Frame(0.f, 1, true).gear == -1, TEXT("in an automatic the lever's reverse is reverse, at a standstill"));
+		Desk[0].Buttons[0] = 1u << 10;
+		Frame(0.f, -1, true);
+		Desk[0].Buttons[0] = 0;
+		Set.Held = { EKeys::Right };
+		Check(Frame(30.f, 1).whole_lock == 0, TEXT("a key beside the wheel steers as a key does"));
+		Set.Held.Reset();
+		Desk[0].bThere = false;
+		Check(Frame(30.f, 1).whole_lock == 0, TEXT("a wheel that has gone steers nothing"));
+	}
 
 	// The buttons on the pad's back shift, and are nobody's gas or brake.
 	auto Push = [&Turn](const FKey& Key, float Speed, int32 Gear, bool bAutomatic) { Turn.WasHeld.Reset(); Turn.Held = { Key }; return Turn.Drive(0.1f, Speed, Gear, bAutomatic); };
@@ -703,12 +785,14 @@ glp_inputs FGlpInput::Drive(float DeltaSeconds, float SpeedMps, int32 Gear, bool
 {
 	// With the little wheel the d-pad's four are the buttons on the pad's back, and they shift (below): never the gas, the brake or the steering.
 	const bool bWheel = Controller == EGlpController::MiniWheel;
-	const bool bCross = !bWheel;
-	const float Turned = bWheel ? Wheel.Read(RawX) : 0.f;
+	const bool bSet = Controller == EGlpController::WheelSet && Rig.HasWheel();   // a real wheel: its cross goes through the menus and does nothing here
+	const bool bCross = !bWheel && !bSet;
+	const float Turned = bSet ? Rig.SteerShare(WholeLock) : bWheel ? Wheel.Read(RawX) : 0.f;
 	const bool bKeysSteer = Down(EKeys::Left) || Down(EKeys::A) || Down(EKeys::Right) || Down(EKeys::D);
-	if (Turned != 0.f || (bWheel && bWheelSteers && !bKeysSteer))
+	if (bSet ? !bKeysSteer : Turned != 0.f || (bWheel && bWheelSteers && !bKeysSteer))
 	{
-		// Where the wheel stands is where the steering stands, on this frame: no curve and no way to go. The lock still shrinks with the speed (VehicleSim.MaxSteerAngleAt).
+		// Where the wheel stands is where the steering stands, on this frame: no curve and no way to go. For the little one the lock still shrinks with the speed
+		// (VehicleSim.MaxSteerAngleAt); a real one keeps its ratio (whole_lock below).
 		Steer = Turned;
 		bWheelSteers = true;
 	}
@@ -741,7 +825,8 @@ glp_inputs FGlpInput::Drive(float DeltaSeconds, float SpeedMps, int32 Gear, bool
 	Input.steer = Steer;
 	Input.throttle = Throttle;
 	Input.brake = Brake;
-	Input.clutch = Clutch;
+	Input.clutch = bSet ? FMath::Max(Clutch, Rig.Position(EGlpPedal::Clutch)) : Clutch;
+	Input.whole_lock = bSet && bWheelSteers ? 1 : 0;
 	Input.gear = GLP_NO_GEAR_CHANGE;
 	const FKey Gears[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven };
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Gears); i++)
@@ -793,6 +878,33 @@ glp_inputs FGlpInput::Drive(float DeltaSeconds, float SpeedMps, int32 Gear, bool
 			Input.gear = -1;
 		}
 	}
+	if (bSet)
+	{
+		const bool bUp = Rig.Pressed(EGlpWork::ShiftUp), bDown = Rig.Pressed(EGlpWork::ShiftDown);
+		if (const int32 Lever = Rig.HasLever() ? Rig.LeverGear() : Unknown; Lever != LeverAt)
+		{
+			// Where the lever goes the gear goes. A lever that has stood in neutral since the drive began asks for nothing: many a set has one that is not used.
+			LeverWants = Lever == Unknown || (LeverAt == Unknown && Lever == 0) ? Unknown : Lever;
+			LeverAt = Lever;
+		}
+		if (Input.gear != GLP_NO_GEAR_CHANGE || bUp || bDown)
+		{
+			LeverWants = Unknown;   // a paddle or a key pulled after the lever counts
+		}
+		if (bAutomatic)
+		{
+			// The lever's gate and the paddles say only forward or reverse, as the little wheel's buttons do.
+			const bool bForward = bUp || (LeverWants != Unknown && LeverWants > 0), bReverse = bDown || LeverWants == -1;
+			Input.gear = bForward && Gear < 0 ? 1 : bReverse && Gear >= 0 && SpeedMps < 1.f ? -1 : Input.gear;
+			LeverWants = LeverWants != -1 || Gear < 0 ? Unknown : LeverWants;
+		}
+		else if (LeverWants != Unknown)
+		{
+			// Asked for until the car has it: reverse is refused while it rolls.
+			LeverWants = LeverWants == Gear ? Unknown : LeverWants;
+			Input.gear = LeverWants != Unknown ? LeverWants : Input.gear;
+		}
+	}
 	Input.ignition = (Pressed(EKeys::Enter) || Pressed(EKeys::Gamepad_FaceButton_Bottom) || Pressed(EKeys::Gamepad_Special_Right)) ? 1 : 0;
 	return Input;
 }
@@ -801,4 +913,5 @@ void FGlpInput::Reset()
 {
 	Steer = Throttle = Brake = Clutch = 0.f;
 	bWheelSteers = false;
+	LeverAt = LeverWants = Unknown;
 }

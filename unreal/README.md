@@ -126,6 +126,9 @@ version, the game holds its frame rate to an even fraction of the primary displa
 on a 144 Hz panel; generated pictures count, see below) and 30 in the background, and logs each change (`frame cap:`): uncapped, a hybrid laptop's
 GPU ran flat out and its driver timed out. Runs with `-RenderOffScreen` (the scripts below) set their own.
 
+Let a run end by itself (`-GlpQuitAfter=`, on the title screen with `-GlpTitleShots`, or its clock never starts) and never kill one that draws: the graphics driver
+resets, and the next runs compile every ray tracing material anew, five minutes in which the road is missing from the picture (30 December 2026; it looked like a fault of the version under test).
+
 For automated checks, `-GlpAudioDump=<file.wav>` records the sound mix and `-GlpMute` keeps the speakers silent;
 `-GlpHold` keeps the simulation from stepping (with `-GlpTitleShots` the shots' clock runs anyway), so two shots differ by
 what the renderer moves alone (the wind, the clouds, the rain). `-GlpLight=day|sunrise|dusk|night|random` fixes the hour
@@ -311,6 +314,8 @@ and the night's sounds for an ambience in `GlpAudio`.
   `-GlpSelfTest` checks number for number against a copy of them. `-GlpAxes=3-9:RT=1+4-6:LX=0~0.5` plays a pad's axes through the engine, `-GlpUnplug=<from>-<to>` pulls the pad out, `-GlpPadDriver` puts the attract mode's
   driver at the wheel and the triggers of whichever profile is chosen, `-GlpAxisLog` writes what is read. The whole way from the driver on, plugging in and out included, is tried with a pad that is not there:
   `tools/fake-pad`.
+- **A real wheel's set** (0.100): `GlpDevices` reads what Windows has beside the pads through DirectInput 8, `GlpRig` holds what each device does and the assignment that finds it out; the sums are the core's. `controller=set` and
+  `rig.<device>.…` in `settings.ini`. `tools/fake-wheel` is a stand-in for `dinput8.dll` that plays a script.
 
 ## The showroom and the paints (0.79)
 

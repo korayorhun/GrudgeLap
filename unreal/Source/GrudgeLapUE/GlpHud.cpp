@@ -75,9 +75,32 @@ namespace
 			: Key == EKeys::Gamepad_LeftThumbstick ? TEXT("LS") : Key == EKeys::Gamepad_RightThumbstick ? TEXT("RS") : TEXT("");
 	}
 
+	/** The real set whose hands-on buttons are being named (0.100), nullptr for a pad: the hints name the same work either way, a set's by the button's number or by the key that does it instead. */
+	const FGlpRig* NamedBy = nullptr;
+
+	FString Written(const FKey& Key)
+	{
+		if (!NamedBy)
+		{
+			return Letters(Key);
+		}
+		const struct { FKey Pad; EGlpWork Work; const TCHAR* Instead; } Same[] = { { EKeys::Gamepad_FaceButton_Bottom, EGlpWork::Take, TEXT("ENTER") }, { EKeys::Gamepad_FaceButton_Right, EGlpWork::Back, TEXT("ESC") },
+			{ EKeys::Gamepad_FaceButton_Top, EGlpWork::Camera, TEXT("C") }, { EKeys::Gamepad_Special_Left, EGlpWork::Menu, TEXT("ESC") }, { EKeys::Gamepad_RightShoulder, EGlpWork::ShiftUp, TEXT("E") }, { EKeys::Gamepad_LeftShoulder, EGlpWork::ShiftDown, TEXT("Q") } };
+		for (const auto& One : Same)
+		{
+			if (One.Pad == Key)
+			{
+				const int32 Number = NamedBy->ButtonOf(One.Work);
+				return Number > 0 ? FString::FromInt(Number) : FString(One.Instead);
+			}
+		}
+		return Letters(Key);
+	}
+
 	float KeyWidth(const FKey& Key, float Size)
 	{
-		return Size * (FCString::Strlen(Letters(Key)) == 2 ? 1.6f : Key == EKeys::Gamepad_LeftX ? 1.3f : 1.24f);
+		const int32 Long = Written(Key).Len();
+		return Size * (Long > 2 ? 0.5f + 0.52f * Long : Long == 2 ? 1.6f : Key == EKeys::Gamepad_LeftX ? 1.3f : 1.24f);
 	}
 
 	/** One button as it looks on the pad, beside type of a size whose baseline is Y. */
@@ -100,17 +123,18 @@ namespace
 			}
 			P.Convex(Edge, Colour);
 		};
-		const TCHAR* const Written = Letters(Key);
-		const bool bDisc = FCString::Strlen(Written) == 1 || Key == EKeys::Gamepad_LeftThumbstick || Key == EKeys::Gamepad_RightThumbstick || Key == EKeys::Gamepad_LeftX;
-		const FLinearColor Ink = Key == EKeys::Gamepad_FaceButton_Bottom ? FGlpPainter::Srgb(0.45f, 0.92f, 0.42f, Alpha) : Key == EKeys::Gamepad_FaceButton_Right ? FGlpPainter::Srgb(1.f, 0.42f, 0.38f, Alpha)
+		const FString Label = Written(Key);
+		const bool bLetter = Label.Len() == 1 && !NamedBy;
+		const bool bDisc = bLetter || Key == EKeys::Gamepad_LeftThumbstick || Key == EKeys::Gamepad_RightThumbstick || Key == EKeys::Gamepad_LeftX;
+		const FLinearColor Ink = NamedBy ? FGlpPainter::Srgb(1.f, 1.f, 1.f, Alpha) : Key == EKeys::Gamepad_FaceButton_Bottom ? FGlpPainter::Srgb(0.45f, 0.92f, 0.42f, Alpha) : Key == EKeys::Gamepad_FaceButton_Right ? FGlpPainter::Srgb(1.f, 0.42f, 0.38f, Alpha)
 			: Key == EKeys::Gamepad_FaceButton_Left ? FGlpPainter::Srgb(0.45f, 0.70f, 1.f, Alpha) : Key == EKeys::Gamepad_FaceButton_Top ? FGlpPainter::Srgb(1.f, 0.82f, 0.25f, Alpha) : FGlpPainter::Srgb(1.f, 1.f, 1.f, Alpha);
 		const float Corner = bDisc ? FMath::Min(W, H) * 0.5f : H * 0.24f, Edge = FMath::Max(Size * 0.07f, 1.5f);
-		Round(W, H, Corner, FCString::Strlen(Written) == 1 ? Ink : Rim);
+		Round(W, H, Corner, bLetter ? Ink : Rim);
 		Round(W - 2.f * Edge, H - 2.f * Edge, Corner - Edge, Plate);
-		if (*Written)
+		if (!Label.IsEmpty())
 		{
-			const float Letter = Size * (FCString::Strlen(Written) == 1 ? 0.86f : 0.72f);
-			P.Text(Written, X, Middle.Y + Letter * 0.36f, EAlign::Centre, W, Letter, Ink);
+			const float Letter = Size * (Label.Len() == 1 ? 0.86f : 0.72f);
+			P.Text(Label, X, Middle.Y + Letter * 0.36f, EAlign::Centre, W, Letter, Ink);
 			return;
 		}
 		const float U = Size * 0.3f;
@@ -461,6 +485,12 @@ int32 GlpHudLines::SelfTest(TArray<FString>& Failures)
 	Full.Page = EGlpMenuPage::Controls;
 	Full.Lines.SetNum(10);
 	Check(Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("the controls' page with its axes stands on the screen"));
+	Full.Page = EGlpMenuPage::Assign;
+	Full.Lines.SetNum(1);
+	Full.DeviceCount = 9;
+	Check(Full.DevicesShown() == 3 && Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("a question to a real set stands on the screen with three devices"));
+	Full.Page = EGlpMenuPage::Readings;
+	Check(Full.DevicesShown() == 4 && Full.Origin(FVector2f(LayoutWidth, LayoutHeight)).Y + Full.Height() <= LayoutHeight, TEXT("and four devices' readings do"));
 	for (const FVector2f& Canvas : { FVector2f(1600.f, 900.f), FVector2f(1600.f, 1000.f), FVector2f(1600.f, 1200.f), FVector2f(1600.f, 1800.f), FVector2f(2133.f, 900.f), FVector2f(3200.f, 900.f) })
 	{
 		// The title's type stands on the screen, and the car has room beside or under it.
@@ -504,6 +534,66 @@ AGlpGame* AGlpHud::Game()
 namespace
 {
 	/** The Esc menu. */
+	/** The question that stands, what may be done instead of answering it, and the last answers (0.100). */
+	void DrawAssignment(const FGlpPainter& P, const FGlpAssignment& Walk, float X, float Y, float W)
+	{
+		if (!Walk.IsOn())
+		{
+			return;
+		}
+		const FLinearColor Gold = FGlpPainter::Srgb(1.f, 0.85f, 0.3f), Grey = FGlpPainter::Srgb(0.85f, 0.88f, 0.92f), Green = FGlpPainter::Srgb(0.55f, 0.9f, 0.55f);
+		P.Text(Walk.IsDone() ? FString(TEXT("DONE")) : FString::Printf(TEXT("%d of %d"), Walk.Number(), FGlpAssignment::Count()), X, Y + 30.f, EAlign::Left, -1.f, 24.f, Grey);
+		// The longer questions take two lines rather than small type: they are read with a foot on the pedal.
+		FString First = Walk.Question(), Second;
+		if (P.TextWidth(First, 36.f) > W)
+		{
+			int32 Cut = First.Len() / 2;
+			while (Cut < First.Len() && First[Cut] != TEXT(' '))
+			{
+				Cut++;
+			}
+			Second = First.Mid(Cut + 1);
+			First.LeftInline(Cut);
+		}
+		Fitted(P, First, X, Y + 78.f, EAlign::Left, W, 36.f, Gold);
+		Fitted(P, Second, X, Y + 118.f, EAlign::Left, W, 36.f, Gold);
+		Fitted(P, Walk.Hint(), X, Y + 156.f, EAlign::Left, W, 25.f, Grey);
+		constexpr int32 Room = 4;
+		TArray<FString> Said = Walk.Found().FilterByPredicate([](const FString& Text) { return !Text.IsEmpty(); });
+		for (int32 i = FMath::Max(Said.Num() - Room, 0), Row = 0; i < Said.Num(); i++, Row++)
+		{
+			Fitted(P, Said[i], X, Y + 198.f + Row * 29.f, EAlign::Left, W, 23.f, Green);
+		}
+	}
+
+	/** One device as it reports itself: each axis's own number and bar, the buttons that are down by their numbers, the cross. */
+	void DrawDevice(const FGlpPainter& P, const FGlpDevice& Device, float X, float Y, float W)
+	{
+		const FLinearColor White = FGlpPainter::Srgb(1.f, 1.f, 1.f), Grey = FGlpPainter::Srgb(0.85f, 0.88f, 0.92f), Amber = FGlpPainter::Srgb(1.f, 0.7f, 0.35f);
+		P.Rect(X, Y + 2.f, W, 1.f, FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.18f));
+		FString Down;
+		for (int32 b = 0; b < FGlpDevice::MostButtons; b++)
+		{
+			Down += Device.Button(b) ? FString::Printf(TEXT(" %d"), b + 1) : FString();
+		}
+		Down += Device.Hat >= 0 ? FString::Printf(TEXT("  cross %d"), Device.Hat) : FString();
+		Fitted(P, Device.bThere ? Device.Name : Device.Name + TEXT(" (NOT PLUGGED IN)"), X, Y + 28.f, EAlign::Left, W * 0.6f, 22.f, Device.bThere ? White : Amber);
+		Fitted(P, Down.IsEmpty() ? FString::Printf(TEXT("%d buttons"), Device.ButtonCount) : TEXT("pressed:") + Down, X + W * 0.62f, Y + 28.f, EAlign::Right, W * 0.38f, 22.f, Down.IsEmpty() ? Grey : FGlpPainter::Srgb(1.f, 0.85f, 0.3f));
+		const float Cell = W / FGlpDevice::MostAxes;
+		for (int32 a = 0; a < FGlpDevice::MostAxes; a++)
+		{
+			if (!Device.bHasAxis[a])
+			{
+				continue;
+			}
+			const float Left = X + a * Cell, Long = Cell - 12.f, Middle = Left + Long * 0.5f, Value = Device.Axes[a];
+			P.Rect(Left, Y + 42.f, Long, 14.f, FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.10f));
+			P.Rect(FMath::Min(Middle, Middle + Value * Long * 0.5f), Y + 42.f, FMath::Abs(Value) * Long * 0.5f, 14.f, FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
+			P.Rect(Middle - 1.f, Y + 39.f, 2.f, 20.f, Grey);
+			P.Text(FString::Printf(TEXT("%d: %+d"), a + 1, FMath::RoundToInt(Value * 100.f)), Left, Y + 82.f, EAlign::Centre, Long, 20.f, White);
+		}
+	}
+
 	void DrawMenu(const FGlpPainter& P, AGlpGame& G)
 	{
 		using EAlign = FGlpPainter::EAlign;
@@ -521,7 +611,7 @@ namespace
 		P.Rect(Corner.X, Corner.Y, FGlpMenu::Width, Height, FGlpPainter::Srgb(0.03f, 0.03f, 0.04f, Menu.bAside ? 0.86f : 0.95f));
 		const bool bPad = G.Controls().OnPad();
 		const TCHAR* const Heading = Menu.Page == EGlpMenuPage::Lost ? G.Controls().HasPad() ? TEXT("CONTROLLER IS BACK") : TEXT("CONTROLLER UNPLUGGED") : Menu.Page == EGlpMenuPage::Picture ? TEXT("PICTURE AND SCREEN")
-			: Menu.Page == EGlpMenuPage::Controls ? TEXT("CONTROLS") : Menu.bAside ? TEXT("GRUDGELAP") : TEXT("PAUSED");
+			: Menu.Page == EGlpMenuPage::Assign ? TEXT("ASSIGN THE WHEEL") : Menu.Page == EGlpMenuPage::Readings ? TEXT("WHAT THE DEVICES REPORT") : Menu.Page == EGlpMenuPage::Controls ? TEXT("CONTROLS") : Menu.bAside ? TEXT("GRUDGELAP") : TEXT("PAUSED");
 		P.Text(Heading, Corner.X, Corner.Y + 62.f, EAlign::Centre, FGlpMenu::Width, 44.f, White);
 		for (int32 i = 0; i < Menu.Lines.Num(); i++)
 		{
@@ -545,7 +635,7 @@ namespace
 			const float Left = Corner.X + FGlpMenu::Margin + 20.f, Bar = Left + 170.f, Long = FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f - 170.f - 96.f;
 			const FLinearColor Trough = FGlpPainter::Srgb(1.f, 1.f, 1.f, 0.10f);
 			const float Steer = In.SteerNow(), Middle = Bar + Long * 0.5f;
-			P.Text(In.Controller == EGlpController::MiniWheel ? TEXT("WHEEL") : TEXT("STICK"), Left, Under + 27.f, EAlign::Left, -1.f, 24.f, Grey);
+			P.Text(In.Controller != EGlpController::Pad ? TEXT("WHEEL") : TEXT("STICK"), Left, Under + 27.f, EAlign::Left, -1.f, 24.f, Grey);
 			P.Rect(Bar, Under + 8.f, Long, 22.f, Trough);
 			P.Rect(FMath::Min(Middle, Middle + Steer * Long * 0.5f), Under + 8.f, FMath::Abs(Steer) * Long * 0.5f, 22.f, Gold);
 			P.Rect(Middle - 1.f, Under + 4.f, 2.f, 30.f, White);
@@ -565,7 +655,23 @@ namespace
 				DrawKey(P, Key, At, Under + 99.f, 25.f);
 				At += KeyWidth(Key, 25.f) + 8.f;
 			}
+			if (In.Controller == EGlpController::WheelSet)
+			{
+				const int32 Gear = In.Rig.LeverGear();
+				const FString Lever = !In.Rig.HasLever() ? FString() : FString(TEXT("lever: ")) + (Gear < 0 ? FString(TEXT("R")) : Gear == 0 ? FString(TEXT("N")) : FString::FromInt(Gear));
+				P.Text((In.Rig.Has(EGlpPedal::Clutch) ? FString::Printf(TEXT("clutch: %d %%   "), FMath::RoundToInt(In.Rig.Position(EGlpPedal::Clutch) * 100.f)) : FString()) + Lever, Bar, Under + 99.f, EAlign::Right, Long + 96.f, 24.f, White);
+			}
 			Under += FGlpMenu::Axes;
+		}
+		if (Menu.Page == EGlpMenuPage::Assign)
+		{
+			DrawAssignment(P, G.Controls().Assignment, Corner.X + FGlpMenu::Margin + 20.f, Under, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f);
+			Under += FGlpMenu::Asking;
+		}
+		for (int32 i = 0; i < Menu.DevicesShown(); i++)
+		{
+			DrawDevice(P, G.Controls().Devices.All()[i], Corner.X + FGlpMenu::Margin + 20.f, Under, FGlpMenu::Width - 2.f * FGlpMenu::Margin - 40.f);
+			Under += FGlpMenu::Device;
 		}
 		Fitted(P, Menu.Note, Corner.X + 20.f, Under + 32.f, EAlign::Centre, FGlpMenu::Width - 40.f, 26.f, Menu.bNoteWarns ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : FGlpPainter::Srgb(0.6f, 0.9f, 1.f));
 		if (Menu.Page == EGlpMenuPage::Lost && bPad)
@@ -575,6 +681,12 @@ namespace
 			{
 				DrawHints(P, { { { EKeys::Gamepad_FaceButton_Bottom }, TEXT("drive on") } }, Corner.X + 20.f, Under + 84.f, EAlign::Centre, FGlpMenu::Width - 40.f, 36.f, White);
 			}
+			return;
+		}
+		if (Menu.ShowsDevices())
+		{
+			// What the keys do stands in the note while a set is asked about; its own buttons do nothing on these pages.
+			P.Text(Menu.Page == EGlpMenuPage::Readings ? TEXT("ESC, ENTER or a click: back to the controls") : TEXT("the keyboard answers here, the set is what is asked about"), Corner.X, Under + 78.f, EAlign::Centre, FGlpMenu::Width, 19.f, Grey);
 			return;
 		}
 		if (bPad)
@@ -604,7 +716,7 @@ namespace
 		Fitted(P, S.grudge_match ? FString::Printf(TEXT("grudge match: your best lap, %s, is waiting"), *LapTime(S.best_lap_time)) : FString(TEXT("finish a lap and its ghost will race you")), X, Y + 348.f, EAlign::Left, W, 26.f, Blue, true);
 		const int32 Update = G.UpdatePhase();
 		DrawHints(P, { { { EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right }, TEXT("car") }, { { EKeys::Gamepad_DPad_Down }, TEXT("showroom") } }, X, Y + 412.f, EAlign::Left, W, 31.f, White, true);
-		DrawHints(P, { { { EKeys::Gamepad_Special_Left }, FString::Printf(TEXT("menu, controls: %s"), G.Controls().Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("GAMEPAD")) } }, X, Y + 462.f, EAlign::Left, W, 31.f, White, true);
+		DrawHints(P, { { { EKeys::Gamepad_Special_Left }, FString::Printf(TEXT("menu, controls: %s"), G.Controls().Controller == EGlpController::WheelSet ? TEXT("STEERING WHEEL") : G.Controls().Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("GAMEPAD")) } }, X, Y + 462.f, EAlign::Left, W, 31.f, White, true);
 		// This copy's version and its updater, and the credits that the licences ask for (DrawTitle).
 		const FString Notice = G.UpdateNotice();
 		Fitted(P, FString::Printf(TEXT("v%s   %s"), *G.Version(), Notice.IsEmpty() ? TEXT("updates: in the menu") : *Notice), X, Y + 512.f, EAlign::Left, W, 22.f, Update == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : Notice.IsEmpty() ? Pale : Blue, true);
@@ -726,6 +838,7 @@ void AGlpHud::DrawHUD()
 	// Frame generation (0.92) tells the HUD, which stands still, from the road by the alpha in the window's picture, and the canvas writes none unless it is asked to.
 	Canvas->Canvas->SetWriteDestinationAlpha(true);
 	const FGlpPainter P(Canvas, FMath::Min(Canvas->ClipX / LayoutWidth, Canvas->ClipY / LayoutHeight));
+	NamedBy = G->Controls().OnRig() ? &G->Controls().Rig : nullptr;
 	if (G->Showroom().bOpen)
 	{
 		// The showroom has the screen (0.79): the title, the readouts and the menu it was opened from wait behind it undrawn.
@@ -1036,8 +1149,20 @@ void AGlpHud::DrawHUD()
 				return FLinearColor(0.f, 0.f, 0.f, 0.55f * Shown * FMath::SmoothStep(0.f, 0.4f, Down) * (1.f - FMath::SmoothStep(0.6f, 1.f, Across)));
 			});
 			const bool bShifts = S.transmission != GLP_AUTOMATIC;
-			DrawHints(P, { { { EKeys::Gamepad_RightTriggerAxis }, TEXT("gas") }, { { EKeys::Gamepad_LeftTriggerAxis }, TEXT("brake") }, { { EKeys::Gamepad_FaceButton_Top }, TEXT("camera") } }, 24.f, Foot - 124.f, EAlign::Left, Wide, 32.f, Ink, true);
-			if (bWheel)
+			if (NamedBy)
+			{
+				DrawHints(P, { { { EKeys::Gamepad_FaceButton_Top }, TEXT("camera") } }, 24.f, Foot - 124.f, EAlign::Left, Wide, 32.f, Ink, true);
+				DrawHints(P, { { { EKeys::Gamepad_RightShoulder }, bShifts ? TEXT("gear up") : TEXT("forward") }, { { EKeys::Gamepad_LeftShoulder }, bShifts ? TEXT("gear down") : TEXT("reverse") } }, 24.f, Foot - 74.f, EAlign::Left, Wide, 32.f, Ink, true);
+			}
+			else
+			{
+				DrawHints(P, { { { EKeys::Gamepad_RightTriggerAxis }, TEXT("gas") }, { { EKeys::Gamepad_LeftTriggerAxis }, TEXT("brake") }, { { EKeys::Gamepad_FaceButton_Top }, TEXT("camera") } }, 24.f, Foot - 124.f, EAlign::Left, Wide, 32.f, Ink, true);
+			}
+			if (NamedBy)
+			{
+				// Its rows stand above.
+			}
+			else if (bWheel)
 			{
 				DrawHints(P, bShifts ? TArray<FHint>{ { { In.Wheel.Button(EGlpShift::Up) }, TEXT("gear up") }, { { In.Wheel.Button(EGlpShift::Down) }, TEXT("gear down") } }
 					: TArray<FHint>{ { { In.Wheel.Button(EGlpShift::Up) }, TEXT("forward") }, { { In.Wheel.Button(EGlpShift::Down) }, TEXT("reverse") } }, 24.f, Foot - 74.f, EAlign::Left, Wide, 32.f, Ink, true);
@@ -1048,7 +1173,7 @@ void AGlpHud::DrawHUD()
 					: TArray<FHint>{ { { EKeys::Gamepad_RightThumbstick }, TEXT("reverse") }, { { EKeys::Gamepad_LeftThumbstick }, TEXT("forward again") } }, 24.f, Foot - 74.f, EAlign::Left, Wide, 32.f, Ink, true);
 			}
 			TArray<FHint> Last = { { { EKeys::Gamepad_Special_Left }, TEXT("menu") } };
-			if (S.transmission == GLP_MANUAL_CLUTCH)
+			if (S.transmission == GLP_MANUAL_CLUTCH && !NamedBy)
 			{
 				Last.Insert({ { EKeys::Gamepad_FaceButton_Left }, TEXT("clutch") }, 0);
 			}

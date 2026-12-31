@@ -15,6 +15,11 @@ public struct DriverInputs
     /// <summary>Momentary shift requests used by sequential keyboard control; ignored when <see cref="Gear"/> is explicit.</summary>
     public bool ShiftUp;
     public bool ShiftDown;
+    /// <summary>
+    /// <see cref="Steer"/> is a share of the car's whole lock at every speed, as a steering wheel bolted to a desk gives it; without this it is
+    /// a share of the lock that <see cref="VehicleSim.MaxSteerAngleAt"/> leaves at the speed, which is what a key and a thumb need.
+    /// </summary>
+    public bool WholeLock;
 
     public const int NoGearChange = 99;
 

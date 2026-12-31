@@ -45,6 +45,8 @@ public class GrudgeLapUE : ModuleRules
 		PublicIncludePaths.Add(Path.Combine(repository, "physics.native", "include"));
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
+			// Steering wheels, pedals and shifters (0.100, GlpDevices): the names and formats of DirectInput 8, a part of Windows. The library itself is loaded when a wheel is asked for.
+			PublicSystemLibraries.AddRange(new[] { "dinput8.lib", "dxguid.lib" });
 			string library = Path.Combine(repository, "artifacts", "physics-native", "GrudgeLap.Physics.Native.dll");
 			if (!File.Exists(library))
 			{

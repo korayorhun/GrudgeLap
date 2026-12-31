@@ -5034,6 +5034,31 @@ false motion vector would have the motion blur smear the figure. Land that comes
 - **Tried without the hardware.** The pad had not arrived: a stand-in for `XINPUT1_4.dll` (`tools/fake-pad`) played the way through title, menu, driving, unplugging and plugging in, and the attract mode's driver drove
   whole laps through the profile's axis and triggers (`-GlpPadDriver`): 93.6 s a lap, 94.5 s through the stick's curve, with the same car and driver. A button reaches the game in the frame in which it is polled.
 
+### A real steering wheel and its set (0.100.0)
+
+- **Which way in.** Four were looked at. The engine's own *Raw Input* plugin is marked as deprecated in 5.8, wants every device's maker and product numbers in a configuration file and cannot turn a motor. *GameInput* is
+  Microsoft's newest, but its library is an installation of its own on the player's computer, and the engine's plugin for it hands on what the engine has names for, which is a pad. *SDL 3* (zlib licence, a copy lies in the engine)
+  knows wheels well; on Windows it reaches a set that is not a pad through DirectInput in the end, and it would be one more library to ship and to keep. **DirectInput 8** is a part of every Windows, needs no licence and no
+  file beside the game, is what the makers' drivers are written for, and is where force feedback for wheels lives, which is the step after this one. It is old and finished; for this that is no fault. It is loaded
+  when a player chooses STEERING WHEEL and not before (`GlpDevices`).
+- **No pad is heard twice.** A pad that XInput reads shows up in DirectInput a second time. Microsoft's own mark of one, `IG_` in the device's path, leaves it out.
+- **Nothing waits for a device.** Looking for devices takes Windows up to a second and is done on a thread of its own, at the start and 0.6 s after the last word about a plug. Reading them is done on the frame that uses it: nothing
+  lies between the wheel and the picture, no smoothing and no curve.
+- **The assignment asks, the core finds out** (`FGlpAssignment`; `physics/Controls/ControlFinder.cs`, `glp_finder_*`, ABI 15). A pedal counts as found when it has gone away from where it stands and come back: its rest is what
+  it reads afterwards. That covers pedals that run backwards, pedals that report the middle until they are first touched, and two pedals on one axis; "the largest change" alone gets each of these wrong. A pedal that is
+  held down is not taken for one let go: before its far point it was never near the place where it stands now. A wheel is a quarter turn to the left; its ends are the range's.
+- **Kept per device** (`rig.<maker and product>.…` in `settings.ini`): a wheel keeps its angle while another stands on the desk, and pedals theirs whichever wheel is beside them.
+  An assignment asks anew only about what is plugged in while it runs; a device that lies in the cupboard keeps the work it had.
+- **A plug may come back in another socket.** What DirectInput opened at the old one then never answers again, though the device has the same number. A device that has gone is therefore opened anew when it shows up,
+  under its old id.
+- **One ratio at every speed.** For a key and a thumb the lock shrinks from some 32 degrees to 7 at 200 km/h (`MaxSteerAngleAt`). A real wheel has its own fineness, and a ratio that changes under the hands feels broken:
+  `glp_inputs.whole_lock` makes `steer` a share of the car's whole lock. The road wheels then stand at the wheel's degrees over the ratio, and 12 to 1 is what the wheel on the screen turns by, so hands and picture agree.
+- **The lever is where the gear is.** The gear is asked for until the car has it (reverse is refused while it rolls), and out of gear is neutral. A lever that has stood in neutral since the drive began asks for nothing: many a set has
+  one beside the paddles that is not used.
+- **Tried without the hardware**: a stand-in for `dinput8.dll` (`tools/fake-wheel`) played a base, pedals that read full at rest and a lever on three plugs, and an XInput pad beside them: the eighteen questions, driving off on the
+  clutch, first and second by the lever, the base pulled out and plugged in again, in the same socket and in another. The keyboard's and the pad's 200,000 frames are still 0.98.0's. A whole lap of each route
+  is a test (`WholeLockTests`): the scripted driver's hands on a 900 degree wheel at 12 to 1, pedals that run backwards and a lever in its gate, 106.0 s where the driver alone takes 105.9 s.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

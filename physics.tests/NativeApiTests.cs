@@ -371,6 +371,27 @@ public sealed unsafe class NativeApiTests
             for (var raw = -1f; raw <= 1f; raw += 0.125f) Assert.Equal(NativeApi.AxisValue(axis, raw), axisValue(&axis, raw));
             Assert.InRange(axisValue(&axis, 0.5f), 0.3f, 0.8f);
             Assert.Equal(0f, axisValue(null, 0.5f));
+            // ABI 15: the assignment screen's ear, a wheel that counts the other way and a pedal pressed and let go.
+            var finderCreate = (delegate* unmanaged[Cdecl]<int, nint>)NativeLibrary.GetExport(library, "glp_finder_create");
+            var finderFeed = (delegate* unmanaged[Cdecl]<nint, float*, int, float, int>)NativeLibrary.GetExport(library, "glp_finder_feed");
+            var finderWheel = (delegate* unmanaged[Cdecl]<nint, NativeAxis*, int>)NativeLibrary.GetExport(library, "glp_finder_wheel");
+            var finderPedal = (delegate* unmanaged[Cdecl]<nint, int*, int, NativeAxis*, int>)NativeLibrary.GetExport(library, "glp_finder_pedal");
+            var finderDestroy = (delegate* unmanaged[Cdecl]<nint, void>)NativeLibrary.GetExport(library, "glp_finder_destroy");
+            var finder = finderCreate(2);
+            Assert.NotEqual(0, finder);
+            var raw2 = stackalloc float[2];
+            for (var i = 0; i < 90; i++)
+            {
+                (raw2[0], raw2[1]) = (i < 20 ? 0f : 0.3f, i is < 20 or > 50 ? 1f : -1f);
+                Assert.Equal(0, finderFeed(finder, raw2, 2, 1f / 60f));
+            }
+            NativeAxis found;
+            Assert.Equal(0, finderWheel(finder, &found));
+            Assert.Equal(-1f, axisValue(&found, 1f));
+            Assert.Equal(1, finderPedal(finder, null, 0, &found));
+            Assert.Equal((0f, 1f), (axisValue(&found, 1f), axisValue(&found, -1f)));
+            finderDestroy(finder);
+            Assert.Equal(-1, finderFeed(0, raw2, 2, 0f));
             var session = create(0, NativeApi.TrafficFlag);
             Assert.NotEqual(0, session);
             var managed = NativeApi.Create(0, NativeApi.TrafficFlag);

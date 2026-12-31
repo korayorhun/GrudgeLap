@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GlpRig.h"
 #include "InputCoreTypes.h"
 #include "grudgelap_physics.h"
 
@@ -11,6 +12,7 @@ enum class EGlpController : uint8
 {
 	Pad,         // a gamepad's stick, on the curve it has had since the Godot version
 	MiniWheel,   // a pad with a little wheel in the place of its left stick (Thrustmaster's eSwap module): the wheel's own turn, straight
+	WheelSet,    // a real steering wheel with its pedals and, where there is one, its lever (0.100): any that Windows knows, through DirectInput
 };
 
 /** What a button of the pad can be told to do while the little wheel steers. */
@@ -87,6 +89,14 @@ public:
 
 	EGlpController Controller = EGlpController::Pad;
 	FGlpWheelSetup Wheel;
+	/** The devices of a real set, what each of them does, and the walk that finds it out. They are looked for from the moment the set is chosen (Controller), not before. */
+	FGlpDevices Devices;
+	FGlpRig Rig;
+	FGlpAssignment Assignment;
+	/** How far the car's front wheels turn (rad, glp_car_spec.whole_lock): a real wheel's steering is a share of it. */
+	float WholeLock = 0.56f;
+	/** The player's hands are on a real set: its buttons are named by their numbers. */
+	bool OnRig() const { return Controller == EGlpController::WheelSet && bOnPad && !bPadPlays; }
 
 	/** The first button on this frame that can be given work, or an invalid key. */
 	FKey PressedFree() const;
@@ -115,8 +125,8 @@ public:
 	void LookForPads(double Now, bool bMay);
 
 	/** What the axes read on this frame, for the CONTROLS page: the wheel or stick as the device gives it, what the game makes of it, and the pedals. */
-	float RawSteer() const { return RawX; }
-	float SteerNow() const { return Controller == EGlpController::MiniWheel ? Wheel.Read(RawX) : PadCurve(StickX); }
+	float RawSteer() const { return Controller == EGlpController::WheelSet ? Rig.Position(EGlpPedal::Steer) : RawX; }
+	float SteerNow() const { return Controller == EGlpController::WheelSet ? Rig.SteerShare(WholeLock) : Controller == EGlpController::MiniWheel ? Wheel.Read(RawX) : PadCurve(StickX); }
 	float Gas() const { return RightTrigger; }
 	float BrakePedal() const { return LeftTrigger; }
 
@@ -173,7 +183,11 @@ private:
 	double LookedAt = 0.0;
 	float LoggedAt = -1.f;
 	float RawX = 0.f;           // the left stick's sideways axis as the device gives it, before the engine's dead zone
-	bool bWheelSteers = false;  // the last frame's steering came from the little wheel
+	bool bWheelSteers = false;  // the last frame's steering came from the little wheel, or from a real one
+	bool bPadPlays = false;     // a pad was touched last, though a real set is chosen
+	static constexpr int32 Unknown = MIN_int32;
+	int32 LeverAt = Unknown;    // where the set's lever stood on the last frame
+	int32 LeverWants = Unknown; // the gear it was moved into and the car has not taken yet
 	struct FMouse
 	{
 		float At = 0.f;

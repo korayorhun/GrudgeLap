@@ -827,7 +827,7 @@ void AGlpGame::BeginPlay()
 		// The paints' and the showroom's own checks (0.79), the windscreen's (0.80) and the HUD's (0.81), for an automated
 		// run: the result in the log, and out with it as the exit code (0 when every check held).
 		TArray<FString> Failures;
-		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures)
+		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures) + FGlpDevices::SelfTest(Failures) + FGlpRig::SelfTest(Failures) + FGlpAssignment::SelfTest(Failures)
 			+ GlpTune::SelfTest(Failures, UGlpAudio::OwnTune()) + FGlpStructures::SelfTest(Failures) + FGlpRoadside::SelfTest(this, Library, Failures);
 		for (const FString& Failure : Failures)
 		{
@@ -2298,6 +2298,7 @@ void AGlpGame::NewSession()
 		return;
 	}
 	Library->CarSpec(CarIndex, &CarSpec);
+	Input.WholeLock = CarSpec.whole_lock;
 	CarNameText = CarNames[CarIndex];
 	FrameGen.Hold(1.0);
 	LoadBestLap();
@@ -4205,11 +4206,11 @@ void AGlpGame::LoadSettings()
 		}
 		else if (Key == TEXT("controller"))
 		{
-			Input.Controller = Value == TEXT("wheel") ? EGlpController::MiniWheel : EGlpController::Pad;
+			Input.Controller = Value == TEXT("set") ? EGlpController::WheelSet : Value == TEXT("wheel") ? EGlpController::MiniWheel : EGlpController::Pad;
 		}
-		else if (Input.Wheel.ReadLine(Key, Value))
+		else if (Input.Wheel.ReadLine(Key, Value) || Input.Rig.ReadLine(Key, Value))
 		{
-			// The little wheel's own lines (0.99).
+			// The little wheel's own lines (0.99), and a real set's, device by device (0.100).
 		}
 		else
 		{
@@ -4231,7 +4232,7 @@ void AGlpGame::SaveSettings() const
 	{
 		Text += SuitedFor.X < 0 ? FString(TEXT("suited=own\n")) : FString::Printf(TEXT("suited=%dx%d\n"), SuitedFor.X, SuitedFor.Y);
 	}
-	Text += FString::Printf(TEXT("lens=%s\ncontroller=%s\n"), bDashcam ? TEXT("dashcam") : TEXT("natural"), Input.Controller == EGlpController::MiniWheel ? TEXT("wheel") : TEXT("pad")) + Input.Wheel.Lines();
+	Text += FString::Printf(TEXT("lens=%s\ncontroller=%s\n"), bDashcam ? TEXT("dashcam") : TEXT("natural"), Input.Controller == EGlpController::WheelSet ? TEXT("set") : Input.Controller == EGlpController::MiniWheel ? TEXT("wheel") : TEXT("pad")) + Input.Wheel.Lines() + Input.Rig.Lines();
 	// The paints after the rest: one line for every car that is not in its own colour.
 	FFileHelper::SaveStringToFile(Text + Paints.Lines(), *SavedFile(TEXT("settings.ini")));
 }
@@ -4548,6 +4549,18 @@ void AGlpGame::FillMenu()
 		FillControlsPage();
 		return;
 	}
+	if (PauseMenu.ShowsDevices())
+	{
+		// One line to leave by; the rest of the page is the question and the devices (GlpHud).
+		PauseMenu.DeviceCount = Input.Devices.All().Num();
+		const bool bAsks = PauseMenu.Page == EGlpMenuPage::Assign;
+		Add(EGlpMenuLine::Back, bAsks ? Input.Assignment.IsDone() ? TEXT("KEEP IT") : TEXT("LEAVE IT AS IT WAS") : TEXT("BACK"));
+		PauseMenu.Cursor = 0;
+		PauseMenu.bNoteWarns = Input.Devices.All().IsEmpty();
+		PauseMenu.Note = Input.Devices.IsLooking() ? TEXT("looking for controllers...") : PauseMenu.bNoteWarns ? TEXT("Windows has no wheel or pedals: plug them in, with their own driver installed")
+			: bAsks ? Input.Assignment.IsDone() ? TEXT("BACKSPACE: the last one again     ESC: leave it as it was") : TEXT("SPACE: there is none     BACKSPACE: the last one again     ESC: leave it as it was") : TEXT("each axis from -100 to 100, as the device reports it");
+		return;
+	}
 	Add(EGlpMenuLine::Continue, TEXT("CONTINUE"));
 	if (PauseMenu.Page == EGlpMenuPage::Lost)
 	{
@@ -4565,7 +4578,7 @@ void AGlpGame::FillMenu()
 	const bool bTitle = OnTitle();
 	Add(EGlpMenuLine::Weather, FString::Printf(TEXT("WEATHER: %s%s"), WeatherName(), !bTitle && WeatherChoice != SessionWeather ? TEXT("   (NEXT GAME)") : TEXT("")));
 	Add(EGlpMenuLine::Light, FString::Printf(TEXT("LIGHT: %s%s"), LightName(), !bTitle && LightChoice != SessionLight ? TEXT("   (NEXT GAME)") : TEXT("")));
-	Add(EGlpMenuLine::Controls, FString::Printf(TEXT("CONTROLS: %s"), Input.Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("KEYBOARD, GAMEPAD")));
+	Add(EGlpMenuLine::Controls, FString::Printf(TEXT("CONTROLS: %s"), Input.Controller == EGlpController::WheelSet ? TEXT("STEERING WHEEL") : Input.Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("KEYBOARD, GAMEPAD")));
 	Add(EGlpMenuLine::Picture, TEXT("PICTURE AND SCREEN"));
 	Add(EGlpMenuLine::Update, UpdateLine());
 	Add(EGlpMenuLine::Quit, TEXT("QUIT GAME"));
@@ -4624,7 +4637,29 @@ void AGlpGame::FillControlsPage()
 	auto Add = [&Lines](EGlpMenuLine Kind, FString Text) { Lines.Add({ Kind, MoveTemp(Text) }); };
 	const bool bWheel = Input.Controller == EGlpController::MiniWheel;
 	const FGlpWheelSetup& Wheel = Input.Wheel;
-	Add(EGlpMenuLine::Controller, FString::Printf(TEXT("CONTROLLER: %s"), bWheel ? TEXT("MINI WHEEL") : TEXT("GAMEPAD")));
+	const bool bSet = Input.Controller == EGlpController::WheelSet;
+	Add(EGlpMenuLine::Controller, FString::Printf(TEXT("CONTROLLER: %s"), bSet ? TEXT("STEERING WHEEL") : bWheel ? TEXT("MINI WHEEL") : TEXT("GAMEPAD")));
+	if (bSet)
+	{
+		const FGlpDeviceWork& Set = Input.Rig.Steering();
+		Add(EGlpMenuLine::Assign, Input.Rig.IsAssigned() ? TEXT("ASSIGN THE WHEEL AND PEDALS AGAIN") : TEXT("ASSIGN THE WHEEL AND PEDALS"));
+		if (Input.Rig.IsAssigned())
+		{
+			Add(EGlpMenuLine::Turn, FString::Printf(TEXT("THE WHEEL TURNS: %d DEGREES"), Set.Turn));
+			Add(EGlpMenuLine::Ratio, FString::Printf(TEXT("STEERING RATIO: %d TO 1%s"), Set.Ratio, Set.Ratio == 12 ? TEXT("  (AS ON THE SCREEN)") : TEXT("")));
+			Add(EGlpMenuLine::DeadZone, FString::Printf(TEXT("DEAD ZONE: %d %%"), Set.DeadZone));
+		}
+		Add(EGlpMenuLine::Readings, TEXT("WHAT THE DEVICES REPORT"));
+		Add(EGlpMenuLine::Back, TEXT("BACK"));
+		PauseMenu.Cursor = FMath::Clamp(PauseMenu.Cursor, 0, Lines.Num() - 1);
+		const EGlpMenuLine On = Lines[PauseMenu.Cursor].Kind;
+		PauseMenu.bNoteWarns = !Input.Devices.IsLooking() && !Input.HasPad();
+		PauseMenu.Note = Input.Devices.IsLooking() ? TEXT("looking for controllers...") : Input.Devices.All().IsEmpty() ? TEXT("Windows has no wheel or pedals: plug them in, with their own driver installed")
+			: !Input.Rig.IsAssigned() ? TEXT("the game does not know this set yet: take ASSIGN") : !Input.HasPad() ? TEXT("the wheel that was assigned is not plugged in")
+			: On == EGlpMenuLine::Turn ? TEXT("from stop to stop, as it is set in the wheel's own program") : On == EGlpMenuLine::Ratio ? TEXT("less: the car turns more for the same turn of the wheel")
+			: On == EGlpMenuLine::DeadZone ? TEXT("0 is right for most: more only if the car pulls to a side") : TEXT("turn and press: what the game hears stands above");
+		return;
+	}
 	if (bWheel)
 	{
 		Add(EGlpMenuLine::Gain, FString::Printf(TEXT("SENSITIVITY: %d %%"), Wheel.Gain));
@@ -4656,6 +4691,57 @@ void AGlpGame::FillControlsPage()
 
 void AGlpGame::RunMenu(APlayerController* Player)
 {
+	auto Taken = [this, Player]()
+	{
+		// The one line of a page that shows devices, by the keyboard or the mouse.
+		FVector2f Point = FVector2f::ZeroVector;
+		bool bPress = false, bHeld = false;
+		return Input.Pressed(EKeys::Enter) || (HudMouse(Player, Point, bPress, bHeld) && bPress && PauseMenu.LineAt(HudCanvas(), Point) != INDEX_NONE);
+	};
+	if (PauseMenu.Page == EGlpMenuPage::Readings)
+	{
+		// The buttons are there to be pressed and looked at: the set's own "back" and "yes" do not lead away from here.
+		if (Taken() || Input.Pressed(EKeys::Escape) || Input.Pressed(EKeys::SpaceBar))
+		{
+			TurnPage(EGlpMenuPage::Controls, EGlpMenuLine::Readings);
+			return;
+		}
+		FillMenu();
+		return;
+	}
+	if (PauseMenu.Page == EGlpMenuPage::Assign && Input.Assignment.IsOn())
+	{
+		// The walk through a real set (0.100) has the keyboard: the set itself is what is being asked about.
+		const bool bAnswered = Input.Assignment.Update(Input.Devices.All(), FApp::GetDeltaTime());
+		const bool bTaken = Taken(), bDone = Input.Assignment.IsDone();
+		const bool bLeave = Input.Pressed(EKeys::Escape) || (bTaken && !bDone);
+		const bool bKeep = bDone && (bTaken || Input.Pressed(EKeys::SpaceBar));
+		if (bAnswered && Audio)
+		{
+			Audio->Chime();
+		}
+		if (bKeep && Input.Assignment.Finish(Input.Rig))
+		{
+			SaveSettings();
+		}
+		if (bLeave || bKeep)
+		{
+			Input.Assignment.Drop();
+			Input.Reset();
+			TurnPage(EGlpMenuPage::Controls, bKeep ? EGlpMenuLine::Ratio : EGlpMenuLine::Assign);
+			return;
+		}
+		if (Input.Pressed(EKeys::SpaceBar))
+		{
+			Input.Assignment.Skip();
+		}
+		else if (Input.Pressed(EKeys::BackSpace))
+		{
+			Input.Assignment.StepBack();
+		}
+		FillMenu();
+		return;
+	}
 	FillMenu();
 	const int32 Count = PauseMenu.Lines.Num();
 	if (PauseMenu.Learning != EGlpShift::Count)
@@ -5681,7 +5767,7 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		}
 		break;
 	case EGlpMenuLine::Controller:
-		Input.Controller = Input.Controller == EGlpController::Pad ? EGlpController::MiniWheel : EGlpController::Pad;
+		Input.Controller = static_cast<EGlpController>((static_cast<int32>(Input.Controller) + 3 + Step) % 3);
 		Input.Reset();
 		SaveSettings();
 		break;
@@ -5690,7 +5776,14 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		SaveSettings();
 		break;
 	case EGlpMenuLine::DeadZone:
-		Input.Wheel.DeadZone = FMath::Clamp(Input.Wheel.DeadZone + Step, 0, FGlpWheelSetup::MostDeadZone);
+		if (Input.Controller == EGlpController::WheelSet)
+		{
+			Input.Rig.Steering().DeadZone = FMath::Clamp(Input.Rig.Steering().DeadZone + Step, 0, FGlpDeviceWork::MostDeadZone);
+		}
+		else
+		{
+			Input.Wheel.DeadZone = FMath::Clamp(Input.Wheel.DeadZone + Step, 0, FGlpWheelSetup::MostDeadZone);
+		}
 		SaveSettings();
 		break;
 	case EGlpMenuLine::Centre:
@@ -5715,6 +5808,27 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 			Input.Wheel.Assign(Does, Free[(Free.Find(Input.Wheel.Button(Does)) + Free.Num() + Step) % Free.Num()]);
 			SaveSettings();
 		}
+		break;
+	case EGlpMenuLine::Assign:
+		if (Direction == 0)
+		{
+			TurnPage(EGlpMenuPage::Assign);
+			Input.Assignment.Begin(Input.Rig);
+		}
+		break;
+	case EGlpMenuLine::Readings:
+		if (Direction >= 0)
+		{
+			TurnPage(EGlpMenuPage::Readings);
+		}
+		break;
+	case EGlpMenuLine::Turn:
+		Input.Rig.Steering().Turn = FMath::Clamp(Input.Rig.Steering().Turn + Step * 90, FGlpDeviceWork::LeastTurn, FGlpDeviceWork::MostTurn);
+		SaveSettings();
+		break;
+	case EGlpMenuLine::Ratio:
+		Input.Rig.Steering().Ratio = FMath::Clamp(Input.Rig.Steering().Ratio + Step, FGlpDeviceWork::LeastRatio, FGlpDeviceWork::MostRatio);
+		SaveSettings();
 		break;
 	case EGlpMenuLine::Defaults:
 		if (Direction == 0)

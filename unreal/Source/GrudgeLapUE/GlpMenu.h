@@ -40,13 +40,19 @@ enum class EGlpMenuLine : uint8
 	Neutral,
 	Reverse,
 	Defaults,
+	// A real set's lines (0.100).
+	Assign,
+	Turn,
+	Ratio,
+	Readings,
 };
 
 /**
  * The menu's pages (0.99). Until 0.98 it was one page of nineteen lines, which filled the screen in type that nobody reads from a sofa: what belongs to the picture and to the controls has moved to
- * pages of its own, and the type is half as large again. Lost is the menu as it opens by itself when the pad is pulled out under way.
+ * pages of its own, and the type is half as large again. Lost is the menu as it opens by itself when the pad is pulled out under way. Assign asks what a real set's controls are (0.100), and Readings
+ * shows what its devices report, number by number.
  */
-enum class EGlpMenuPage : uint8 { Main, Picture, Controls, Lost };
+enum class EGlpMenuPage : uint8 { Main, Picture, Controls, Lost, Assign, Readings };
 
 /**
  * The Esc menu (0.78), the Godot version's PauseMenu with the Unreal version's own lines: the upscaler's mode (DLSS on
@@ -84,10 +90,21 @@ struct FGlpMenu
 	static constexpr float FontSize = 31.f;     // read from five to six metres off (0.99)
 	static constexpr float Foot = 112.f;        // under the last line: the note and the keys
 	static constexpr float Axes = 112.f;        // the CONTROLS page's live readings, over the foot
+	static constexpr float Asking = 306.f;      // the ASSIGN page's question and what has been found, over the devices
+	static constexpr float Device = 104.f;      // one device's readings
+	static constexpr int32 MostDevices = 4;
 
 	/** The live readings of the wheel and the pedals stand under the lines. */
 	bool ShowsAxes() const { return Page == EGlpMenuPage::Controls; }
-	float Height() const { return LineTop + Lines.Num() * LinePitch + (ShowsAxes() ? Axes : 0.f) + Foot; }
+	/** The devices of a real set are listed with their readings. */
+	bool ShowsDevices() const { return Page == EGlpMenuPage::Assign || Page == EGlpMenuPage::Readings; }
+	int32 DeviceCount = 0;
+	/** How many of them have room: one less under a question. */
+	int32 DevicesShown() const { return ShowsDevices() ? FMath::Min(DeviceCount, Page == EGlpMenuPage::Assign ? MostDevices - 1 : MostDevices) : 0; }
+	float Height() const
+	{
+		return LineTop + Lines.Num() * LinePitch + (ShowsAxes() ? Axes : 0.f) + (Page == EGlpMenuPage::Assign ? Asking : 0.f) + DevicesShown() * Device + Foot;
+	}
 
 	/** The panel's top left corner on a canvas of the given size. */
 	FVector2f Origin(const FVector2f& Canvas) const

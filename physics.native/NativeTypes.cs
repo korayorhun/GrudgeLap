@@ -18,6 +18,7 @@ public struct NativeInputs
     public int Ignition;
     public int ShiftUp;
     public int ShiftDown;
+    public int WholeLock;
 }
 
 /// <summary>glp_axis: how one axis of a controller is read (ABI 14).</summary>
@@ -122,6 +123,7 @@ public struct NativeCarSpec
     public float HubHeight;
     public float SuspensionRest;
     public float CgHeight;
+    public float WholeLock;
 }
 
 /// <summary>glp_body: a traffic car, a car of the train or a cow.</summary>

@@ -15,10 +15,11 @@
 extern "C" {
 #endif
 
-#define GLP_ABI_VERSION 14
+#define GLP_ABI_VERSION 15
 
 typedef intptr_t glp_session; /* 0 is no session */
 typedef intptr_t glp_engine;  /* 0 is no engine voice */
+typedef intptr_t glp_finder;  /* 0 is no finder */
 
 /* glp_create flags */
 #define GLP_TRAFFIC 1 /* the drones of the original: five cars ahead, three oncoming */
@@ -46,6 +47,7 @@ typedef struct glp_inputs
     int32_t ignition; /* non-zero: turning the key */
     int32_t shift_up;
     int32_t shift_down;
+    int32_t whole_lock; /* ABI 15, non-zero: steer is a share of the car's whole lock at every speed (a real steering wheel), not of what the speed leaves of it */
 } glp_inputs;
 
 /* ABI 14: how one axis of a controller is read. The raw readings with the control let go (rest), at its end (full) and at the other end of
@@ -193,6 +195,7 @@ typedef struct glp_car_spec
     float hub_height;         /* m, the hubs' rest plane below the centre of gravity */
     float suspension_rest;    /* m of travel at full droop */
     float cg_height;          /* m, the centre of gravity over the road at rest, with the static sag */
+    float whole_lock;         /* rad the front wheels turn to each side at a standstill: what glp_inputs.steer is a share of with whole_lock (ABI 15) */
 } glp_car_spec;
 
 /* A moving body: a traffic car (colour: paint index), a car of the train (colour: 0 locomotive, 1 wagon) or a cow
@@ -257,6 +260,15 @@ int32_t glp_step(glp_session session, const glp_inputs* inputs, float dt);
 int32_t glp_feather_inputs(glp_session session, glp_inputs* inputs, int32_t throttle_from_key, int32_t brake_from_key);
 /* ABI 14: the control's position at a raw reading of its axis: -1 (opposite) .. 0 (rest) .. 1 (full). Needs no session. */
 float glp_axis_value(const glp_axis* axis, float raw);
+/* ABI 15: finds the axis a player has just moved ("turn the wheel to the left", "press the gas and let it go"). One finder for one question:
+ * feed it the readings of all axes (-1 .. 1 over each one's range) on every frame, seconds after the last, and ask. The two questions return the
+ * axis's index and how it reads, or -1 while there is none. taken says for each axis what has been given away of it: 0 nothing, 1 the part above
+ * its rest, -1 the part below (two pedals can share an axis), 2 all of it. */
+glp_finder glp_finder_create(int32_t axes);
+void glp_finder_destroy(glp_finder finder);
+int32_t glp_finder_feed(glp_finder finder, const float* raw, int32_t count, float seconds);
+int32_t glp_finder_wheel(glp_finder finder, glp_axis* out);
+int32_t glp_finder_pedal(glp_finder finder, const int32_t* taken, int32_t count, glp_axis* out);
 /* ABI 9: the ground's height (m) at a point: the terrain with the roads at grade; a deck (a bridge, the loop) is not
  * ground. For cameras, which must stay over it. */
 int32_t glp_ground_height(glp_session session, float x, float z, float* out_height);

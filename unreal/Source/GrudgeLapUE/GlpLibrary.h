@@ -39,6 +39,11 @@ public:
 	decltype(&glp_feather_inputs) FeatherInputs = nullptr;
 	decltype(&glp_ground_height) GroundHeight = nullptr;
 	decltype(&glp_axis_value) AxisValue = nullptr;
+	decltype(&glp_finder_create) FinderCreate = nullptr;
+	decltype(&glp_finder_destroy) FinderDestroy = nullptr;
+	decltype(&glp_finder_feed) FinderFeed = nullptr;
+	decltype(&glp_finder_wheel) FinderWheel = nullptr;
+	decltype(&glp_finder_pedal) FinderPedal = nullptr;
 	decltype(&glp_get_state) GetState = nullptr;
 	decltype(&glp_message) MessageText = nullptr;
 	decltype(&glp_traffic) Traffic = nullptr;

@@ -152,6 +152,16 @@ and in the menus they are the arrows. With the automatic gearbox *shift down* at
 goes forward again. The lock still shrinks with speed, as it does for the keyboard and the stick. This was made before
 the pad itself could be tried: tested with a simulated one only.
 
+**A real steering wheel** with its pedals and, if there is one, its gear lever: any that Windows knows as a game
+controller, whoever made it, and each part may have a plug of its own (install the maker's driver first). Choose
+**STEERING WHEEL** under Esc, *controls*, then **ASSIGN THE WHEEL AND PEDALS**: the game asks for one thing after the
+other, "turn the wheel a quarter to the left", "press the gas all the way down, then let it go", and finds out by itself
+which axis that was, whether it runs backwards, reads full before it is touched or carries two pedals at once. The
+clutch is as fine as the pedal, a lever with a gate puts the car into the gear it stands in, paddles shift. Set *the
+wheel turns* to what the maker's program says (900 degrees for most) and the ratio to your liking: 12 to 1 is the wheel on
+the screen, and it is the same at every speed. *What the devices report* shows every axis and button as a number. The
+settings are kept for each device. There is no force feedback yet. **Tested with a simulated set only.**
+
 Rules, from the cabinet's own operator options: 90 s on the clock, +45 s at the checkpoint and at the lap,
 10 s off road and you are put back, wrong way does not count, traffic is solid. The stunt route wants about
 60-80 mph for the open drawbridge and at least 60 for the loop. A hard left at the start line takes you

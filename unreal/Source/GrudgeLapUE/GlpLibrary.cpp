@@ -49,6 +49,11 @@ bool FGlpLibrary::Load()
 	Resolve(FeatherInputs, TEXT("glp_feather_inputs"));
 	Resolve(GroundHeight, TEXT("glp_ground_height"));
 	Resolve(AxisValue, TEXT("glp_axis_value"));
+	Resolve(FinderCreate, TEXT("glp_finder_create"));
+	Resolve(FinderDestroy, TEXT("glp_finder_destroy"));
+	Resolve(FinderFeed, TEXT("glp_finder_feed"));
+	Resolve(FinderWheel, TEXT("glp_finder_wheel"));
+	Resolve(FinderPedal, TEXT("glp_finder_pedal"));
 	Resolve(GetState, TEXT("glp_get_state"));
 	Resolve(MessageText, TEXT("glp_message"));
 	Resolve(Traffic, TEXT("glp_traffic"));

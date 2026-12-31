@@ -308,6 +308,15 @@ public sealed class UpdateFeedTests(ITestOutputHelper output) : IDisposable
         Assert.Equal("GrudgeLap-Portable-0.77.0.zip", ReleaseVersion.PortableName("v0.77.0"));
     }
 
+    [Fact]
+    public void A_minor_number_of_three_digits_is_newer_than_one_of_two()
+    {
+        Assert.True(ReleaseVersion.TryParse("v0.99.0", out var before));
+        Assert.True(ReleaseVersion.TryParse("v0.100.0", out var after));
+        Assert.True(after > before);
+        Assert.Equal("0.100.0", ReleaseVersion.Text(after));
+    }
+
     [Theory]
     [InlineData("GrudgeLap-Portable-0.91.0-part2.zip", 2)]
     [InlineData("GrudgeLap-Portable-0.91.0-part12.zip", 12)]

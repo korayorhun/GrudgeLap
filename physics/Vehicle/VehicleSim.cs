@@ -310,7 +310,7 @@ public sealed class VehicleSim
         var right = Right;
         var speed = Vector3.Dot(_massVelocity, forward);
 
-        SteerAngle = MathUtil.Clamp(input.Steer, -1f, 1f) * MaxSteerAngleAt(speed);
+        SteerAngle = MathUtil.Clamp(input.Steer, -1f, 1f) * MaxSteerAngleAt(input.WholeLock ? 0f : speed);
         SteerFrontWheels(dt);
 
         // Drivetrain first: it needs the driven axle's speed from the previous step (the rear wheels, 2 and 3, or on a
