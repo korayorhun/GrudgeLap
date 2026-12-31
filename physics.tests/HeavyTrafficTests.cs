@@ -34,7 +34,7 @@ public class HeavyTrafficTests(ITestOutputHelper output)
     [InlineData(2, 1, 0, 0)]
     [InlineData(3, 1, 1, 0)]
     [InlineData(1, 2, 0, 1)]
-    [InlineData(9, 9, 1, 1)]
+    [InlineData(9, 9, 4, 1)]     // every fifth on a busier road (0.102)
     public void Heavies_only_where_the_road_is_busy(int sameDirection, int oncoming, int trucks, int buses)
     {
         var cars = new Traffic(OriginalInspiredTrack.Build(), sameDirection, oncoming, heavies: true).Cars;

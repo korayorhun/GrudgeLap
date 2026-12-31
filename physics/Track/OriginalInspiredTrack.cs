@@ -171,6 +171,7 @@ public static class OriginalInspiredTrack
         var crossingPoint = crossing.Origin with { Y = track.Terrain.Height(crossing.Origin.X, crossing.Origin.Z) };
         // A long passenger train (six cars), 17 m/s, out of sight for half a minute between runs.
         track.Train = new Train(crossingPoint, crossing.Lateral, halfLength: 160f, speed: 17f, cars: 6, pause: 30f, phase: 33f);
+        track.CrossingDistance = CrossingDistance;
         return track;
     }
 

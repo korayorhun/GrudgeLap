@@ -35,6 +35,8 @@ public sealed class TrackGeometry
     public List<TrackProp> Props { get; } = new();
     /// <summary>The train at the level crossing, if the circuit has one.</summary>
     public Train? Train { get; set; }
+    /// <summary>Where the rails cross the speed route, metres along it; NaN on a circuit without a train.</summary>
+    public float CrossingDistance { get; set; } = float.NaN;
 
     /// <summary>
     /// The piers under every bridge and ramp, and the legs of the drawbridge towers, as solid props: the car crashes

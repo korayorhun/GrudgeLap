@@ -34,6 +34,7 @@ public sealed class ScriptedDriver
     private float _lastSteer;
     private float _oncomingGap = float.MaxValue;
     private float _lane = Lane;
+    private float _openRoad;                        // the speed the road ahead allows, whoever drives on it
     private TrafficCar? _passing;
 
     /// <summary>
@@ -76,6 +77,7 @@ public sealed class ScriptedDriver
             }
         }
 
+        _openRoad = PlanSpeed(car, branchUndecided);
         var trafficLimit = MathF.Min(PlanTraffic(session, path, distance, out var laneTarget), PlanCrossing(session, path, distance));
         // The driver is asked once a frame at whatever rate the game runs (20 to 90 fps, 60 in the tests); the
         // session clock gives the time since the last call, so the lane change takes the same time at any rate.
@@ -105,7 +107,9 @@ public sealed class ScriptedDriver
         if (car.Airborne) steer = _lastSteer;
         _lastSteer = steer;
 
-        var targetSpeed = MathF.Min(PlanSpeed(car, branchUndecided), trafficLimit);
+        var targetSpeed = MathF.Min(_openRoad, trafficLimit);
+        // Behind a car that stands at the level crossing: the foot stays on the brake.
+        var waits = targetSpeed < 0.5f && MathF.Abs(car.Speed) < 2f;
         PlannedMph = targetSpeed * MathUtil.MphPerMps;
         var error = targetSpeed - car.Speed;
         var gear = car.Drivetrain.Gear;
@@ -127,9 +131,9 @@ public sealed class ScriptedDriver
         return new DriverInputs
         {
             Steer = steer,
-            Throttle = sliding ? 0f : FeatherThrottle(car, MathUtil.Clamp01(error * 0.5f + 0.1f)),
+            Throttle = sliding || waits ? 0f : FeatherThrottle(car, MathUtil.Clamp01(error * 0.5f + 0.1f)),
             // Braking in the air only locks the wheels; wait for the landing.
-            Brake = car.Airborne || sliding ? 0f : FeatherBrake(car, MathUtil.Clamp01(-error * 0.4f - 0.3f)),
+            Brake = car.Airborne || sliding ? 0f : waits ? 0.5f : FeatherBrake(car, MathUtil.Clamp01(-error * 0.4f - 0.3f)),
             Gear = DriverInputs.NoGearChange,
             ShiftUp = shiftUp,
             ShiftDown = shiftDown,
@@ -257,7 +261,9 @@ public sealed class ScriptedDriver
         }
 
         if (slower is null) return limit;
-        if (oncomingGap > OncomingClearance)
+        // Nobody passes at a level crossing: the cars that slow there wait for the train.
+        var toRails = path.Kind == PathKind.Speed ? track.CrossingDistance - distance : float.NaN;
+        if (oncomingGap > MathF.Max(OncomingClearance, RoadToPass(session.Car, slower, slowerGap)) && !(toRails > -20f && toRails < 250f))
         {
             if (slowerGap < OvertakeGap)
             {
@@ -268,8 +274,32 @@ public sealed class ScriptedDriver
         }
         // Cannot pass: come down to the drone's speed on the way to it. Braked for at once, a truck a third slower than
         // the cars locked the wheels in the bend before it, and at 20 frames a second the car ran off the road.
-        var room = slowerGap - (slower.Body.HalfLength - Traffic.HalfLength) - FollowGap;
-        return MathF.Max(slower.Speed - 1f, 5f) + MathF.Sqrt(2f * FollowDecel * MathF.Max(room, 0f));
+        // Behind one that has nearly stopped (at the level crossing, 0.102) the gap closes to four metres between the bumpers, and there the driver stops too.
+        var gapKept = MathUtil.Lerp(2f * Traffic.HalfLength + 4f, FollowGap, MathUtil.Clamp01(slower.Speed / 12f));
+        var room = slowerGap - (slower.Body.HalfLength - Traffic.HalfLength) - gapKept;
+        return (slower.Speed > 6f ? MathF.Max(slower.Speed - 1f, 5f) : MathF.Max(slower.Speed - 0.5f, 0f)) + MathF.Sqrt(2f * FollowDecel * MathF.Max(room, 0f));
+    }
+
+    /// <summary>
+    /// Metres of empty opposite lane a pass takes (0.102), by what the car's engine still has to give at its speed: with a small estate at the pace of
+    /// the traffic it is ten seconds and more, and the clearance that serves the quick cars ended in the radiator of the school bus.
+    /// </summary>
+    private float RoadToPass(VehicleSim car, TrafficCar slower, float gap)
+    {
+        const float step = 0.25f, longest = 16f, comingAt = 25f;
+        var most = MathF.Max(_openRoad, car.Speed);
+        var grip = 4f * WeatherModel.Grip(car.Weather, SurfaceType.Road);
+        var left = gap + 14f + slower.Body.HalfLength - Traffic.HalfLength;
+        var (speed, time, road) = (car.Speed, 0f, 0f);
+        for (; left > 0f && time < longest; time += step)
+        {
+            // Half the engine's best power, in the gear it happens to be in, less what the air and the tyres take, and never more than the tyres hold.
+            var pull = 0.5f * car.Spec.Engine.PeakPower / (car.Spec.MassKg * MathF.Max(speed, 8f)) - 0.0004f * speed * speed - 0.15f;
+            speed = MathF.Min(speed + MathUtil.Clamp(pull, 0f, grip) * step, most);
+            left -= (speed - slower.Speed) * step;
+            road += (speed + comingAt) * step;
+        }
+        return time < longest ? road + 60f : float.MaxValue;
     }
 
     /// <summary>
@@ -280,7 +310,7 @@ public sealed class ScriptedDriver
     {
         var train = session.Track.Train;
         if (train is null || path.Kind != PathKind.Speed) return float.MaxValue;
-        var ahead = OriginalInspiredTrack.CrossingDistance - distance;
+        var ahead = session.Track.CrossingDistance - distance;
         if (ahead < -20f || ahead > 160f) return float.MaxValue;
         var speed = MathF.Max(session.Car.Speed, 1f);
         var arrival = ahead / speed;
@@ -294,7 +324,8 @@ public sealed class ScriptedDriver
         var limit = MathF.Sqrt(2f * BrakingDecel * WeatherModel.Grip(session.Car.Weather, SurfaceType.Road) * stopIn);
         // Too near to stop when the lights begin to flash, with the train still far: over it, as a driver does. Until 0.93 the
         // small estate locked its wheels here in the rain, slid across the road and stood on the rails when the train came.
-        return speed > limit * 1.1f && !due ? float.MaxValue : limit;
+        // Not once it is there (0.102): the driver who had stopped a metre past his mark drove into the wagons as soon as the locomotive was over.
+        return speed > limit * 1.1f && !due && train.HeadOffset < -30f ? float.MaxValue : limit;
     }
 
     /// <summary>Distance round the traffic loop (start straight, speed route, final stretch).</summary>

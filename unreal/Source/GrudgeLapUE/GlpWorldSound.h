@@ -181,7 +181,7 @@ private:
 
 	static FHeard Place(const FEar& Ear, const FVector3f& At, const FVector3f& Velocity, float Unit, float Most, float Reach, float Gain);
 	void PlaceTraffic(const glp_state& State, const FGlpSoundScene& Scene, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out);
-	void PlaceHeavy(int32 Drone, int32 Kind, const FVector3f& At, const FVector3f& Way, float Pace, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out);
+	void PlaceHeavy(int32 Drone, int32 Kind, bool bNearest, const FVector3f& At, const FVector3f& Way, float Pace, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out);
 	void PlaceTrain(const FGlpSoundScene& Scene, const FEar& Ear, float DeltaSeconds, FFrame& Out);
 	void PlaceCows(const glp_state& State, const FGlpSoundScene& Scene, const FEar& Ear, FFrame& Out);
 	void Brew(bool bRain, float DeltaSeconds);
@@ -202,7 +202,13 @@ private:
 	FVector3f EarAt = FVector3f::ZeroVector, EarVelocity = FVector3f::ZeroVector;
 	float Wet = 0.f, DroneShare = 0.f, RoofNow = 0.f, ReplayShare = 1.f;
 	float DroneTune[Drones] = {};
-	/** The truck and the bus are driven through their gears: at most one of each is on the road. */
+	/**
+	 * Which of the road's cars each of the traffic's voices is for (0.102): a full road has more cars than there are voices. One that comes within hearing takes a free one and keeps
+	 * it until it is out of hearing again.
+	 */
+	int32 VoiceOf[Drones];
+	TArray<glp_body> Road;
+	/** The trucks and the bus are driven through their gears, each by its voice. */
 	struct FHaul
 	{
 		int32 Drone = INDEX_NONE;
@@ -215,7 +221,7 @@ private:
 		bool bParked = false;  // its brake is set
 		float Air = 1.f;       // how much of it the brakes last let go
 	};
-	FHaul Hauls[Heavies];
+	FHaul Hauls[Drones];
 	bool bSteamEngine = true;
 	bool bCrossingKnown = false;
 	FVector3f Crossing = FVector3f::ZeroVector;

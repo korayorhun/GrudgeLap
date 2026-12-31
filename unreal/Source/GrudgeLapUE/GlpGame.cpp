@@ -127,6 +127,15 @@ namespace
 	}
 
 	// The upscaler's modes as the settings and -GlpUpscaling name them, in AGlpGame::UpscaleChoice's order.
+	/** The menu's TRAFFIC line (0.102), by GLP_DENSITY_*, and its words in the settings and on the command line. */
+	const TCHAR* const TrafficNames[] = { TEXT("NONE"), TEXT("LIGHT"), TEXT("NORMAL"), TEXT("HEAVY"), TEXT("RUSH HOUR") };
+	const TCHAR* const TrafficTags[] = { TEXT("none"), TEXT("light"), TEXT("normal"), TEXT("heavy"), TEXT("rush") };
+	int32 TrafficOf(const FString& Tag, int32 Otherwise)
+	{
+		const int32 Found = MakeArrayView(TrafficTags).IndexOfByPredicate([&Tag](const TCHAR* One) { return Tag.Equals(One, ESearchCase::IgnoreCase); });
+		return Found == INDEX_NONE ? Otherwise : Found;
+	}
+
 	const TCHAR* const UpscaleTags[] = { TEXT("off"), TEXT("native"), TEXT("quality"), TEXT("balanced"), TEXT("performance"), TEXT("ultra") };
 
 	int32 UpscaleOf(const FString& Tag, int32 Fallback)
@@ -353,7 +362,18 @@ void AGlpGame::BeginPlay()
 	GlpInstance::Import();
 	GlpInstance::Tidy();
 	LoadScores();
-	bTraffic = !FParse::Param(FCommandLine::Get(), TEXT("GlpNoTraffic"));
+	if (FString Busy; FParse::Value(FCommandLine::Get(), TEXT("GlpTraffic="), Busy))
+	{
+		FixedTraffic = TrafficOf(Busy, -1);
+		if (FixedTraffic < 0)
+		{
+			UE_LOG(LogGlpGame, Warning, TEXT("-GlpTraffic=%s: none, light, normal, heavy or rush wanted; the player's choice stands"), *Busy);
+		}
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("GlpNoTraffic")))
+	{
+		FixedTraffic = 0;
+	}
 	bSpeedRoute = FParse::Param(FCommandLine::Get(), TEXT("GlpSpeedRoute"));
 	FParse::Value(FCommandLine::Get(), TEXT("GlpWeather="), FixedWeather);
 	// The hour for automated runs (0.77), by the Godot version's --light= names. Not -GlpTime: Godot's --time= is the
@@ -580,7 +600,7 @@ void AGlpGame::BeginPlay()
 	Heavies[1] = FGlpCarView::FromLevel(GetWorld(), TEXT("GLP.Bus"));
 	for (const TUniquePtr<FGlpCarView>& Heavy : Heavies)
 	{
-		if (Heavy && bTraffic)
+		if (Heavy && FixedTraffic != 0)
 		{
 			Heavy->SetVisible(false);   // a level made for pictures of them stands them on the road
 		}
@@ -2250,7 +2270,9 @@ void AGlpGame::NewSession()
 	const int32 Choice = FixedWeather >= 0 ? FixedWeather : WeatherChoice;
 	const int32 WeatherFlags = Choice == 4 ? GLP_RANDOM_WEATHER : (FMath::Clamp(Choice, 0, 3) << GLP_WEATHER_SHIFT);
 	const int32 HeavyFlag = Heavies[0] && Heavies[1] ? GLP_HEAVY_TRAFFIC : 0;
-	Session = Library->Create(CarIndex, (bTraffic ? GLP_TRAFFIC | HeavyFlag : 0) | (bSpeedRoute ? GLP_SPEED_ROUTE : 0) | WeatherFlags);
+	const int32 TrafficFlags = Density() > 0 ? GLP_TRAFFIC | HeavyFlag | (Density() << GLP_TRAFFIC_SHIFT) : 0;
+	Session = Library->Create(CarIndex, TrafficFlags | (bSpeedRoute ? GLP_SPEED_ROUTE : 0) | WeatherFlags);
+	SessionTraffic = TrafficChoice;
 	if (!Session)
 	{
 		UE_LOG(LogGlpGame, Error, TEXT("no session: %s"), *Library->LastError());
@@ -3684,7 +3706,8 @@ void AGlpGame::SyncTrafficAndTrain(float DeltaSeconds)
 		if (bMoving && DeltaSeconds > 0.f)
 		{
 			const float Slowing = (DroneSpeeds[i] - Bodies[i].speed) / DeltaSeconds;
-			DroneBraking[i] = Slowing > 1.2f ? 0.4f : FMath::Max(DroneBraking[i] - DeltaSeconds, 0.f);
+			// And while it stands (0.102): it waits for the train with a foot on the brake.
+			DroneBraking[i] = Slowing > 1.2f || Bodies[i].speed < 0.3f ? 0.4f : FMath::Max(DroneBraking[i] - DeltaSeconds, 0.f);
 		}
 		DroneSpeeds[i] = Bodies[i].speed;
 		TrafficCars[i]->SetBraking(DroneBraking[i] > 0.f ? 1.f : 0.f);
@@ -4143,6 +4166,10 @@ void AGlpGame::LoadSettings()
 			const float Times = FCString::Atof(*Value);
 			PaceChoice = FMath::Max(Paces.IndexOfByPredicate([Times](const GlpDaylight::FPace& One) { return One.Times == Times; }), 0);
 		}
+		else if (Key == TEXT("traffic"))
+		{
+			TrafficChoice = TrafficOf(Value, TrafficChoice);
+		}
 		else if (Key == TEXT("view"))
 		{
 			// The camera's view is kept since 0.78 (the Godot version started every run in the seat).
@@ -4225,6 +4252,7 @@ void AGlpGame::SaveSettings() const
 	{
 		Text += FString::Printf(TEXT("pace=%.0f\n"), GlpDaylight::Paces()[PaceChoice].Times);
 	}
+	Text += FString::Printf(TEXT("traffic=%s\n"), TrafficTags[TrafficChoice]);
 	if (SuitedFor.X != 0)
 	{
 		Text += SuitedFor.X < 0 ? FString(TEXT("suited=own\n")) : FString::Printf(TEXT("suited=%dx%d\n"), SuitedFor.X, SuitedFor.Y);
@@ -4576,6 +4604,7 @@ void AGlpGame::FillMenu()
 	Add(EGlpMenuLine::Weather, FString::Printf(TEXT("WEATHER: %s%s"), WeatherName(), !bTitle && WeatherChoice != SessionWeather ? TEXT("   (NEXT GAME)") : TEXT("")));
 	Add(EGlpMenuLine::Light, FString::Printf(TEXT("LIGHT: %s%s"), *LightName(), !bTitle && (LightChoice != SessionLight || ClockChoice != SessionClock) ? TEXT("   (NEXT GAME)") : TEXT("")));
 	Add(EGlpMenuLine::Pace, FString::Printf(TEXT("TIME PASSES: %s"), GlpDaylight::Paces()[PaceChoice].Name));
+	Add(EGlpMenuLine::Traffic, FString::Printf(TEXT("TRAFFIC: %s%s"), TrafficNames[Density()], !bTitle && TrafficChoice != SessionTraffic ? TEXT("   (NEXT GAME)") : TEXT("")));
 	Add(EGlpMenuLine::Controls, FString::Printf(TEXT("CONTROLS: %s"), Input.Controller == EGlpController::WheelSet ? TEXT("STEERING WHEEL") : Input.Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("KEYBOARD, GAMEPAD")));
 	Add(EGlpMenuLine::Picture, TEXT("PICTURE AND SCREEN"));
 	Add(EGlpMenuLine::Update, UpdateLine());
@@ -5736,6 +5765,16 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		else
 		{
 			ChangePace();
+		}
+		break;
+	case EGlpMenuLine::Traffic:
+		TrafficChoice = (Density() + UE_ARRAY_COUNT(TrafficNames) + Step) % UE_ARRAY_COUNT(TrafficNames);
+		FixedTraffic = -1;
+		SaveSettings();
+		if (OnTitle())
+		{
+			NewSession();
+			bRefreshViews = true;
 		}
 		break;
 	case EGlpMenuLine::Units:

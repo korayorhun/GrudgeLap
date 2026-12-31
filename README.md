@@ -128,7 +128,7 @@ again.
 | C | the camera: the driver's seat, behind the car, the film view (remembered) |
 | U | km/h / mph (remembered) |
 | Down / S (title screen) | the showroom: choose the car by sight, and its paint |
-| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, weather, light, **time passes**, **controls**, **picture and screen** (graphics, resolution, DLSS or TSR, Ray Reconstruction, frame generation, lens, hands on the wheel, units, full screen, frame rate), **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
+| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, weather, light, **time passes**, **traffic**, **controls**, **picture and screen** (graphics, resolution, DLSS or TSR, Ray Reconstruction, frame generation, lens, hands on the wheel, units, full screen, frame rate), **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
 | F5 | new game |
 | F6 | the frame rate under the clock (remembered) |
 | F9 | attract mode (the scripted driver drives) |
@@ -190,6 +190,10 @@ clock run while you drive: as it does outside, or a whole day in two hours, one 
 way over the valley, a lap begun at sunrise ends at dusk, and the local time stands under your own; a replay and the menu
 hold it. It does not pass unless you say so. A wet road is dark and mirror-like and takes about a third of the grip:
 brake earlier, turn in gentler, and mind the loop. At night the cars, the train and the farms have their lamps on.
+
+**Traffic.** How busy the road is, on the menu's TRAFFIC line: none, light, normal, heavy or rush hour, from an empty road to
+42 cars, trucks and a school bus going both ways. They keep their distance, wait for the train at the level crossing and
+never overtake each other: threading past them is your part, and in the rush hour the gaps are few.
 
 ## Build from source
 

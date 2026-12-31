@@ -23,15 +23,18 @@ internal sealed class NativeSession(RaceSession session, int car)
 /// </summary>
 internal static class NativeApi
 {
-    public const int AbiVersion = 15;
+    public const int AbiVersion = 16;
     public const int TrafficFlag = 1;
     public const int SpeedRouteFlag = 2;
-    /// <summary>With <see cref="TrafficFlag"/>: one of the drones is a truck and one a school bus (ABI 11), for a host that has models for them.</summary>
+    /// <summary>With <see cref="TrafficFlag"/>: there are trucks and a school bus among the drones (ABI 11), for a host that has models for them.</summary>
     public const int HeavyTrafficFlag = 4;
     /// <summary>Bits 4-5 of the flags: the credit's weather (0 dry, 1 overcast, 2 wet, 3 rain); <see cref="RandomWeatherFlag"/> draws one instead.</summary>
     public const int WeatherShift = 4;
     public const int WeatherMask = 0x30;
     public const int RandomWeatherFlag = 0x40;
+    /// <summary>With <see cref="TrafficFlag"/>, bits 8-10: how busy the road is (ABI 16, a <see cref="TrafficDensity"/>); 0 is the usual road, as for a host that does not know of it.</summary>
+    public const int DensityShift = 8;
+    public const int DensityMask = 0x700;
 
     public static int CarCount => VehicleSpec.Catalogue.Length;
 
@@ -156,12 +159,14 @@ internal static class NativeApi
 
     /// <param name="flags">TrafficFlag for the drones of the original; without it the road is the player's.
     /// SpeedRouteFlag sends the attract-mode driver down the speed route (past the level crossing) instead of the stunt route.
-    /// Bits 4-5 name the weather (WeatherShift), or RandomWeatherFlag has the core draw one as the Godot version does.</param>
+    /// Bits 4-5 name the weather (WeatherShift), or RandomWeatherFlag has the core draw one as the Godot version does; bits 8-10 say how busy the road is.</param>
     public static NativeSession Create(int car, int flags)
     {
         var weather = (flags & RandomWeatherFlag) != 0 ? WeatherModel.Draw(Random.Shared) : (Weather)((flags & WeatherMask) >> WeatherShift);
         if (!Enum.IsDefined(weather)) throw new ArgumentOutOfRangeException(nameof(flags), flags, "unknown weather");
-        var options = ((flags & TrafficFlag) != 0 ? RaceOptions.Medium : RaceOptions.MediumNoTraffic) with { Weather = weather, HeavyTraffic = (flags & HeavyTrafficFlag) != 0 };
+        var density = (flags & TrafficFlag) == 0 ? TrafficDensity.None : (flags & DensityMask) == 0 ? TrafficDensity.Normal : (TrafficDensity)((flags & DensityMask) >> DensityShift);
+        if (!Enum.IsDefined(density)) throw new ArgumentOutOfRangeException(nameof(flags), flags, "unknown traffic density");
+        var options = RaceOptions.Medium.WithTraffic(density) with { Weather = weather, HeavyTraffic = (flags & HeavyTrafficFlag) != 0 };
         var native = new NativeSession(new RaceSession(OriginalInspiredTrack.Build(), Spec(car), options), car);
         native.Driver.PreferStunt = (flags & SpeedRouteFlag) == 0;
         native.Session.Car.Puddles = RoadWater.Road;

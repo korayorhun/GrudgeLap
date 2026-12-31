@@ -29,6 +29,8 @@ public sealed class Traffic
     public const float Mass = 1250f;
     /// <summary>The gap (m, bumper to bumper) a drone stops at behind a standing car.</summary>
     private const float StandingGap = 3f;
+    /// <summary>How far before the rails' middle a drone's nose stops for the train (m), and from how far off its driver looks for one.</summary>
+    private const float StopLine = 7f, CrossingSight = 120f;
     /// <summary>
     /// The fewest drones going the player's way for one of them to be the truck, and the fewest coming the other way for
     /// one of them to be the bus: on an emptier road every drone stays a car.
@@ -38,10 +40,27 @@ public sealed class Traffic
     private readonly TrackGeometry _track;
     private readonly List<TrafficCar> _cars = new();
 
+    /// <summary>
+    /// How many drones go the player's way and how many come the other way for a density (0.102). Normal is the road as it always was; in the
+    /// rush hour one comes the other way every 190 m, a car every five seconds, which leaves a gap to pass in here and there.
+    /// </summary>
+    public static (int SameDirection, int Oncoming) CarsFor(TrafficDensity density) => density switch
+    {
+        TrafficDensity.None => (0, 0),
+        TrafficDensity.Light => (3, 2),
+        TrafficDensity.Heavy => (10, 7),
+        TrafficDensity.RushHour => (24, 18),
+        _ => (5, 3),
+    };
+
+    /// <summary>On a busier road than the usual one the drones keep off this much of it (m) when a credit begins, from behind the start to well ahead of it.</summary>
+    private const float ClearAtStart = 350f;
+
     /// <param name="heavies">
-    /// Whether the truck and the bus take part. The truck is the second of the drones going the player's way: the first
-    /// drives just ahead of the start, where a slow, broad vehicle would block the first seconds of a credit. The bus is
-    /// the first of the oncoming ones, so that it passes on the start straight, which both routes share.
+    /// Whether trucks and the bus take part. A truck is the second of the drones going the player's way (the first
+    /// drives just ahead of the start, where a slow, broad vehicle would block the first seconds of a credit) and every
+    /// fifth after it. The bus is the first of the oncoming ones, so that it passes on the start straight, which both routes
+    /// share; on a busier road every fifth from the fourth is a truck (0.102).
     /// </param>
     public Traffic(TrackGeometry track, int sameDirection, int oncoming, int seed = 11, bool heavies = false)
     {
@@ -52,8 +71,8 @@ public sealed class Traffic
         // seconds of a credit are clear.
         for (var i = 0; i < sameDirection; i++)
         {
-            var s = 260f + loop * i / MathF.Max(sameDirection, 1);
-            var kind = heavies && i == 1 && sameDirection >= FewestWithTruck ? TrafficKind.Truck : TrafficKind.Car;
+            var s = 260f + (sameDirection > 5 ? loop - ClearAtStart : loop) * i / MathF.Max(sameDirection, 1);
+            var kind = heavies && i % 5 == 1 && sameDirection >= FewestWithTruck ? TrafficKind.Truck : TrafficKind.Car;
             var cruise = Cruise(kind, 20f, 4f, (float)random.NextDouble());
             var car = new TrafficCar { Kind = kind, Oncoming = false, LaneOffset = LaneOffset, Speed = cruise, CruiseSpeed = cruise, Colour = i % 3 };
             Place(car, s % loop);
@@ -61,8 +80,10 @@ public sealed class Traffic
         }
         for (var i = 0; i < oncoming; i++)
         {
-            var s = 700f + loop * i / MathF.Max(oncoming, 1);
-            var kind = heavies && i == 0 && oncoming >= FewestWithBus ? TrafficKind.Bus : TrafficKind.Car;
+            // On a busier road the start lies halfway between two of them, so that none stands beside the car when a credit begins.
+            var apart = loop / MathF.Max(oncoming, 1);
+            var s = oncoming > 3 ? apart * (MathF.Floor(700f / apart) + 0.5f + i) : 700f + loop * i / MathF.Max(oncoming, 1);
+            var kind = !heavies || oncoming < FewestWithBus ? TrafficKind.Car : i == 0 ? TrafficKind.Bus : i % 5 == 3 ? TrafficKind.Truck : TrafficKind.Car;
             var cruise = Cruise(kind, 21f, 5f, (float)random.NextDouble());
             var car = new TrafficCar { Kind = kind, Oncoming = true, LaneOffset = -LaneOffset, Speed = cruise, CruiseSpeed = cruise, Colour = (i + 1) % 3 };
             Place(car, s % loop);
@@ -94,7 +115,8 @@ public sealed class Traffic
     /// ahead within <see cref="TrafficBody.Lookahead"/> metres of road: the player's car (<paramref name="player"/>) or a slower
     /// drone; then it slows to keep its distance (<see cref="Follow"/>), braking at up to 7 m/s^2 (a driver's firm
     /// stop; the heavy ones 5), and picks up again at 1.6 m/s^2 (the heavy ones at half of that or less). Distances are
-    /// measured along the road, so a bend does not hide a car.
+    /// measured along the road, so a bend does not hide a car. At the level crossing each lets the train go first
+    /// (0.102, <see cref="ForTheTrain"/>).
     /// </summary>
     public void Step(float dt, RoadUser? player)
     {
@@ -115,6 +137,7 @@ public sealed class Traffic
                 var gap = Ahead(car, here, LoopPosition(other.Path, other.Distance), loop, other.Body.HalfLength);
                 if (gap < body.Lookahead) target = MathF.Min(target, Follow(body, gap, other.Speed));
             }
+            target = MathF.Min(target, ForTheTrain(car));
             car.Speed = MathUtil.MoveToward(car.Speed, target, (target < car.Speed ? body.Braking : body.Accelerating) * dt);
         }
         foreach (var car in _cars)
@@ -139,6 +162,26 @@ public sealed class Traffic
             }
             Pose(car);
         }
+    }
+
+    /// <summary>
+    /// The speed at which a drone comes up to the level crossing: anything while no train is near, and otherwise one from which it stops
+    /// at the line, unless the train comes into sight when it is too near for that; then it goes on over the rails before the train. Until
+    /// 0.101 the drones knew nothing of the train and drove through its wagons, seldom seen with eight of them on the road.
+    /// </summary>
+    private float ForTheTrain(TrafficCar car)
+    {
+        if (_track.Train is not { } train || car.Path.Kind != PathKind.Speed) return float.MaxValue;
+        var body = car.Body;
+        var rails = car.Oncoming ? car.Distance - _track.CrossingDistance : _track.CrossingDistance - car.Distance;
+        var ahead = rails - body.HalfLength - StopLine;
+        if (!(ahead > -StopLine && ahead < CrossingSight)) return float.MaxValue;
+        // From a standstill it is over the rails at a walking pace's speed, not at its own.
+        var over = (rails + body.HalfLength + 3f) / MathF.Max(car.Speed, 6f);
+        if (!train.Blocks(over)) return float.MaxValue;
+        var room = MathF.Max(ahead, 0f);
+        var there = train.Running && train.HeadOffset > -10f;
+        return !there && car.Speed * car.Speed > 2f * body.Braking * 0.8f * room && car.Speed > 1f ? float.MaxValue : MathF.Sqrt(2f * body.ComfortBraking * room);
     }
 
     /// <summary>
@@ -314,6 +357,17 @@ public sealed class Traffic
 /// (m, as the drones' lane offsets), and its velocity.
 /// </summary>
 public readonly record struct RoadUser(TrackPath Path, float Distance, float Lateral, Vector3 Velocity);
+
+/// <summary>How busy the road is, the menu's TRAFFIC line (0.102).</summary>
+public enum TrafficDensity
+{
+    None,
+    Light,
+    /// <summary>Five cars the player's way and three the other, as it was until 0.101.</summary>
+    Normal,
+    Heavy,
+    RushHour,
+}
 
 /// <summary>What a drone is.</summary>
 public enum TrafficKind

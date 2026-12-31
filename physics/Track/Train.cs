@@ -84,6 +84,14 @@ public sealed class Train
         return Cycle - _clock + arrival;
     }
 
+    /// <summary>
+    /// Whether a road user who needs <paramref name="seconds"/> to be over the rails has to let the train go first (0.102): it is on the crossing, or
+    /// would be there before that, with three seconds to spare.
+    /// </summary>
+    public bool Blocks(float seconds) =>
+        Running && HeadOffset < Cars.Length * CarSpacing + 5f && (HeadOffset > -10f || -HeadOffset / Speed < seconds + 3f)
+        || !Running && SecondsToCrossing() < seconds + 3f;
+
     /// <summary>True when a point (the car's centre, probed ahead and behind) is inside one of the wagons.</summary>
     public bool Hits(Vector3 point, float groundY)
     {

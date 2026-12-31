@@ -5095,6 +5095,22 @@ false motion vector would have the motion blur smear the figure. Land that comes
   against 29.5 ms in the evening's low sun, 33.3 against 31.5 at noon); memory and draw calls are the same. The named hours are 0.100.0's: eighteen places in all four hours, in rain and under a deck, twice by turns, differ from
   the old version by what its own two runs differ by.
 
+### A busier road (0.102.0)
+
+- **Five steps** on the menu's TRAFFIC line: NONE, LIGHT (three cars the player's way and two the other), NORMAL (five and three), HEAVY (ten and seven), RUSH HOUR (24 and 18). NORMAL is the road as it always was, the same
+  cars in the same places at the same speeds, which a test asks for. The game hands the core the step and not the numbers (`GLP_TRAFFIC_MASK`, interface version 16): how many cars the road bears is the core's to know. The first
+  rush hour had 16 and 12; from the seat it looked like any road, two or three cars in sight. Now a car comes the other way every 190 m, one in five seconds at a touring pace.
+- **A credit still starts on a clear road.** On a busier road the drones going the player's way are spread over the loop without its last 350 m, and the start lies halfway between two of the oncoming ones.
+- **The train goes first.** The drones knew nothing of it and drove through its wagons, seldom seen with eight of them on the loop. Each looks for it from 120 m before the rails (`Traffic.ForTheTrain`, `Train.Blocks`), stops 7 m
+  before them, and goes on over them if the train comes into sight when it is too near to stop; a queue closes up behind the first with their brake lamps lit. Half an hour of a rush hour without a touch is a test.
+- **What the demo's driver had to learn** (`ScriptedDriver`). He ran into the train when the locomotive had just passed, for he took the crossing for free as soon as its head was over; he passes no one within 250 m of the rails and
+  stands behind a queue with his foot on the brake. And he passes only what he can: the road a pass needs comes from what his car still accelerates with at that speed (`RoadToPass`), not from the speed he had been driving, which behind
+  a truck is the truck's: with that he never passed anybody. Three laps of the speed route in the rush hour take the flat-twelve 402 s against 333 on the heavy road, the old estate 448, all without a scratch, in the rain too.
+- **Sixteen voices for 42 cars.** Each voice of the traffic's engines and tyres goes to a car that comes within hearing and stays with it until it is out of hearing again; the truck's and the bus's idling and air brakes belong to the
+  nearest of its kind. A car that stands idles, which none did before it could be made to wait.
+- **Measured** on the development laptop (1920x1080, 35 s of the demo's drive on the speed route, by turns): 42 cars take 1.2 ms more of the game's thread than eight do (5.9 ms against 4.7), and the graphics card
+  nothing that shows between two runs of one build (35.9 ms a frame against 35.6, after half an hour's warming). NORMAL costs what 0.101.0 does.
+
 ## Unreal Engine version (`unreal/`)
 
 - Started on 23 October 2026, after a feasibility test on the start straight. With the same viewpoints and

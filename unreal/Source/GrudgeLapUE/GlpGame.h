@@ -35,7 +35,7 @@ class UMaterialInstanceDynamic;
  * to the result, the camera, the sound and the HUD fed from it, the best lap and the player's choices kept.
  *
  * Scripts/build_scene.py places one in the level and tags what it moves (see FGlpCarView). Command line for
- * automated runs: -GlpAttract (the scripted driver drives), -GlpView=cockpit|chase|film, -GlpNoTraffic, -GlpKeys=... (see
+ * automated runs: -GlpAttract (the scripted driver drives), -GlpView=cockpit|chase|film, -GlpNoTraffic, -GlpTraffic=none|light|normal|heavy|rush (0.102), -GlpKeys=... (see
  * FGlpInput), -GlpShots=3+8+15 (screenshots that many seconds into the drive, in Saved/Screenshots/Glp),
  * -GlpQuitAfter=12, -GlpTitleShots (both clocks run from the start instead, to photograph the title screen) and
  * -GlpSaveBest (an attract-mode lap may become the saved best lap, for a ghost to test against); -GlpAuto gives
@@ -537,7 +537,9 @@ private:
 	bool bHands = true;   // the driver's arms on the wheel, seen from the seat (0.92); the choice is kept, -GlpHands=0 and =1 set it for a run
 	bool bDashcam = false;   // LENS: DASHCAM (SyncLens); the choice is kept, -GlpLens=dashcam and =natural set it for a run
 	bool bAttract = false;
-	bool bTraffic = true;
+	int32 TrafficChoice = GLP_DENSITY_NORMAL;   // TRAFFIC (0.102): how busy the road is, a GLP_DENSITY_* value or 0 for nobody on it; the choice is kept
+	int32 FixedTraffic = -1;                    // -GlpTraffic= and -GlpNoTraffic for automated runs
+	int32 Density() const { return FixedTraffic >= 0 ? FixedTraffic : TrafficChoice; }
 	bool bSpeedRoute = false;
 	float Time = 0.f;
 	float DrivingTime = 0.f;
@@ -693,6 +695,7 @@ private:
 	int32 SessionWeather = 0;                       // the choices the running credit was made with: another one waits
 	int32 SessionLight = 0;                         // for the next game
 	float SessionClock = -1.f;
+	int32 SessionTraffic = GLP_DENSITY_NORMAL;
 	void OpenMenu(EGlpMenuLine At = EGlpMenuLine::Continue);
 	void CloseMenu();
 	/** A frame with the menu open: the keys, the mouse, the choice taken. */

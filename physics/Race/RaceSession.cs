@@ -771,10 +771,16 @@ public sealed record RaceOptions
     /// <summary>Drone cars coming the other way in the other lane.</summary>
     public int TrafficOncoming { get; init; } = 3;
     /// <summary>
-    /// Whether one of the drones is a truck and one a school bus (0.92, <see cref="TrafficKind"/>). Off by default: the view
+    /// Whether there are trucks and a school bus among the drones (0.92, <see cref="TrafficKind"/>). Off by default: the view
     /// has to have models for them (the Unreal version asks for them, glp_create's GLP_HEAVY_TRAFFIC).
     /// </summary>
     public bool HeavyTraffic { get; init; }
+    /// <summary>The same rules on a road as busy as <paramref name="density"/> says (0.102).</summary>
+    public RaceOptions WithTraffic(TrafficDensity density)
+    {
+        var (same, oncoming) = Traffic.CarsFor(density);
+        return this with { TrafficSameDirection = same, TrafficOncoming = oncoming };
+    }
     /// <summary>
     /// The weather of the credit (0.12): the grip of the road and the grass under it (<see cref="WeatherModel"/>) and
     /// what the view draws. Dry by default, so the tests and the feel checklist run on the circuit as it always was;

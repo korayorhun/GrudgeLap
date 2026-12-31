@@ -171,6 +171,7 @@ void FGlpWorldSound::Begin(const FGlpSoundScene& Scene)
 	for (int32 i = 0; i < Drones; i++)
 	{
 		DroneTune[i] = static_cast<float>(Random.FRandRange(0.96f, 1.04f));
+		VoiceOf[i] = INDEX_NONE;
 	}
 	for (FHaul& Haul : Hauls)
 	{
@@ -315,18 +316,48 @@ void FGlpWorldSound::PlaceTraffic(const glp_state& State, const FGlpSoundScene& 
 {
 	const bool bLive = State.phase == GLP_PHASE_START_ENGINE || State.phase == GLP_PHASE_DRIVING;
 	Follow(DroneShare, bLive && Wanted(ELayer::Traffic) ? 1.f : 0.f, DeltaSeconds, 3.f, 3.f);
-	glp_body Bodies[Drones] = {};
-	const int32 Count = FMath::Clamp(Scene.Library->Traffic(Scene.Session, Bodies, Drones), 0, Drones);
-	TracedDrone = FTraced();
-	for (int32 i = 0; i < Count; i++)
+	Road.SetNum(FMath::Max(Scene.Library->Traffic(Scene.Session, nullptr, 0), 0), EAllowShrinking::No);
+	Scene.Library->Traffic(Scene.Session, Road.GetData(), Road.Num());
+	auto ModelOf = [&Scene](int32 Drone) { return Scene.TrafficModels && Scene.TrafficModels->IsValidIndex(Drone) ? FMath::Clamp((*Scene.TrafficModels)[Drone], 0, Cars + Heavies - 1) : 0; };
+	auto Away = [this, &Ear](int32 Drone) { return (FVector3f(Road[Drone].position[0], Road[Drone].position[1], Road[Drone].position[2]) - Ear.At).Size(); };
+	auto Hearing = [&ModelOf](int32 Drone) { return 1.1f * (ModelOf(Drone) >= Cars ? HeavyReach : DroneReach); };
+	for (int32& Drone : VoiceOf)
 	{
-		const glp_body& Body = Bodies[i];
+		Drone = Road.IsValidIndex(Drone) && Away(Drone) < Hearing(Drone) ? Drone : INDEX_NONE;
+	}
+	int32 Nearest[Heavies] = { INDEX_NONE, INDEX_NONE };   // of the trucks and of the buses: theirs are the voices of the standing engine and of the brakes
+	for (int32 Drone = 0; Drone < Road.Num(); Drone++)
+	{
+		if (Away(Drone) >= Hearing(Drone))
+		{
+			continue;
+		}
+		if (!MakeArrayView(VoiceOf).Contains(Drone))
+		{
+			if (const int32 Free = MakeArrayView(VoiceOf).Find(INDEX_NONE); Free != INDEX_NONE)
+			{
+				VoiceOf[Free] = Drone;
+			}
+		}
+		if (const int32 Kind = ModelOf(Drone) - Cars; Kind >= 0 && (Nearest[Kind] == INDEX_NONE || Away(Drone) < Away(Nearest[Kind])))
+		{
+			Nearest[Kind] = Drone;
+		}
+	}
+	TracedDrone = FTraced();
+	for (int32 i = 0; i < Drones; i++)
+	{
+		if (VoiceOf[i] == INDEX_NONE)
+		{
+			continue;
+		}
+		const glp_body& Body = Road[VoiceOf[i]];
 		const FVector3f At(Body.position[0], Body.position[1], Body.position[2]);
 		const FQuat4f Turn(Body.orientation[0], Body.orientation[1], Body.orientation[2], Body.orientation[3]);
 		const FVector3f Way = Turn.RotateVector(FVector3f(0.f, 0.f, 1.f));
 		const FVector3f Velocity = Way * Body.speed;
 		const float Pace = FMath::Abs(Body.speed);
-		const int32 Model = Scene.TrafficModels && Scene.TrafficModels->IsValidIndex(i) ? FMath::Clamp((*Scene.TrafficModels)[i], 0, Cars + Heavies - 1) : 0;
+		const int32 Model = ModelOf(VoiceOf[i]);
 		Out.DroneCar[i] = Model;
 		const FHeard Whole = Place(Ear, At, Velocity, DroneUnit, 1.5f, DroneReach, DroneShare);
 		const float Distance = (At - Ear.At).Size();
@@ -336,7 +367,7 @@ void FGlpWorldSound::PlaceTraffic(const glp_state& State, const FGlpSoundScene& 
 		}
 		if (Model >= Cars)
 		{
-			PlaceHeavy(i, Model - Cars, At, Way, Pace, Ear, Wetness, DeltaSeconds, Out);
+			PlaceHeavy(i, Model - Cars, Nearest[Model - Cars] == VoiceOf[i], At, Way, Pace, Ear, Wetness, DeltaSeconds, Out);
 			continue;
 		}
 		auto Share = [&Whole](float Gain, float Pitch)
@@ -347,8 +378,9 @@ void FGlpWorldSound::PlaceTraffic(const glp_state& State, const FGlpSoundScene& 
 			Part.Pitch *= Pitch;
 			return Part;
 		};
-		// Under two thirds of the traffic's pace it is in a lower gear, and the revs stay.
-		Out.Heard[DroneEngine + i] = Share(DroneEngineGain, DroneTune[i] * FMath::Clamp(Pace / DronePace, 0.66f, 1.4f));
+		// Under two thirds of the traffic's pace it is in a lower gear, and the revs stay; one that stands at the level crossing (0.102) idles.
+		const float Rolls = FMath::Clamp(Pace / 4.f, 0.f, 1.f);
+		Out.Heard[DroneEngine + i] = Share(DroneEngineGain * FMath::Lerp(0.35f, 1.f, Rolls), DroneTune[i] * FMath::Lerp(0.42f, FMath::Clamp(Pace / DronePace, 0.66f, 1.4f), Rolls));
 		// The tyres' noise grows by 32 dB for ten times the speed, a wet road's by more: the water they throw joins it. The
 		// wet road's recording has both in it and takes the dry one's place.
 		const float Rolling = FMath::Min(Pace / DronePace, 2.f), Tune = DroneTune[i] * (0.85f + 0.15f * Rolling);
@@ -357,15 +389,15 @@ void FGlpWorldSound::PlaceTraffic(const glp_state& State, const FGlpSoundScene& 
 	}
 }
 
-void FGlpWorldSound::PlaceHeavy(int32 Drone, int32 Kind, const FVector3f& At, const FVector3f& Way, float Pace, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out)
+void FGlpWorldSound::PlaceHeavy(int32 Drone, int32 Kind, bool bNearest, const FVector3f& At, const FVector3f& Way, float Pace, const FEar& Ear, float Wetness, float DeltaSeconds, FFrame& Out)
 {
 	const FHeavy& Of = HeavyKinds[Kind];
-	FHaul& Haul = Hauls[Kind];
-	const bool bNew = Haul.Drone != Drone;
+	FHaul& Haul = Hauls[Drone];
+	const bool bNew = Haul.Drone != VoiceOf[Drone];
 	if (bNew)
 	{
 		Haul = FHaul();
-		Haul.Drone = Drone;
+		Haul.Drone = VoiceOf[Drone];
 		Haul.Pace = Pace;
 		Haul.bParked = Pace < 0.1f;
 	}
@@ -418,7 +450,10 @@ void FGlpWorldSound::PlaceHeavy(int32 Drone, int32 Kind, const FVector3f& At, co
 	const float Runs = Smooth((Haul.Turns - 1.15f * Of.Idle) / (0.5f - 1.15f * Of.Idle));
 	const float Loud = Of.Loud * FromDb(8.f * (Haul.Pull - 0.5f));
 	Out.Heard[DroneEngine + Drone] = Share(Nose, Loud * FMath::Sqrt(Runs), FMath::Clamp(Haul.Turns * Of.Tops[UE_ARRAY_COUNT(Of.Tops) - 1] / Of.Cruise, 0.5f, 1.3f));
-	Out.Heard[HeavyIdle + Kind] = Share(Nose, Of.Loud * IdleGain * FMath::Sqrt(1.f - Runs), FMath::Clamp(Haul.Turns / Of.Idle, 0.9f, 1.6f));
+	if (bNearest)
+	{
+		Out.Heard[HeavyIdle + Kind] = Share(Nose, Of.Loud * IdleGain * FMath::Sqrt(1.f - Runs), FMath::Clamp(Haul.Turns / Of.Idle, 0.9f, 1.6f));
+	}
 	// Six broad tyres of a metre: the cars' noise, lower and more of it.
 	const float Rolling = FMath::Min(Pace / DronePace, 2.f), Tune = 0.8f * (0.85f + 0.15f * Rolling);
 	Out.Heard[DroneTyres + Drone] = Share(Rear, Of.Tread * (1.f - Wetness) * FMath::Pow(Rolling, 1.6f), Tune);
@@ -433,10 +468,13 @@ void FGlpWorldSound::PlaceHeavy(int32 Drone, int32 Kind, const FVector3f& At, co
 		Haul.bParked = bSets;
 		Haul.Air = bSets ? 1.f : 0.5f;
 	}
-	Out.Heard[HeavyAir + Kind] = Share(Rear, AirGain * Haul.Air, 1.f);
-	if (bSets || bLetsGo)
+	if (bNearest)
 	{
-		Start(Out, HeavyAir + Kind, Kind);
+		Out.Heard[HeavyAir + Kind] = Share(Rear, AirGain * Haul.Air, 1.f);
+		if (bSets || bLetsGo)
+		{
+			Start(Out, HeavyAir + Kind, Kind);
+		}
 	}
 }
 

@@ -135,7 +135,7 @@ what the renderer moves alone (the wind, the clouds, the rain). `-GlpLight=day|s
 (and its first photographed sky; `-GlpSky=<n>` picks another: the clear day has four, sunrise and dusk two each, and every second round of them is mirrored
 about the sun's direction (4 to 7 by day, 2 and 3 at sunrise and dusk); each number has its own air and its own mist in the morning), `-GlpClock=<hh:mm>` begins at that time of the day and
 `-GlpPace=<times>` lets the clock run so many times as fast as a real one (0.101; the console's `glp.Day` writes the light of the whole day to the log, and a line of stills takes `clock=<hh:mm>`), `-GlpBirds=<n>` seats other birds (an automated run has the same ones every time),
-`-GlpLens=natural|dashcam` chooses the menu's LENS for the run, `-GlpMirror=<width>,<height>,<n>` holds the inner mirror's picture to that size and to every n-th frame, and `-GlpWeather=0..3` the weather; `-GlpCamera=x,y,z,tx,ty,tz[,fov]` (simulation metres, a vertical field of view) and
+`-GlpLens=natural|dashcam` chooses the menu's LENS for the run, `-GlpMirror=<width>,<height>,<n>` holds the inner mirror's picture to that size and to every n-th frame, `-GlpWeather=0..3` the weather and `-GlpTraffic=none|light|normal|heavy|rush` how busy the road is (0.102; `-GlpNoTraffic` is the first of them); `-GlpCamera=x,y,z,tx,ty,tz[,fov]` (simulation metres, a vertical field of view) and
 `-GlpOrbit=yaw,pitch,distance` (on the car: 0 from behind, 90 from its right) hold the camera as the Godot version's
 `--camera=` and `--orbit=` do, so the two versions can be shot alike; `-GlpNoMegaLights` keeps the night's lamps on the
 classic lighting path, `-GlpStarGain=<x>` sets the stars' gain, and `-GlpRainAir=<extinction>,<anisotropy>` and
@@ -304,7 +304,7 @@ and the night's sounds for an ambience in `GlpAudio`.
   with a film's black bars and the speed, gear and revs set in the lower one. C steps seat, chase, film;
   `-GlpView=cockpit|chase|film`.
 - **The menu** (T1; `GlpMenu.h`, `AGlpGame::RunMenu`, drawn by `GlpHud`). Esc or the pad's Back: CONTINUE, NEW GAME,
-  CAR (since 0.79 it opens the showroom), PAINT (0.79), CAMERA, WEATHER, LIGHT, TIME PASSES (0.101), and since 0.99 two pages, CONTROLS and PICTURE AND SCREEN (graphics, resolution, the upscaler's lines, DLSS FRAME GENERATION (0.92), LENS (0.98: the
+  CAR (since 0.79 it opens the showroom), PAINT (0.79), CAMERA, WEATHER, LIGHT, TIME PASSES (0.101), TRAFFIC (0.102), and since 0.99 two pages, CONTROLS and PICTURE AND SCREEN (graphics, resolution, the upscaler's lines, DLSS FRAME GENERATION (0.92), LENS (0.98: the
   picture as the eye sees it, or as a small wide-angle camera does), the hands, units, full screen, FRAME RATE (0.81)), the updater's line, QUIT GAME; up and down
   choose, left and right change, Enter or a click takes a line. The game holds still and silent behind it
   (`GlpAudio::SetHush`). For checks the keys are scripted as everywhere (`-GlpKeys=3:Escape+4:Up+5:Enter`) and so is

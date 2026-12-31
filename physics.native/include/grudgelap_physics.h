@@ -15,21 +15,28 @@
 extern "C" {
 #endif
 
-#define GLP_ABI_VERSION 15
+#define GLP_ABI_VERSION 16
 
 typedef intptr_t glp_session; /* 0 is no session */
 typedef intptr_t glp_engine;  /* 0 is no engine voice */
 typedef intptr_t glp_finder;  /* 0 is no finder */
 
 /* glp_create flags */
-#define GLP_TRAFFIC 1 /* the drones of the original: five cars ahead, three oncoming */
+#define GLP_TRAFFIC 1 /* the drones of the original: five cars ahead, three oncoming, or as many as GLP_TRAFFIC_MASK says */
 #define GLP_SPEED_ROUTE 2 /* the attract-mode driver takes the speed route (past the level crossing), not the stunt route */
-#define GLP_HEAVY_TRAFFIC 4 /* ABI 11, with GLP_TRAFFIC: one drone ahead is a tipper truck and one oncoming a school bus (glp_traffic_bodies) */
+#define GLP_HEAVY_TRAFFIC 4 /* ABI 11, with GLP_TRAFFIC: there are tipper trucks and a school bus among the drones (glp_traffic_bodies) */
 /* The credit's weather (ABI 7): bits 4-5 hold a GLP_WEATHER_* value (0, dry, when left out); GLP_RANDOM_WEATHER has the core
  * draw one as the Godot version does (dry 55 %, overcast 20 %, wet 12 %, rain 13 %). */
 #define GLP_WEATHER_SHIFT 4
 #define GLP_WEATHER_MASK 0x30
 #define GLP_RANDOM_WEATHER 0x40
+/* How busy the road is (ABI 16), with GLP_TRAFFIC: bits 8-10 hold a GLP_DENSITY_* value; 0, when left out, is the usual road. */
+#define GLP_TRAFFIC_SHIFT 8
+#define GLP_TRAFFIC_MASK 0x700
+#define GLP_DENSITY_LIGHT 1     /* 3 ahead, 2 oncoming */
+#define GLP_DENSITY_NORMAL 2    /* 5 and 3 */
+#define GLP_DENSITY_HEAVY 3     /* 10 and 7 */
+#define GLP_DENSITY_RUSH_HOUR 4 /* 24 and 18 */
 #define GLP_WEATHER_DRY 0      /* a clear day */
 #define GLP_WEATHER_OVERCAST 1 /* grey sky, soft light, dry road */
 #define GLP_WEATHER_WET 2      /* after rain: wet, dark, mirror-like road with puddles; grip 0.74 of dry (grass 0.80) */

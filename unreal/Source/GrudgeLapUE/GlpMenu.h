@@ -22,6 +22,7 @@ enum class EGlpMenuLine : uint8
 	Weather,
 	Light,
 	Pace,      // TIME PASSES (0.101)
+	Traffic,   // how busy the road is (0.102)
 	Units,
 	FullScreen,
 	FrameRate,
@@ -86,7 +87,7 @@ struct FGlpMenu
 	static constexpr float Width = 800.f;
 	static constexpr float Margin = 30.f;       // from the panel's edge to a line's box
 	static constexpr float LineTop = 92.f;      // from the panel's top to the first line's box
-	static constexpr float LinePitch = 53.f;    // twelve lines on a canvas 900 high, or ten and the axes
+	static constexpr float LinePitch = 53.f;    // thirteen lines on a canvas 900 high, or ten and the axes
 	static constexpr float LineHeight = 48.f;
 	static constexpr float FontSize = 31.f;     // read from five to six metres off (0.99)
 	static constexpr float Foot = 112.f;        // under the last line: the note and the keys
