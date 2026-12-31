@@ -39,6 +39,7 @@
 #include "GlpCarShade.h"
 #include "GlpCrash.h"
 #include "GlpRoadside.h"
+#include "GlpSkyMix.h"
 #include "GlpHud.h"
 #include "GlpInstance.h"
 #include "GlpInstruments.h"
@@ -365,8 +366,18 @@ void AGlpGame::BeginPlay()
 			UE_LOG(LogGlpGame, Warning, TEXT("-GlpLight=%s: day, sunrise, dusk, night or random wanted; the player's choice stands"), *Light);
 		}
 	}
+	// An hour by the clock, and how fast it goes (0.101).
+	if (FString Text; FParse::Value(FCommandLine::Get(), TEXT("GlpClock="), Text))
+	{
+		FixedClock = static_cast<float>(GlpDaylight::Parse(Text));
+		if (FixedClock < 0.f)
+		{
+			UE_LOG(LogGlpGame, Warning, TEXT("-GlpClock=%s: an hour from 0:00 to 23:59 wanted; the player's choice stands"), *Text);
+		}
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("GlpPace="), FixedPace);
 	// The clear day has several photographed skies (0.96): the first of a player's evening is drawn by lot, an automated run has the first of them or the one it names.
-	if (!FParse::Value(FCommandLine::Get(), TEXT("GlpSky="), SkyTurn) && FixedLight < 0)
+	if (!FParse::Value(FCommandLine::Get(), TEXT("GlpSky="), SkyTurn) && FixedLight < 0 && FixedClock < 0.f)
 	{
 		SkyTurn = FMath::RandRange(0, 1023);
 	}
@@ -828,7 +839,7 @@ void AGlpGame::BeginPlay()
 		// run: the result in the log, and out with it as the exit code (0 when every check held).
 		TArray<FString> Failures;
 		const int32 Checks = GlpPaint::SelfTest(Failures) + FGlpShowroom::SelfTest(Failures) + GlpWindscreen::SelfTest(Failures) + GlpHudLines::SelfTest(Failures) + GlpGraphics::SelfTest(Failures) + FGlpFrameGen::SelfTest(Failures) + FGlpInput::SelfTest(Failures) + FGlpDevices::SelfTest(Failures) + FGlpRig::SelfTest(Failures) + FGlpAssignment::SelfTest(Failures)
-			+ GlpTune::SelfTest(Failures, UGlpAudio::OwnTune()) + FGlpStructures::SelfTest(Failures) + FGlpRoadside::SelfTest(this, Library, Failures);
+			+ GlpTune::SelfTest(Failures, UGlpAudio::OwnTune()) + FGlpStructures::SelfTest(Failures) + FGlpRoadside::SelfTest(this, Library, Failures) + GlpDaylight::SelfTest(Failures);
 		for (const FString& Failure : Failures)
 		{
 			UE_LOG(LogGlpGame, Error, TEXT("self test failed: %s"), *Failure);
@@ -890,71 +901,6 @@ static void HoldSky(const TArray<AActor*>& Domes, const AActor* Shown)
 	}
 }
 
-/**
- * The light of a photographed sky round its horizon as the cube the height fog looks its colour up in: for some heights in degrees (a dome's tags GLP.SkyRound<height>) red,
- * green and blue of each step from the picture's left side on, the dome turned to zero. Below the lowest and above the highest it goes on as it is there.
- */
-static UTextureCube* SkyRoundCube(const TSortedMap<double, TArray<double>>& Round, bool bMirrored)
-{
-	constexpr int32 Side = 64;
-	TArray<double> Heights;
-	Round.GetKeys(Heights);
-	const int32 Steps = Heights.IsEmpty() ? 0 : Round[Heights[0]].Num() / 3;
-	for (const TPair<double, TArray<double>>& Row : Round)
-	{
-		if (Row.Value.Num() != Steps * 3)
-		{
-			return nullptr;
-		}
-	}
-	UTextureCube* Cube = Steps > 1 ? UTextureCube::CreateTransient(Side, Side, PF_FloatRGBA) : nullptr;
-	if (!Cube)
-	{
-		return nullptr;
-	}
-	Cube->SRGB = false;
-	Cube->Filter = TF_Bilinear;
-	FByteBulkData& Data = Cube->GetPlatformData()->Mips[0].BulkData;
-	FFloat16Color* Texel = static_cast<FFloat16Color*>(Data.Lock(LOCK_READ_WRITE));
-	for (int32 Face = 0; Face < 6; Face++)
-	{
-		for (int32 Row = 0; Row < Side; Row++)
-		{
-			for (int32 Column = 0; Column < Side; Column++)
-			{
-				// The graphics card's faces: +X, -X, +Y, -Y, +Z, -Z, each with its own right (S) and down (T).
-				const double S = (Column + 0.5) / Side * 2.0 - 1.0, T = (Row + 0.5) / Side * 2.0 - 1.0;
-				const FVector Ways[] = { FVector(1.0, -T, -S), FVector(-1.0, -T, S), FVector(S, 1.0, T), FVector(S, -1.0, -T), FVector(S, -T, 1.0), FVector(-S, -T, -1.0) };
-				const FVector& Way = Ways[Face];
-				const double At = FMath::Frac(FMath::Atan2(bMirrored ? -Way.Y : Way.Y, Way.X) / UE_DOUBLE_TWO_PI) * Steps + Steps - 0.5;
-				const int32 Left = FMath::FloorToInt32(At);
-				const double Up = FMath::RadiansToDegrees(FMath::Atan2(Way.Z, FVector2D(Way).Size()));
-				int32 Upper = 0;
-				while (Upper < Heights.Num() - 1 && Heights[Upper] < Up)
-				{
-					Upper++;
-				}
-				const int32 Lower = FMath::Max(Upper - 1, 0);
-				const auto Between = [&Round, Steps, Left, Share = static_cast<float>(At - Left)](double Height)
-				{
-					const TArray<double>& Lights = Round[Height];
-					const auto Step = [&Lights, Steps](int32 Which)
-					{
-						const int32 First = Which % Steps * 3;
-						return FLinearColor(static_cast<float>(Lights[First]), static_cast<float>(Lights[First + 1]), static_cast<float>(Lights[First + 2]));
-					};
-					return FMath::Lerp(Step(Left), Step(Left + 1), Share);
-				};
-				const double Rise = Upper > Lower ? FMath::Clamp((Up - Heights[Lower]) / (Heights[Upper] - Heights[Lower]), 0.0, 1.0) : 0.0;
-				*Texel++ = FFloat16Color(FMath::Lerp(Between(Heights[Lower]), Between(Heights[Upper]), static_cast<float>(Rise)));
-			}
-		}
-	}
-	Data.Unlock();
-	Cube->UpdateResource();
-	return Cube;
-}
-
 void AGlpGame::ApplyWeather()
 {
 	// What the credit's weather and hour do to the level (0.13, the hours 0.77), as WorldBuilder.ApplyWeather does in
@@ -972,6 +918,10 @@ void AGlpGame::ApplyWeather()
 	{
 		Storm->Rest();   // it may hold the light this sets
 	}
+	if (!bByClock)
+	{
+		LeaveClock();
+	}
 	const int32 Weather = Current.weather;
 	const bool bOvercast = Weather != GLP_WEATHER_DRY;
 	const bool bRaining = Weather == GLP_WEATHER_RAIN;
@@ -979,7 +929,7 @@ void AGlpGame::ApplyWeather()
 	GlpTryLook(Look, CVarGlpLook.GetValueOnGameThread());
 	if (Gauges)
 	{
-		Gauges->SetClock(GlpLook::ClockAt(Hour));
+		Gauges->SetClock(bByClock ? static_cast<float>(Clock) : GlpLook::ClockAt(Hour));
 	}
 	UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather"));
 	if (Collection)
@@ -1015,9 +965,9 @@ void AGlpGame::ApplyWeather()
 		TArray<AActor*> InTurn;
 		Photographs.GenerateValueArray(InTurn);
 		Dome = InTurn[FMath::Abs(SkyTurn) % InTurn.Num()];
-		Dome->SetActorHiddenInGame(false);
+		Dome->SetActorHiddenInGame(bByClock);   // a passing day has a dome of its own (ApplyMoment)
 	}
-	HoldSky(Domes, Dome);
+	HoldSky(Domes, bByClock ? nullptr : Dome);
 	if (!Dome)
 	{
 		Look = GlpLookWithoutDome(Look, Hour, Weather);
@@ -1234,7 +1184,7 @@ void AGlpGame::ApplyWeather()
 		Fog->SetFogInscatteringColor(bDeckAir ? DomeHaze : FogColour);
 		// In each direction the light the photograph has there (0.95): a deck is twice as bright on one side as on the other, and with the colour of the range's own side
 		// every hill of the dark sides stood paler than the sky behind it. The component keeps the cube.
-		UTextureCube* Round = bDeckAir ? SkyRoundCube(DomeRound, Dome->GetActorScale3D().Y < 0.0) : nullptr;
+		UTextureCube* Round = bDeckAir ? FGlpSkyMix::CubeOf(DomeRound, Dome->GetActorScale3D().Y < 0.0) : nullptr;
 		Fog->SetInscatteringColorCubemap(Round);
 		RoundFog.Reset();
 		if (Round)
@@ -1387,18 +1337,23 @@ void AGlpGame::ApplyWeather()
 	}
 	ApplyViewLook();
 	ShowNightLamps();
-	const FString Shown = FString::Printf(TEXT("%s, weather %d"), GlpLook::HourName(Hour), Weather);
+	const float Before = EvShown;
+	if (bByClock)
+	{
+		// All of the above by the hour it is nearest to, for what the level has of its own; and over it the moment itself (0.101).
+		ApplyMoment(true);
+	}
+	const FString Shown = FString::Printf(TEXT("%s, weather %d"), *HourText(), Weather);
 	if (Shown != LookShown)
 	{
 		// The land and the cabin still hold the light of the hour before, and in an exposure twelve stops longer that is a white flash. So the change is a cut: black for the longer, the darker
 		// the new hour is, and then its picture comes up. The menu is drawn over it and stays.
-		const float Ev = ExposureEv + Look.EvOffset;
 		if (!LookShown.IsEmpty())
 		{
-			LightCut = CutRise + 0.25f + 0.06f * FMath::Max(EvShown - Ev, 0.f);
+			LightCut = CutRise + 0.25f + 0.06f * FMath::Max(Before - LookEv, 0.f);
 			ShowLightCut();
 		}
-		EvShown = Ev;
+		EvShown = LookEv;
 		LookShown = Shown;
 		LightHurry = 2.5f;
 		// What the updates below cannot empty is a closed, light cabin, whose surfaces hand one another the old hour's light: six seconds into the night the Testarossa's seat still stood in
@@ -1409,7 +1364,7 @@ void AGlpGame::ApplyWeather()
 			Afresh->Set(1, ECVF_SetByCode);
 		}
 		UE_LOG(LogGlpGame, Log, TEXT("light %s (choice %s), weather %d, light %.3g lux, EV100 %.1f, lamps %s, MegaLights %s, stars %s"),
-			GlpLook::HourName(Hour), LightName(), Weather, LightLux, ExposureEv + Look.EvOffset, LampsLit() ? TEXT("lit") : TEXT("off"),
+			*HourText(), *LightName(), Weather, LightLux, LookEv, LampsLit() ? TEXT("lit") : TEXT("off"),
 			bMegaLights ? TEXT("on") : bMegaLightsAvailable ? TEXT("off") : TEXT("not available"),
 			bStarsShown ? TEXT("shown") : NightStars ? TEXT("hidden") : TEXT("missing (build the level again)"));
 	}
@@ -1522,8 +1477,9 @@ void AGlpGame::ApplyViewLook()
 	}
 	bViewLookInside = InCockpit();
 	bViewLookFilm = Rig.View == EGlpView::Film;
-	const bool bNight = Hour == EGlpHour::Night;
-	const bool bLift = bViewLookInside && !bNight;
+	// By hour, for a moment of a passing day has something of two (0.101).
+	const bool bInside = bViewLookInside;
+	const float Lift = bInside ? 1.f - Moment.Of(EGlpHour::Night) : 0.f;
 	for (APostProcessVolume* Volume : TActorRange<APostProcessVolume>(World))
 	{
 		if (!Volume->bUnbound)
@@ -1531,13 +1487,14 @@ void AGlpGame::ApplyViewLook()
 			continue;
 		}
 		FPostProcessSettings& Settings = Volume->Settings;
-		const float Ev = LookEv - (bLift ? CabinEv : 0.f);
+		const float Ev = LookEv - Lift * CabinEv;
 		Settings.AutoExposureMinBrightness = Ev;
 		Settings.AutoExposureMaxBrightness = Ev;
 		Settings.bOverride_LocalExposureMethod = true;
 		Settings.LocalExposureMethod = ELocalExposureMethod::Bilateral;
 		Settings.bOverride_LocalExposureShadowContrastScale = true;
-		Settings.LocalExposureShadowContrastScale = bViewLookInside ? (bNight ? NightCabinShadow : CabinShadow) : LookOpenShadow > 0.f ? LookOpenShadow : bNight ? NightOpenShadow : OpenShadow;
+		Settings.LocalExposureShadowContrastScale = !bInside && LookOpenShadow > 0.f ? LookOpenShadow
+			: Moment.Mix([this, bInside](EGlpHour Of) { return Of == EGlpHour::Night ? (bInside ? +NightCabinShadow : +NightOpenShadow) : bInside ? CabinShadow : +OpenShadow; });
 		// The hour's contrast is found for the open road. In the cabin, whose shapes lie in the picture's darkest quarter, only a third of it is taken (0.98).
 		const float Share = bViewLookInside ? 0.33f : 1.f;
 		Settings.bOverride_ColorContrast = true;
@@ -1545,9 +1502,9 @@ void AGlpGame::ApplyViewLook()
 		Settings.bOverride_ColorContrastShadows = true;
 		Settings.ColorContrastShadows = FVector4(1.0, 1.0, 1.0, 1.f + Share * (LookShadowContrast - 1.f));
 		Settings.bOverride_LocalExposureHighlightContrastScale = true;
-		Settings.LocalExposureHighlightContrastScale = bLift ? CabinHighlight : bNight ? 1.f : Hour == EGlpHour::Sunrise ? SunriseHighlight : OpenHighlight;
+		Settings.LocalExposureHighlightContrastScale = Moment.Mix([this, bInside](EGlpHour Of) { return Of == EGlpHour::Night ? 1.f : bInside ? CabinHighlight : Of == EGlpHour::Sunrise ? +SunriseHighlight : +OpenHighlight; });
 		Settings.bOverride_LocalExposureDetailStrength = true;
-		Settings.LocalExposureDetailStrength = bLift ? CabinDetail : 1.f;
+		Settings.LocalExposureDetailStrength = 1.f + Lift * (CabinDetail - 1.f);
 		Settings.bOverride_LocalExposureBlurredLuminanceBlend = true;
 		Settings.LocalExposureBlurredLuminanceBlend = LocalBlend;
 		Settings.MotionBlurAmount = bViewLookFilm ? FMath::Max(LookShutter, FilmShutter) : LookShutter;
@@ -1562,7 +1519,8 @@ void AGlpGame::ApplyViewLook()
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/GrudgeLap/Materials/MPC_Weather.MPC_Weather")))
 	{
 		// The hour's light on what floats in the air (the rain, the wheels' spray, dust and smoke) and, by its fourth number, on the cabins' surfaces.
-		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, TEXT("AirLight"), FLinearColor(AirLight.R, AirLight.G, AirLight.B, bViewLookInside ? CabinFill * (bNight ? NightCabinFill : Current.weather == GLP_WEATHER_DRY ? 1.f : Hour == EGlpHour::Dusk ? DuskCabinFill : Hour == EGlpHour::Sunrise ? SunriseCabinFill : 1.f) : ShutCabinFill));
+		const float Fill = Moment.Mix([this](EGlpHour Of) { return Of == EGlpHour::Night ? +NightCabinFill : Current.weather == GLP_WEATHER_DRY ? 1.f : Of == EGlpHour::Dusk ? +DuskCabinFill : Of == EGlpHour::Sunrise ? +SunriseCabinFill : 1.f; });
+		UKismetMaterialLibrary::SetVectorParameterValue(World, Collection, TEXT("AirLight"), FLinearColor(AirLight.R, AirLight.G, AirLight.B, bInside ? CabinFill * Fill : ShutCabinFill));
 	}
 }
 
@@ -1870,6 +1828,7 @@ void AGlpGame::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// The live gauges' pictures and the cloud shadows' material are held strongly and have this actor as their outer: kept, they would hold the whole world of a play session in the editor.
 	Gauges.Reset();
 	CloudShadows.Reset();
+	ClockWork.Reset();
 	DashLens.Reset();
 	Birds.Reset();
 	Roadside.Reset();
@@ -2452,7 +2411,7 @@ void AGlpGame::NewSession()
 	bStartKnown = true;
 	// The credit's hour (0.77), as the Godot version's: -GlpLight for an automated run, otherwise the player's choice (the
 	// day by default; random draws one of the four for every credit).
-	Hour = GlpLook::HourOf(FixedLight >= 0 ? FixedLight : LightChoice);
+	BeginClock();
 	SessionWeather = WeatherChoice;
 	SessionLight = LightChoice;
 	ApplyWeather();
@@ -2468,7 +2427,7 @@ void AGlpGame::NewSession()
 	}
 	if (Birds)
 	{
-		Birds->Begin(Hour != EGlpHour::Night, Current.weather < GLP_WEATHER_WET);
+		Birds->Begin(Awake(), Current.weather < GLP_WEATHER_WET);
 	}
 	if (Audio)
 	{
@@ -2672,6 +2631,8 @@ void AGlpGame::TakeMirror(float DeltaSeconds)
 	}
 	if (++MirrorFrame % MirrorEvery == 0)
 	{
+		// A picture without shadows knows nothing of the range's: there the plain went on burning in a sun that had left the road ahead (0.101).
+		Mirror->ShowFlags.SetDirectionalLights(SunSeen > 0.5f);
 		Mirror->CaptureSceneDeferred();
 	}
 }
@@ -2979,6 +2940,7 @@ void AGlpGame::Tick(float DeltaSeconds)
 	// The 1989 cabinet slid its painted dashboard; here only the two dials under the chase view sway, by a hand's breadth of nothing (0.96): at six times this they swam 150 pixels across the road.
 	Dash += (-Current.lateral_acceleration * 0.8f - Dash) * FMath::Clamp(DeltaSeconds * 5.f, 0.f, 1.f);
 
+	PassTime(DeltaSeconds);
 	SyncViews(DeltaSeconds);
 	UpdateTipping();
 	glp_state Heard = Current;
@@ -3137,9 +3099,22 @@ bool AGlpGame::HandleMenu()
 	if (Input.Pressed(EKeys::L))
 	{
 		LightChoice = GlpLook::NextChoice(LightChoice);
+		ClockChoice = -1.f;
 		FixedLight = -1;
+		FixedClock = -1.f;
 		SaveSettings();
 		NewSession();
+		if (Audio)
+		{
+			Audio->Chime();
+		}
+		return false;
+	}
+	// T steps how fast the day goes by (0.101).
+	if (Input.Pressed(EKeys::T))
+	{
+		TakeMenuLine(EGlpMenuLine::Pace, 1);
+		bRefreshViews = false;
 		if (Audio)
 		{
 			Audio->Chime();
@@ -3274,7 +3249,7 @@ void AGlpGame::HandleGlobalKeys()
 			Place = FString::Printf(TEXT(" eye=%.2f,%.2f,%.2f at=%.2f,%.2f,%.2f fov=%.1f"), Eye.X, Eye.Z, -Eye.Y, At.X, At.Z, -At.Y, Upright);
 		}
 		const FString File = FPaths::Combine(GlpInstance::PicturesDir(), FString::Printf(TEXT("grudgelap %s %s car%d %s %s sky%d weather%d%s.png"),
-			*Version(), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")), CarIndex, ViewTag(), GlpLook::HourName(Hour), SkyTurn, Current.weather, *Place));
+			*Version(), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")), CarIndex, ViewTag(), *HourText(), SkyTurn, Current.weather, *Place));
 		IFileManager::Get().MakeDirectory(*GlpInstance::PicturesDir(), true);
 		FScreenshotRequest::RequestScreenshot(File, true, false);
 		PictureAt = FPlatformTime::Seconds();
@@ -3381,7 +3356,7 @@ void AGlpGame::SyncLens()
 	{
 		// Another noise thirty times a second, as often as such a camera takes a picture.
 		DashLens->SetScalarParameterValue(TEXT("Seed"), static_cast<float>(FMath::Frac(FMath::FloorToDouble(GetWorld()->GetRealTimeSeconds() * 30.0) * 0.61803398875)));
-		DashLens->SetVectorParameterValue(TEXT("Light"), GlpLook::DashLight(Hour, Current.weather, InCockpit()));
+		DashLens->SetVectorParameterValue(TEXT("Light"), Moment.Mix([this](EGlpHour Of) { return GlpLook::DashLight(Of, Current.weather, InCockpit()); }));
 	}
 }
 
@@ -3407,7 +3382,8 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 			static_cast<float>(FVector::DotProduct(World, View.GetUnitAxis(EAxis::X))));
 	};
 	const FVector3f Sun = InView(LightTowards);
-	const float Share = GlpWindscreen::SunShare(Hour, Current.weather);
+	// A sun that has gone down, or behind the range, dazzles nobody (0.101).
+	const float Share = SunSeen * Moment.Mix([this](EGlpHour Of) { return GlpWindscreen::SunShare(Of, Current.weather); }) * (bByClock ? static_cast<float>(FMath::SmoothStep(-1.0, 2.5, Moment.SunUp)) : 1.f);
 	// In the loop and under a bridge the dust is in the shade: lit as in the open it lay before the loop's dark steel like a fog.
 	auto ToSim = [](const FVector& V) { return FVector3f(static_cast<float>(V.X), static_cast<float>(V.Z), static_cast<float>(-V.Y)); };
 	SunOnGlass = FMath::FInterpTo(SunOnGlass, FGlpStructures::SunAt(ToSim(View.GetLocation() * 0.01), ToSim(LightTowards)), DeltaSeconds, 12.f);
@@ -3461,7 +3437,7 @@ void AGlpGame::SyncWindscreen(float DeltaSeconds)
 	// The clock within its period: the material needs no more, and there a float has its milliseconds however long it
 	// rains (the clock itself is a double, FGlpWipers::Clock).
 	Set(TEXT("Wiper"), FVector3f(Wipers.Phase(), FGlpWipers::Sweep, Wipers.Period), FMath::Abs(Current.speed));
-	Set(TEXT("Light"), FVector3f(Glare, GlpWindscreen::Glint(Hour), GlassTune.X), GlassTune.Y);
+	Set(TEXT("Light"), FVector3f(Glare, Moment.Mix(GlpWindscreen::Glint), GlassTune.X), GlassTune.Y);
 	// The haze ends at the edge of the glass one sees, which is the scuttle's before it: so far above the glass's own foot, metres up the pane, by the car's number (GlpWindscreen::Blades counts the same).
 	float Lift = 0.037f;
 	switch (CarIndex)
@@ -3778,7 +3754,7 @@ void AGlpGame::SyncCrash(float DeltaSeconds, const FGlpShot& Shot)
 	FGlpCrashLight Light;
 	Light.Towards = LightTowards;
 	Light.Air = AirLight;
-	Light.bSun = Current.weather == GLP_WEATHER_DRY;
+	Light.bSun = Current.weather == GLP_WEATHER_DRY && SunSeen > 0.5f;
 	Light.Ev = Crash->Ev(LookEv);
 	Light.Shutter = LookShutter;
 	Crash->Tick(DeltaSeconds, Shot, InCockpit(), Light);
@@ -3786,7 +3762,7 @@ void AGlpGame::SyncCrash(float DeltaSeconds, const FGlpShot& Shot)
 	const float Ev = Crash->Ev(LookEv);
 	// Under a low sun a wreck often lies in the shade of the wood it ran into, two stops under the land the hour is exposed for. Whoever photographs it opens the lens: the engine's meter may do so by up to
 	// a stop, and in the sun it finds no reason to.
-	const bool bOpens = Crash->Stood() && (Hour == EGlpHour::Dusk || Hour == EGlpHour::Sunrise);
+	const bool bOpens = Crash->Stood() && Moment.Of(EGlpHour::Dusk) + Moment.Of(EGlpHour::Sunrise) > 0.5f;
 	const bool bExposed = Ev > LookEv + 0.02f || bOpens;
 	if (bExposed || bFireExposed)
 	{
@@ -3812,7 +3788,7 @@ void AGlpGame::SyncStorm(float DeltaSeconds)
 	float Seconds = 0.f;
 	// Never on a stopped clock: a flash would stand for as long as the menu stays open.
 	const bool bStorm = Audio && DeltaSeconds > 0.f && Audio->NextStroke(Stroke, Seconds);
-	Storm->Update(GetWorld(), Camera->GetComponentTransform(), bStorm ? &Stroke : nullptr, Seconds, DeltaSeconds, Hour);
+	Storm->Update(GetWorld(), Camera->GetComponentTransform(), bStorm ? &Stroke : nullptr, Seconds, DeltaSeconds, Moment);
 }
 
 void AGlpGame::SyncSound(const glp_state& State, bool bInside, float DeltaSeconds)
@@ -3854,7 +3830,7 @@ void AGlpGame::SyncSound(const glp_state& State, bool bInside, float DeltaSecond
 	Scene.Eye = ToSim(Eye.GetLocation()) * 0.01f;
 	Scene.EyeRight = ToSim(Eye.GetUnitAxis(EAxis::Y));
 	Scene.EyeAhead = ToSim(Eye.GetUnitAxis(EAxis::X));
-	Scene.Hour = static_cast<int32>(Hour);
+	FMemory::Memcpy(Scene.Hours, Moment.Share, sizeof(Scene.Hours));
 	Scene.bInside = bInside;
 	Scene.bWipers = bWindscreenShown && Wipers.bOn;
 	Scene.WiperPhase = Wipers.Phase();
@@ -4044,10 +4020,12 @@ void AGlpGame::Automate(float DeltaSeconds)
 void AGlpGame::ShowStill()
 {
 	const FGlpStill& Still = Stills[0];
-	const bool bLight = Still.Light >= 0 && Still.Light != FixedLight;
+	const bool bClock = Still.Clock >= 0.f && Still.Clock != FixedClock;
+	const bool bLight = Still.Light >= 0 && (Still.Light != FixedLight || FixedClock >= 0.f);
 	const bool bWeather = Still.Weather >= 0 && Still.Weather != FixedWeather;
 	const bool bCar = Still.Car >= 0 && Still.Car != CarIndex && Cars.IsValidIndex(Still.Car) && Cars[Still.Car];
 	FixedLight = bLight ? Still.Light : FixedLight;
+	FixedClock = bClock ? Still.Clock : bLight ? -1.f : FixedClock;
 	FixedWeather = bWeather ? Still.Weather : FixedWeather;
 	CarIndex = bCar ? Still.Car : CarIndex;
 	FixedCamera = Still.Camera;
@@ -4055,7 +4033,7 @@ void AGlpGame::ShowStill()
 	// A camera outside the car draws it whole, as the chase view does.
 	Rig.View = Still.View.Get(FixedCamera || Orbit ? EGlpView::Chase : Rig.View);
 	Rig.Reset();
-	if (bLight || bWeather || bCar)
+	if (bLight || bClock || bWeather || bCar)
 	{
 		NewSession();
 	}
@@ -4154,6 +4132,17 @@ void AGlpGame::LoadSettings()
 		{
 			LightChoice = FMath::Clamp(FCString::Atoi(*Value), 0, 4);
 		}
+		else if (Key == TEXT("clock"))
+		{
+			ClockChoice = static_cast<float>(GlpDaylight::Parse(Value));
+		}
+		else if (Key == TEXT("pace"))
+		{
+			// By its times, which a later version's list may have elsewhere.
+			const TConstArrayView<GlpDaylight::FPace> Paces = GlpDaylight::Paces();
+			const float Times = FCString::Atof(*Value);
+			PaceChoice = FMath::Max(Paces.IndexOfByPredicate([Times](const GlpDaylight::FPace& One) { return One.Times == Times; }), 0);
+		}
 		else if (Key == TEXT("view"))
 		{
 			// The camera's view is kept since 0.78 (the Godot version started every run in the seat).
@@ -4228,6 +4217,14 @@ void AGlpGame::SaveSettings() const
 	const bool bReconstruct = bSuitUnfinished && !bSuitKeepsUpscaler ? Base.bRayReconstruction : bRayReconstruction;
 	FString Text = FString::Printf(TEXT("car=%d\ntransmission=%d\nunits=%s\nweather=%d\nlight=%d\nview=%s\ngraphics=%s\nresolution=%d\nupscaling=%s\nrr=%d\nframegen=%s\nfps=%d\nhands=%d\n"), CarIndex, Transmission, bKmh ? TEXT("kmh") : TEXT("mph"),
 		WeatherChoice, LightChoice, ViewTag(), bPictureChosen ? *FString(GlpGraphics::Name(Graphics)).ToLower() : TEXT("auto"), bSuitUnfinished ? 100 : ResolutionShare, UpscaleTags[FMath::Clamp(Upscaling, 0, 5)], bReconstruct ? 1 : 0, *FString(FGlpFrameGen::Name(FrameGen.Chosen())).ToLower(), bFrameRate ? 1 : 0, bHands ? 1 : 0);
+	if (ClockChoice >= 0.f)
+	{
+		Text += FString::Printf(TEXT("clock=%s\n"), *GlpDaylight::Text(ClockChoice));
+	}
+	if (PaceChoice > 0)
+	{
+		Text += FString::Printf(TEXT("pace=%.0f\n"), GlpDaylight::Paces()[PaceChoice].Times);
+	}
 	if (SuitedFor.X != 0)
 	{
 		Text += SuitedFor.X < 0 ? FString(TEXT("suited=own\n")) : FString::Printf(TEXT("suited=%dx%d\n"), SuitedFor.X, SuitedFor.Y);
@@ -4577,7 +4574,8 @@ void AGlpGame::FillMenu()
 	// The weather and the hour are a credit's: chosen during one, they come with the next game.
 	const bool bTitle = OnTitle();
 	Add(EGlpMenuLine::Weather, FString::Printf(TEXT("WEATHER: %s%s"), WeatherName(), !bTitle && WeatherChoice != SessionWeather ? TEXT("   (NEXT GAME)") : TEXT("")));
-	Add(EGlpMenuLine::Light, FString::Printf(TEXT("LIGHT: %s%s"), LightName(), !bTitle && LightChoice != SessionLight ? TEXT("   (NEXT GAME)") : TEXT("")));
+	Add(EGlpMenuLine::Light, FString::Printf(TEXT("LIGHT: %s%s"), *LightName(), !bTitle && (LightChoice != SessionLight || ClockChoice != SessionClock) ? TEXT("   (NEXT GAME)") : TEXT("")));
+	Add(EGlpMenuLine::Pace, FString::Printf(TEXT("TIME PASSES: %s"), GlpDaylight::Paces()[PaceChoice].Name));
 	Add(EGlpMenuLine::Controls, FString::Printf(TEXT("CONTROLS: %s"), Input.Controller == EGlpController::WheelSet ? TEXT("STEERING WHEEL") : Input.Controller == EGlpController::MiniWheel ? TEXT("MINI WHEEL") : TEXT("KEYBOARD, GAMEPAD")));
 	Add(EGlpMenuLine::Picture, TEXT("PICTURE AND SCREEN"));
 	Add(EGlpMenuLine::Update, UpdateLine());
@@ -5460,7 +5458,7 @@ FGlpCarView* AGlpGame::StandOnShow(int32 Index, FGlpStand& Stand)
 	}
 	// The car's lamps as the hour and the weather light them, but out at night, when the showroom's floodlights light
 	// the car (see RoomLights).
-	const bool bFloodlit = Hour == EGlpHour::Night;
+	const bool bFloodlit = Moment.bLamps && Moment.Of(EGlpHour::Night) > 0.5f;
 	FGlpLampState Lamps = LampState(Index, true);
 	if (bFloodlit)
 	{
@@ -5706,17 +5704,38 @@ void AGlpGame::TakeMenuLine(EGlpMenuLine Line, int32 Direction)
 		}
 		break;
 	case EGlpMenuLine::Light:
-		// GlpLook's order (day, sunrise, dusk, night, random) is a ring of five: four steps on are one step back.
-		for (int32 i = 0; i < (Step > 0 ? 1 : 4); i++)
+		if (Direction == 0)
 		{
+			// Enter: the next of the named hours, as L on the title screen.
 			LightChoice = GlpLook::NextChoice(LightChoice);
+			ClockChoice = -1.f;
+		}
+		else
+		{
+			// Left and right go round the clock, an hour at a time, with the named hours in their places (0.101).
+			GlpDaylight::Step(LightChoice, ClockChoice, Step);
 		}
 		FixedLight = -1;
+		FixedClock = -1.f;
 		SaveSettings();
 		if (OnTitle())
 		{
 			NewSession();
 			bRefreshViews = true;
+		}
+		break;
+	case EGlpMenuLine::Pace:
+		PaceChoice = (PaceChoice + GlpDaylight::Paces().Num() + Step) % GlpDaylight::Paces().Num();
+		FixedPace = -1.f;
+		SaveSettings();
+		if (OnTitle())
+		{
+			NewSession();
+			bRefreshViews = true;
+		}
+		else
+		{
+			ChangePace();
 		}
 		break;
 	case EGlpMenuLine::Units:

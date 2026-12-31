@@ -19,7 +19,7 @@ is the one you remember, and since 0.90 it stands in the real Jackson Hole: the 
 height, from elevation models and photographs taken in that very valley, photographed skies for every hour and weather,
 mist along the creek at sunrise, and a million plants grown leaf by leaf. A red barn, cows in the fields, a farmhouse, a gas station, yellow
 signs that tip over when you clip them, ranch fences, gates and letter boxes that break when you drive through them, and a level crossing where a train really does come through; by day, at
-sunrise, at dusk or at night, dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials
+sunrise, at dusk or at night, or through all of them in one drive, as fast as you let the time pass; dry, overcast, wet or in the rain. You sit in the car's own cabin, reading working dials
 through a steering wheel that turns as you steer, with the road behind you in the mirror, and in the rain the drops
 bead on the windscreen until the wipers sweep them off; or follow the car from behind, or from far back through a
 long lens, as a film would; and a line of the menu shows all of it as a small dash camera sees it. You choose the car in the showroom, where it stands on
@@ -39,8 +39,8 @@ kazadan sonra kendi müziğiyle anlık tekrar, gizli skid pad ve *grudge match*:
 hatırladığınız gibi; 0.90'dan beri gerçek Jackson Hole vadisinde: Teton dağları yükseklik modellerinden ve o
 vadide çekilmiş fotoğraflardan, gerçek uzaklığında ve boyunda, her saat ve hava için fotoğraf gökyüzü, gün doğarken dere
 boyunda sis, yaprak yaprak büyütülmüş bir milyon bitki. Kırmızı ahır, tarlalarda inekler, çiftlik evi, benzin istasyonu, çarpınca devrilen sarı levhalar,
-içinden geçince kırılan çitler, kapılar ve posta kutuları, hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece; kuru, kapalı, ıslak ya da
-yağmurlu. Arabanın kendi kabininde oturur, çalışan göstergeleri dönen direksiyonun içinden okur, arkanızdaki yolu
+içinden geçince kırılan çitler, kapılar ve posta kutuları, hemzemin geçitten gerçekten geçen bir tren; gündüz, gün doğumu, alacakaranlık ya da gece, ya da zamanı istediğiniz hızda akıtıp hepsi tek
+sürüşte; kuru, kapalı, ıslak ya da yağmurlu. Arabanın kendi kabininde oturur, çalışan göstergeleri dönen direksiyonun içinden okur, arkanızdaki yolu
 aynada görürsünüz; yağmurda damlalar ön camda birikir, silecekler süpürür; ya da arabayı arkadan, ya da uzaktan uzun
 odaklı bir film kamerasıyla izlersiniz; menüdeki bir satır hepsini ön cama takılı küçük bir kameranın gözünden gösterir. Arabanızı
 galeride seçersiniz: araba pistte durur, kamera çevresinde döner; kendi renginde, yedi hazır renkten birinde ya da
@@ -48,6 +48,8 @@ kendi karıştırdığınız düz, metalik ya da sedefli renkte. Windows'ta klav
 kaynak.
 
 ![dusk under the Teton range](docs/images/ue-dusk.jpg)
+
+![one road, six hours of a day](docs/images/ue-day.jpg)
 
 ![from the seat](docs/images/ue-seat.jpg)
 
@@ -108,7 +110,7 @@ installer, nearly two gigabytes, before Windows starts it): leave it, the instal
 ## Play
 
 Press **Enter** on the title screen and you are off. Before that, **left / right** picks the car, **1 / 2 / 3** the
-gearbox (automatic at first), **H** the weather and **L** the hour; your choices are remembered. **Down** opens the
+gearbox (automatic at first), **H** the weather, **L** the hour and **T** how fast the time passes; your choices are remembered. **Down** opens the
 showroom: the car stands on the track and the camera goes round it (drag to turn it yourself, the wheel brings it
 closer); left / right step through the cars, up / down through the paints, **C** mixes a colour of your own (hue,
 saturation, lightness; solid, metallic or pearl), Enter takes the car with every paint you chose, Esc leaves them.
@@ -126,7 +128,7 @@ again.
 | C | the camera: the driver's seat, behind the car, the film view (remembered) |
 | U | km/h / mph (remembered) |
 | Down / S (title screen) | the showroom: choose the car by sight, and its paint |
-| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, weather, light, **controls**, **picture and screen** (graphics, resolution, DLSS or TSR, Ray Reconstruction, frame generation, lens, hands on the wheel, units, full screen, frame rate), **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
+| Esc | the menu: continue, new game, car (opens the showroom), paint, camera, weather, light, **time passes**, **controls**, **picture and screen** (graphics, resolution, DLSS or TSR, Ray Reconstruction, frame generation, lens, hands on the wheel, units, full screen, frame rate), **check for updates**, **quit** (the game stands still and silent while it is open; keys, gamepad or mouse) |
 | F5 | new game |
 | F6 | the frame rate under the clock (remembered) |
 | F9 | attract mode (the scripted driver drives) |
@@ -183,7 +185,10 @@ well. The game itself ships only its own music, so whatever you put there stays 
 version was given is still found where that version kept it.
 
 **Weather and light.** Clear daylight by default. Clear, overcast, a wet road, rain or random (a draw for every
-credit); day, sunrise, dusk, night or random. A wet road is dark and mirror-like and takes about a third of the grip:
+credit); day, sunrise, dusk, night or random, or any hour of the day on the menu's LIGHT line. **TIME PASSES** lets the
+clock run while you drive: as it does outside, or a whole day in two hours, one hour, 30, 15, 8 or 3 minutes. Then the sun goes its
+way over the valley, a lap begun at sunrise ends at dusk, and the local time stands under your own; a replay and the menu
+hold it. It does not pass unless you say so. A wet road is dark and mirror-like and takes about a third of the grip:
 brake earlier, turn in gentler, and mind the loop. At night the cars, the train and the farms have their lamps on.
 
 ## Build from source

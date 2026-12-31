@@ -2,7 +2,7 @@
 
 #include "Components/MeshComponent.h"
 #include "EngineUtils.h"
-#include "GlpLook.h"
+#include "GlpDaylight.h"
 #include "GlpSpace.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
@@ -123,6 +123,10 @@ TArray<FGlpStill> GlpStills::Load(const FString& File)
 			else if (Key == TEXT("light"))
 			{
 				Still.Light = GlpLook::ParseChoice(Value);
+			}
+			else if (Key == TEXT("clock"))
+			{
+				Still.Clock = static_cast<float>(GlpDaylight::Parse(Value));
 			}
 			else if (Key == TEXT("weather"))
 			{

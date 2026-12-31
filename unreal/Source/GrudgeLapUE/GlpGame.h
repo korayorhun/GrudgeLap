@@ -7,6 +7,7 @@
 #include "GlpCamera.h"
 #include "GlpCarView.h"
 #include "GlpCockpits.h"
+#include "GlpDaylight.h"
 #include "GlpInput.h"
 #include "GlpLook.h"
 #include "GlpMenu.h"
@@ -40,7 +41,7 @@ class UMaterialInstanceDynamic;
  * -GlpSaveBest (an attract-mode lap may become the saved best lap, for a ghost to test against); -GlpAuto gives
  * the attract-mode driver the automatic gearbox and -GlpSpeedRoute the speed route (past the level crossing); with
  * -GlpKeys the scripted keys nudge its steering and hold its brake. -GlpLight=day|sunrise|dusk|night|random fixes the
- * hour (0.77); -GlpNoMegaLights keeps the night's lamps on the classic lighting path; -GlpCamera=x,y,z,tx,ty,tz[,fov]
+ * hour (0.77), -GlpClock=<HH:MM or hours> one by the clock and -GlpPace=<times> lets the time pass (0.101, GlpClock.cpp); -GlpNoMegaLights keeps the night's lamps on the classic lighting path; -GlpCamera=x,y,z,tx,ty,tz[,fov]
  * (simulation metres, a vertical field of view) and -GlpOrbit=yaw,pitch,distance (on the car: 0 from behind, 90 from
  * its right) hold the camera as the Godot version's --camera= and --orbit= do, so the two can be shot alike.
  *
@@ -156,12 +157,18 @@ public:
 		static const TCHAR* Names[] = { TEXT("CLEAR"), TEXT("OVERCAST"), TEXT("WET ROAD"), TEXT("RAIN"), TEXT("RANDOM") };
 		return Names[FMath::Clamp(WeatherChoice, 0, 4)];
 	}
-	/** The player's hour for the title screen (L steps it, 0.77): RANDOM stays RANDOM; -GlpLight shows its own. */
-	const TCHAR* LightName() const { return GlpLook::ChoiceName(FixedLight >= 0 ? FixedLight : LightChoice); }
-	/** The credit's hour. */
+	/** The player's hour for the title screen (L steps it, 0.77): RANDOM stays RANDOM; -GlpLight shows its own. One by the clock (0.101) is its figures. */
+	FString LightName() const;
+	/** How the time passes, as the menu has it (0.101); empty while it stands still. */
+	FString PaceName() const;
+	/** The clock over the valley, "14:25", while an hour by the clock was chosen or the time passes (0.101); empty otherwise. */
+	FString ClockText() const;
+	/** glp.Day: the light of the whole day in the log, for tuning. */
+	void TellDay() const;
+	/** The credit's hour; of a day that passes, the one it is nearest to. */
 	EGlpHour CurrentHour() const { return Hour; }
 	/** The lamps are lit, dusk to dawn (WorldBuilder.LampsLit): the cars' beams, the train's lamp, the yards'. */
-	bool LampsLit() const { return Hour == EGlpHour::Dusk || Hour == EGlpHour::Night; }
+	bool LampsLit() const { return Moment.bLamps; }
 	bool InCockpit() const;
 	/**
 	 * The title's picture (0.93): the chosen car from outside on the showroom's spot, as a photographer would stand to it, beside the type. Not for a run that has a camera or a drive of its own, nor for
@@ -288,6 +295,22 @@ private:
 	void StepFrameGen();
 	/** The credit's weather (glp_state.weather) on the level: the sun, the fog, the clouds, the exposure, MPC_Weather and the rain. */
 	void ApplyWeather();
+	/** The day that passes (0.101, GlpClock.cpp). A credit's hour, from the player's choice or the command line's, and whether its clock goes. */
+	void BeginClock();
+	/** The level's skies for it; false on a level without photographs. */
+	bool FindClock();
+	/** The menu's new pace in a game under way: from the hour it has, at once. */
+	void ChangePace();
+	/** A frame of it: the clock goes on while the game is driven, and what has changed is given to the level. */
+	void PassTime(float DeltaSeconds);
+	/** The clock's moment on the level: the sun or the moon, the sky, the air, the lamps, the exposure. After ApplyWeather, which has found the level's own. */
+	void ApplyMoment(bool bAtOnce);
+	/** Back to an hour that stands still. */
+	void LeaveClock();
+	/** The hour in a picture's name: "dusk", or "clock1425". */
+	FString HourText() const;
+	/** The birds are up: not by night. */
+	bool Awake() const { return bByClock ? Moment.SunUp > -4.0 : Hour != EGlpHour::Night; }
 	/** What the view asks of the picture (0.78): the seat's local exposure and its share more exposure. */
 	void ApplyViewLook();
 	/** The camera key: the driver's seat, behind the car, the film view, and round again (or the other way). */
@@ -490,6 +513,8 @@ private:
 	FVector CowlLocal = FVector::ZeroVector;
 	/** Towards the sun or the moon, world (ApplyWeather). */
 	FVector LightTowards = FVector::UpVector;
+	/** How much of the sun stands over the hills round the valley: all of it, but for a passing day's first and last quarter of an hour (0.101). */
+	float SunSeen = 1.f;
 	/** -GlpWindscreen=<film>,<lens>,<check>; -GlpWindscreen=0 switches the glass's picture off. */
 	FVector3f GlassTune = FVector3f(0.55f, 0.48f, 0.f);
 	bool bGlassPicture = true;
@@ -569,6 +594,16 @@ private:
 	int32 FixedLight = -1;   // -GlpLight= for automated runs
 	int32 SkyTurn = 0;       // which of an hour's photographed skies hangs over the game (0.96): the next one after every game driven; -GlpSky=0.. for automated runs
 	EGlpHour Hour = EGlpHour::Day;
+	/** What the light is made of (0.101): one of the four hours, standing still, or a moment between them (bByClock). */
+	FGlpMoment Moment;
+	bool bByClock = false;
+	double Clock = 11.4;               // hours after midnight
+	float Pace = 0.f;                  // times as fast as outside the window
+	float ClockChoice = -1.f;          // the settings' clock=: an hour by the clock in the place of LightChoice, below zero none
+	int32 PaceChoice = 0;              // the settings' pace=: which of GlpDaylight::Paces
+	float FixedClock = -1.f;           // -GlpClock= and -GlpPace= for automated runs
+	float FixedPace = -1.f;
+	TSharedPtr<struct FGlpClockWork> ClockWork;
 	TOptional<FRotator> DayRotation;   // the level's sun, Godot's SunDirection, which the day keeps bit for bit
 	TOptional<FLinearColor> SkyFactor; // the level's sky and aerial perspective luminance
 	TOptional<float> SkyAir;           // the level's scale of the aerial perspective's distances
@@ -657,6 +692,7 @@ private:
 	bool bRefreshViews = false;                     // a choice changed the picture behind the menu
 	int32 SessionWeather = 0;                       // the choices the running credit was made with: another one waits
 	int32 SessionLight = 0;                         // for the next game
+	float SessionClock = -1.f;
 	void OpenMenu(EGlpMenuLine At = EGlpMenuLine::Continue);
 	void CloseMenu();
 	/** A frame with the menu open: the keys, the mouse, the choice taken. */

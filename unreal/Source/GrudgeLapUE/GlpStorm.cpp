@@ -23,6 +23,21 @@ namespace
 	struct FHourLight { float Land, Deck, Channel, Lent; };
 	constexpr FHourLight HourLights[] = { { 5200.f, 1.1f, 250000.f, 0.15f }, { 1700.f, 2.6f, 77000.f, 0.15f }, { 4.5f, 6.f, 90.f, 0.53f }, { 1200.f, 3.2f, 89000.f, 0.15f } };
 
+	/** Between two hours, by the logarithm: they are a thousand times apart. */
+	FHourLight LightOf(const FGlpMoment& Moment)
+	{
+		const EGlpHour Nearest = Moment.Nearest();
+		if (Moment.Of(Nearest) >= 1.f)
+		{
+			return HourLights[static_cast<int32>(Nearest)];
+		}
+		const auto Between = [&Moment](float FHourLight::* Number)
+		{
+			return FMath::Exp(Moment.Mix([Number](EGlpHour Of) { return FMath::Loge(HourLights[static_cast<int32>(Of)].*Number); }));
+		};
+		return { Between(&FHourLight::Land), Between(&FHourLight::Deck), Between(&FHourLight::Channel), Between(&FHourLight::Lent) };
+	}
+
 	constexpr float ReturnFade = 0.026f;                  // s, one return stroke's light
 	constexpr float GlowPower = 0.14f, GlowFade = 0.10f;  // the current that goes on between and after them
 	constexpr float DeckHeight = 1250.f;                  // m, where the channel comes out of the cloud
@@ -207,7 +222,7 @@ void FGlpStorm::Lay(const FGlpStrike& Stroke, const FVector& Eye)
 		*Rods->Bounds.GetBox().ToString());
 }
 
-void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* Stroke, float Seconds, float DeltaSeconds, EGlpHour Hour)
+void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* Stroke, float Seconds, float DeltaSeconds, const FGlpMoment& Moment)
 {
 	FGlpStrike Still;
 	if (Held.IsSet())
@@ -236,7 +251,7 @@ void FGlpStorm::Update(UWorld* World, const FTransform& Eye, const FGlpStrike* S
 		Find(World);
 		Lay(*Stroke, Eye.GetLocation());
 	}
-	const FHourLight& Of = HourLights[static_cast<int32>(Hour)];
+	const FHourLight Of = LightOf(Moment);
 	const float Now = Mean(Age - DeltaSeconds, Age) * Stroke->Strength;
 	if (UInstancedStaticMeshComponent* Rods = Channel.Get())
 	{

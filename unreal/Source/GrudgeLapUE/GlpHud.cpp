@@ -412,6 +412,12 @@ const TCHAR* GlpHudLines::WeatherLabel(int32 Weather)
 	return Weather == GLP_WEATHER_OVERCAST ? TEXT("OVERCAST") : Weather == GLP_WEATHER_WET ? TEXT("WET ROAD") : Weather == GLP_WEATHER_RAIN ? TEXT("RAIN") : TEXT("");
 }
 
+FString GlpHudLines::DayLine(const FString& Clock, int32 Weather)
+{
+	const TCHAR* const Label = WeatherLabel(Weather);
+	return Clock.IsEmpty() ? FString(Label) : FString::Printf(TEXT("LOCAL TIME %s%s%s"), *Clock, *Label ? TEXT("   ") : TEXT(""), Label);
+}
+
 float GlpHudLines::First(bool bFilm)
 {
 	return bFilm ? 66.f : 98.f;   // under the clock and, outside the film view, the score
@@ -428,6 +434,10 @@ int32 GlpHudLines::SelfTest(TArray<FString>& Failures)
 			Failures.Add(FString::Printf(TEXT("hud: %s"), What));
 		}
 	};
+
+	// The line of the time and the weather (0.101).
+	Check(DayLine(FString(), GLP_WEATHER_DRY).IsEmpty() && DayLine(FString(), GLP_WEATHER_RAIN) == TEXT("RAIN"), TEXT("an hour that stands still says nothing of the time"));
+	Check(DayLine(TEXT("14:25"), GLP_WEATHER_DRY) == TEXT("LOCAL TIME 14:25") && DayLine(TEXT("14:25"), GLP_WEATHER_WET) == TEXT("LOCAL TIME 14:25   WET ROAD"), TEXT("the local time stands before the weather"));
 
 	// The frame rate: nothing before a window has passed, then the frames of each half second.
 	FGlpFrameRate Rate;
@@ -790,24 +800,24 @@ namespace
 		// The keys, two to a line, each under the one before it.
 		struct FKey { const TCHAR* Key; FString Does; };
 		const FKey Keys[] = { { TEXT("ESC"), TEXT("menu") }, { TEXT("C"), FString::Printf(TEXT("camera: %s"), G.ViewName()) }, { TEXT("H"), FString::Printf(TEXT("weather: %s"), G.WeatherName()) },
-			{ TEXT("L"), FString::Printf(TEXT("light: %s"), G.LightName()) }, { TEXT("U"), FString::Printf(TEXT("units: %s"), G.UsesKmh() ? TEXT("KM/H") : TEXT("MPH")) }, { TEXT("F11"), TEXT("full screen") },
-			{ TEXT("M"), G.TuneLine() }, { TEXT("F6"), TEXT("frame rate") } };
+			{ TEXT("L"), FString::Printf(TEXT("light: %s"), *G.LightName()) }, { TEXT("U"), FString::Printf(TEXT("units: %s"), G.UsesKmh() ? TEXT("KM/H") : TEXT("MPH")) }, { TEXT("T"), FString::Printf(TEXT("time passes: %s"), *G.PaceName()) },
+			{ TEXT("M"), G.TuneLine() }, { TEXT("F6"), TEXT("frame rate") }, { TEXT("F11"), TEXT("full screen") } };
 		for (int32 i = 0; i < UE_ARRAY_COUNT(Keys); i++)
 		{
-			const float Right = (i % 2) * W * 0.5f, Down = 402.f + (i / 2) * 24.f;
+			const float Right = (i % 2) * W * 0.5f, Down = 398.f + (i / 2) * 22.f;
 			Line(Keys[i].Key, Down, 15.f, White, Right);
 			Line(Keys[i].Does, Down, 15.f, Grey, Right + 44.f);
 		}
-		Line(TEXT("pad: stick steers   RT gas   LT brake   RB / LB shift (here: gearbox)   X clutch   A start   Y camera"), 502.f, 13.f, Grey);
+		Line(TEXT("pad: stick steers   RT gas   LT brake   RB / LB shift (here: gearbox)   X clutch   A start   Y camera"), 510.f, 13.f, Grey);
 		// This copy's version and what its updater has to say (0.78). Nothing is looked for until the player asks.
 		const FString Notice = G.UpdateNotice();
-		Line(FString::Printf(TEXT("v%s   %s"), *G.Version(), Notice.IsEmpty() ? TEXT("F10 or the menu: check for updates") : *Notice), 530.f, 14.f,
+		Line(FString::Printf(TEXT("v%s   %s"), *G.Version(), Notice.IsEmpty() ? TEXT("F10 or the menu: check for updates") : *Notice), 535.f, 14.f,
 			Notice.IsEmpty() ? Grey : G.UpdatePhase() == GLP_UPDATE_FAILED ? FGlpPainter::Srgb(1.f, 0.7f, 0.35f) : Blue);
 		// The engine's and NVIDIA's credits, as their licences ask of a product's splash or credits (0.76; THIRD_PARTY.md).
-		Line(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), 554.f, 13.f, FGlpPainter::Srgb(0.84f, 0.87f, 0.92f));
+		Line(TEXT("Made with the Unreal(R) Engine   NVIDIA DLSS on NVIDIA RTX graphics cards"), 558.f, 13.f, FGlpPainter::Srgb(0.84f, 0.87f, 0.92f));
 		if (!G.PictureNotice().IsEmpty())
 		{
-			Line(G.PictureNotice(), 582.f, 14.f, Blue);
+			Line(G.PictureNotice(), 584.f, 14.f, Blue);
 		}
 		if (G.PictureTaken())
 		{
@@ -988,7 +998,7 @@ void AGlpHud::DrawHUD()
 		// Dashes for the game's first half second: there is no count yet, and a nought would be a figure.
 		LeftLines.Add({ FrameRate.Shown() <= 0 ? FString(TEXT("-- FPS")) : FrameRate.Drawn() < FrameRate.Shown() ? FString::Printf(TEXT("%d FPS   %d DRAWN"), FrameRate.Shown(), FrameRate.Drawn()) : FString::Printf(TEXT("%d FPS"), FrameRate.Shown()), FGlpPainter::Srgb(0.7f, 0.9f, 0.7f) });
 	}
-	if (const TCHAR* Weather = GlpHudLines::WeatherLabel(S.weather); *Weather && !bReplays)
+	if (const FString Weather = GlpHudLines::DayLine(G->ClockText(), S.weather); !Weather.IsEmpty() && !bReplays)
 	{
 		LeftLines.Add({ Weather, FGlpPainter::Srgb(0.75f, 0.85f, 1.f) });
 	}

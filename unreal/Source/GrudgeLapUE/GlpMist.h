@@ -10,6 +10,9 @@ class AActor;
  */
 namespace GlpMist
 {
-	/** Lays the banks as thick as their table says times this, or takes them away at zero; Colour is what the drops give back of the light. They belong to the keeper and go with it. */
-	void Lay(AActor& Keeper, float Thickness, const FLinearColor& Colour);
+	/**
+	 * Lays the banks as thick as their table says times this, or takes them away at zero; Colour is what the drops give back of the light. They belong to the keeper and go with it.
+	 * The engine lights them without a shadow: Own is their brightness (cd/m2) for as much of that light as a hill keeps from them, which the caller has taken out of the colour (0.101).
+	 */
+	void Lay(AActor& Keeper, float Thickness, const FLinearColor& Colour, const FLinearColor& Own = FLinearColor(0.f, 0.f, 0.f));
 }

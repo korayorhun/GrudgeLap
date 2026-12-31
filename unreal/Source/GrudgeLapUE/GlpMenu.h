@@ -21,6 +21,7 @@ enum class EGlpMenuLine : uint8
 	FrameGeneration,
 	Weather,
 	Light,
+	Pace,      // TIME PASSES (0.101)
 	Units,
 	FullScreen,
 	FrameRate,

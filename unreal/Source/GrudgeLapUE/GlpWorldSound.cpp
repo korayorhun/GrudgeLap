@@ -288,9 +288,9 @@ bool FGlpWorldSound::Update(const glp_state& State, const FGlpSoundScene& Scene,
 	const bool bRaining = Scene.bRain;
 	const float Birds = bRaining ? 0.2f : State.weather == GLP_WEATHER_WET ? 0.45f : State.weather == GLP_WEATHER_OVERCAST ? 0.6f : 1.f;
 	const float Croaks = bRaining ? 0.35f : State.weather == GLP_WEATHER_OVERCAST ? 0.9f : 1.f;
-	Out.Prairie = Country * Birds * (Scene.Hour == 2 ? 0.f : Scene.Hour == 3 ? 0.45f : 1.f);
-	Out.MoreBirds = Country * Birds * (Scene.Hour == 1 ? 1.f : 0.f);
-	Out.Frogs = Night * Croaks * (Scene.Hour == 2 ? 1.f : Scene.Hour == 3 ? 0.55f : 0.f);
+	Out.Prairie = Country * Birds * (Scene.Hours[0] + Scene.Hours[1] + 0.45f * Scene.Hours[3]);
+	Out.MoreBirds = Country * Birds * Scene.Hours[1];
+	Out.Frogs = Night * Croaks * (Scene.Hours[2] + 0.55f * Scene.Hours[3]);
 	Follow(RoofNow, bRaining && !bCovered ? 1.f : 0.f, DeltaSeconds, 6.f, 6.f);
 	Out.Rain = bRaining ? Beds * (0.55f + 0.45f * RoofNow) : 0.f;
 	Out.Roof = Beds * RoofNow * (1.f + 0.5f * Clamp01(Speed / 30.f));

@@ -17,6 +17,8 @@ struct FGlpStill
 	TOptional<EGlpView> View;
 	/** GlpLook's choice, GLP_WEATHER_* and the catalogue's index; below zero what the picture before had. */
 	int32 Light = -1;
+	/** An hour by the clock (0.101), below zero none: light= gives one of the four again. */
+	float Clock = -1.f;
 	int32 Weather = -1;
 	int32 Car = -1;
 	/** From the seat: the head turned (degrees to the right and up) and moved (metres right, up, back), and another vertical field of view (0: the seat's). */
@@ -38,7 +40,7 @@ namespace GlpStills
 	/**
 	 * One still a line, words of the form key=value parted by blanks; # starts a comment:
 	 *   name=road_120 eye=110,1.9,-2.6 at=170,7,-2.6 fov=50 light=day weather=0 settle=2
-	 *   name=nose orbit=150,8,6 car=3
+	 *   name=nose orbit=150,8,6 car=3 clock=19:40
 	 *   name=seat view=cockpit look=35,-20 lean=0.1,0,-0.2 fov=30 turn=90 drive=120,4200,4,3
 	 * eye and at are simulation metres and fov a vertical field of view in degrees, as -GlpCamera's; orbit is -GlpOrbit's.
 	 */

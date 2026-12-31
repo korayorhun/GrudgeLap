@@ -4748,7 +4748,7 @@ power line, and all of it is placed after the older world, with random numbers o
 
 **The air's colour by direction.** Under a grey deck, at dusk, at sunrise and at night the height fog stands in for the air (0.90, 0.94), and it had one colour for all directions, that of the sky behind the range. A deck is twice as bright on one side as on
 the other: every hill of the dark sides stood paler than the cloud behind it, white paper with a hard edge (two critics, 4 of 5). The photographs are measured all round the horizon now (`sky_photo.py`, `of_the_round`), the domes carry the numbers
-as tags, and the game builds the small cube of colours from them that the engine's fog can look up by direction (`SkyRoundCube`). Under a deck by height too, for 1.5, 4, 7, 11 and 16 degrees, and where a dark cloud stands beside a pale one the dark one's:
+as tags, and the game builds the small cube of colours from them that the engine's fog can look up by direction (`FGlpSkyMix::CubeOf`). Under a deck by height too, for 1.5, 4, 7, 11 and 16 degrees, and where a dark cloud stands beside a pale one the dark one's:
 a hill paler than its sky looks cut out, a darker one never does. A clear sky's air keeps one colour for all heights; taken by height, the red of the lowest degrees beside the sun lay at the range's foot as brown smoke. The closed decks drift, a degree in fifty seconds, and the cube turns after them (`TurnSkyRound`).
 
 **Hours.**
@@ -5058,6 +5058,42 @@ false motion vector would have the motion blur smear the figure. Land that comes
 - **Tried without the hardware**: a stand-in for `dinput8.dll` (`tools/fake-wheel`) played a base, pedals that read full at rest and a lever on three plugs, and an XInput pad beside them: the eighteen questions, driving off on the
   clutch, first and second by the lever, the base pulled out and plugged in again, in the same socket and in another. The keyboard's and the pad's 200,000 frames are still 0.98.0's. A whole lap of each route
   is a test (`WholeLockTests`): the scripted driver's hands on a 900 degree wheel at 12 to 1, pedals that run backwards and a lever in its gate, 106.0 s where the driver alone takes 105.9 s.
+
+### A day that passes (0.101.0)
+
+- **Strung between the four hours.** Each of the four was found by eye against photographs: a light, a sky, an air, an exposure. They stay as they are and go the way they always went (`ApplyWeather` alone) as long as LIGHT
+  names one of them and TIME PASSES says NO. A clock's hour, or time that passes, goes on from there (`GlpClock.cpp`): `GlpDaylight::At` says for a clock where the sun and the moon stand, between which two photographs of the
+  sky the moment lies, and how much it has of each hour's look. At the four hours' own clocks that is the hour and nothing else, which the self test asks for and pictures of both ways show (a mean difference of 1 to 3 of 255
+  in four views, what two runs of one build differ by).
+- **The sun's way** is the almanac's of the middle of July at 43.8 degrees north, with two liberties. The level's day has its sun 43 degrees up at 11:24, where the almanac has 56; every shade of the clear day was found
+  under it, so above ten degrees the sun climbs less and less. And it passes through the directions the roads and the photographs had asked for at the hours, 20 degrees from the almanac's in the morning and at noon, 9 in the evening.
+- **What lies between is reckoned, not mixed.** Noon has a hundred thousand times the light of the night. The sun's comes from what the engine's own air leaves of it at each height, the sky's from twilight as it is measured (600
+  lux as the sun goes down, 3 at the end of civil twilight), a closed deck's from a curve by the clock. The exposure follows a light meter whose picture is half sky, a quarter level ground and a quarter what stands up in the
+  sun. With the level ground alone the afternoon was a stop too dark, with the land alone the sky went white as soon as the sun had left the road. What the eye had wanted on top of the meter at each of the four (a night two
+  stops darker than the meter has it) goes over from hour to hour, and a twilight is taken 0.4 of a stop darker, for its sky.
+- **The sky is painted.** Ten photographs hang one after the other, each at the time when its sun stood where it was taken; four are new, for the level had none of the twilight itself. Where two meet, the graphics card
+  paints one picture out of them (8192 wide, some rows a frame, a quarter of a millisecond), turned so that both suns stand in one place and raised or lowered by the few degrees between that sun and today's; the dome turns with the
+  sun. The brightness goes over by its logarithm: evenly mixed, a dusk a hundred times as bright as the evening after it hides that until the end. What is taken from the pictures for the air before the hills is mixed as
+  they hold their light, light / (1 + light): mixed as light the far hills stood brighter than the sky behind them.
+- **The new photographs lie beside the packages** (`Content/TimeOfDay/*.sky`: the picture in BC7 blocks and what `sky_photo.py` knows of it) and are read by the game itself in the background. The level's packages are those of 0.98.0
+  to the byte; four pictures are no reason to cook the whole country anew. Without the files the sunrise's and the dusk's stand in.
+- **What the engine lights without shadows** took the low sun through the hills. The banks of mist on the fields, which are volumes of fog, glowed red on land that still lay blue in the Gros Ventre's shadow; the driving mirror,
+  a capture without shadows that move, showed the land behind the car in a sun that had set. `FGlpMomentLight::Seen` is how much of the sun is over the ridge: the mist has the sky's light as its own until then, and the mirror goes
+  without the sun.
+- **What a sun that moves costs.** Every shadow is drawn anew when it does. Slower than a day in two hours it moves in steps of a twentieth of a degree, which nobody sees; from there on with every picture, and two things are
+  left out. The shadows are a quarter as fine (`r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving`; with the still sun's fineness they took 5 ms of a frame of 25). And of the coarse sheets with the whole valley's shadows, which
+  the engine keeps for fog and for what is lit as a volume, only the nearest is kept, which reaches as far as the dust round the car (`r.Shadow.Virtual.Clipmap.LastCoarseLevel`): with a low sun the others took 2 ms of every
+  frame, and the same frames of a lap with and without them differ by no more than two runs of one build.
+- **What the engine spreads over its frames** shows behind a twilight that is over in half a minute, 1.2 stops a second. The sky's light on the land is taken in twelve frames and shown after them: the land stood half a stop to a
+  whole one brighter than its sky, and went down in steps. And what a surface shines by itself, as a cabin's fill does, comes into the bounced light when the surface is photographed anew, every few seconds: the pillars and the
+  wheel glowed orange when the land had gone dark. The first suspect, Lumen's slowly renewed cache, was the wrong one: renewed sixteen times as often it had the cabin brighter still, for it handed the old glow round the faster, and
+  a frame took 6 ms more. From a day in two hours on the sky is taken whole every frame (`r.SkyLight.RealTimeReflectionCapture.TimeSlice`) and the surfaces four times as often
+  (`r.LumenScene.SurfaceCache.CardCaptureRefreshFraction`): the cabin is within a sixth of a stop of the same moment standing still, for 0.4 ms.
+- **Time passes while the car is driven.** The title, the menu and a replay are moments that stand still. A replay is shown in the light in which it is watched, not in that of the lap; the look of a lap is not recorded.
+- **Rain and lightning** go with it: a deck has its own light by the clock, the lamps come on half an hour sooner under it, and for the third of a second a stroke of lightning lasts the clock keeps its hands off the light.
+- **Measured** on the development laptop (1920x1080, the demo lap, by turns, for the card slows down as it warms): a clock that stands costs what the named hour does, a day in three minutes one to two milliseconds more (30.3
+  against 29.5 ms in the evening's low sun, 33.3 against 31.5 at noon); memory and draw calls are the same. The named hours are 0.100.0's: eighteen places in all four hours, in rain and under a deck, twice by turns, differ from
+  the old version by what its own two runs differ by.
 
 ## Unreal Engine version (`unreal/`)
 

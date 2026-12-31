@@ -50,7 +50,7 @@ namespace
 	constexpr float MistOnwards = 0.55f;
 }
 
-void GlpMist::Lay(AActor& Keeper, float Thickness, const FLinearColor& Colour)
+void GlpMist::Lay(AActor& Keeper, float Thickness, const FLinearColor& Colour, const FLinearColor& Own)
 {
 	TArray<ULocalFogVolumeComponent*> Laid;
 	Keeper.GetComponents(Laid);
@@ -77,6 +77,7 @@ void GlpMist::Lay(AActor& Keeper, float Thickness, const FLinearColor& Colour)
 	{
 		Laid[i]->HeightFogExtinction = MistBanks[i].Thickness * Thickness;
 		Laid[i]->FogAlbedo = Colour;
+		Laid[i]->FogEmissive = Own;
 		Laid[i]->SetVisibility(Thickness > 0.f);
 		if (!Laid[i]->IsRegistered())
 		{

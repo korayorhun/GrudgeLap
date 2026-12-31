@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GlpLook.h"
+#include "GlpDaylight.h"
 
 struct FGlpStrike;
 class UDirectionalLightComponent;
@@ -21,10 +21,13 @@ class FGlpStorm
 {
 public:
 	/** Stroke: the storm's present or next one, null without a storm or on a stopped clock. Seconds: until it falls, below nought since it fell. */
-	void Update(UWorld* World, const FTransform& Eye, const FGlpStrike* Stroke, float Seconds, float DeltaSeconds, EGlpHour Hour);
+	void Update(UWorld* World, const FTransform& Eye, const FGlpStrike* Stroke, float Seconds, float DeltaSeconds, const FGlpMoment& Moment);
 
 	/** Gives back what was borrowed and puts the channel out: before the hour's look is set, and when the storm is over. */
 	void Rest();
+
+	/** The hour's light is a stroke's for the moment. */
+	bool Holds() const { return Borrowed.IsSet(); }
 
 	/** -GlpStroke=<metres>,<degrees right of the view>,<s since it fell>: one stroke held at that instant, for pictures. */
 	void ReadSwitches();

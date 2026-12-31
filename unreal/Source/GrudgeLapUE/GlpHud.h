@@ -37,6 +37,8 @@ namespace GlpHudLines
 
 	/** The credit's weather as the HUD names it (WeatherModel.Label): nothing on a clear day. */
 	const TCHAR* WeatherLabel(int32 Weather);
+	/** The same with the valley's clock before it while that goes (0.101). One line for both: the film view's bar has room for two in all. */
+	FString DayLine(const FString& Clock, int32 Weather);
 	/**
 	 * The baseline of the first line under the clock: below the readouts' band, as in the Godot version; in the film
 	 * view inside its top bar, close under the clock, where two lines have room.

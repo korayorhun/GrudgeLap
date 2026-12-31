@@ -169,6 +169,14 @@ Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path
 $pictures = Join-Path $stage 'GrudgeLapUE\Content\Splash'
 New-Item -ItemType Directory -Force $pictures | Out-Null
 Copy-Item (Join-Path $root 'unreal\Pictures\Splash.jpg'), (Join-Path $root 'unreal\Pictures\start.jpg') $pictures
+# The four photographs of the twilight (0.101, unreal\Scripts\world\sky_clock.py): files the game reads itself, no content of the level (GlpSkyMix.cpp).
+$twilight = Join-Path $stage 'GrudgeLapUE\Content\TimeOfDay'
+New-Item -ItemType Directory -Force $twilight | Out-Null
+foreach ($sky in 'dawn.sky', 'first.sky', 'sunset.sky', 'evening.sky') {
+    $made = Join-Path $root "unreal\Content\TimeOfDay\$sky"
+    if (-not (Test-Path $made)) { throw "the photograph is not made yet: $made (python unreal\Scripts\world\sky_clock.py)" }
+    Copy-Item $made $twilight
+}
 # The car models' credits beside the game, as their CC BY licences ask of every copy.
 python (Join-Path $root 'tools\portable_zip.py') --credits (Join-Path $stage 'CREDITS-car-models.txt')
 if ($LASTEXITCODE -ne 0) { throw 'the car models'' credits could not be written' }

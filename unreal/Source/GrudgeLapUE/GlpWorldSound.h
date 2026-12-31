@@ -27,7 +27,7 @@ struct FGlpSoundScene
 	FVector3f Eye = FVector3f::ZeroVector;          // the listener: the picture's camera
 	FVector3f EyeRight = FVector3f(1.f, 0.f, 0.f);
 	FVector3f EyeAhead = FVector3f(0.f, 0.f, 1.f);
-	int32 Hour = 0;          // EGlpHour: day, sunrise, night, dusk
+	float Hours[4] = { 1.f, 0.f, 0.f, 0.f };   // by EGlpHour (day, sunrise, night, dusk), how much of each it is (FGlpMoment::Share)
 	bool bInside = false;    // heard from the driver's seat, through the glass
 	bool bWipers = false;    // the blades are seen going
 	float WiperPhase = 0.f;  // s into the sweep's period
