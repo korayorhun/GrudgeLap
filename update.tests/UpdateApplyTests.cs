@@ -290,9 +290,15 @@ public sealed class UpdateApplyTests : IDisposable
         var held = new FileStream(launcher, FileMode.Open, FileAccess.Read, FileShare.Read);
         var closing = Task.Run(async () =>
         {
-            // While the script is at work its log has begun and not ended: what a game started now goes by.
-            for (var waited = 0; waited < 100 && !File.Exists(applyLog); waited++) await Task.Delay(100);
-            var unfinished = InstallerOutcome.Unfinished("portable", applyLog);
+            // While the script is at work its log has begun and not ended: what a game started now goes by. The file is
+            // there a moment before its first line, and on a busy computer PowerShell alone takes longer than ten
+            // seconds to begin: neither is what this test is about, so it waits for the log to say it.
+            var unfinished = false;
+            for (var waited = Stopwatch.StartNew(); !unfinished && waited.Elapsed < TimeSpan.FromSeconds(60);)
+            {
+                await Task.Delay(100);
+                unfinished = InstallerOutcome.Unfinished("portable", applyLog);
+            }
             await Task.Delay(3000);
             held.Dispose();
             return unfinished;
